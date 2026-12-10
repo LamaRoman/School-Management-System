@@ -10,6 +10,7 @@ import {
   UserPlus,
   Receipt,
   Banknote,
+  BookOpen,
   Search,
   Megaphone,
   LayoutDashboard,
@@ -24,6 +25,7 @@ const tabs = [
   { href: "/accountant/receipts", label: "Receipts", icon: Receipt },
   { href: "/accountant/students", label: "Students", icon: Search },
   { href: "/accountant/admissions", label: "Admissions", icon: UserPlus },
+  { href: "/accountant/accounting", label: "Accounting", icon: BookOpen },
   { href: "/accountant/reports", label: "Reports", icon: FileBarChart },
   { href: "/accountant/notices", label: "Notices", icon: Megaphone },
 ];

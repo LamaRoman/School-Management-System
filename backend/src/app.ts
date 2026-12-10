@@ -17,6 +17,8 @@ import rateLimit from "express-rate-limit";
 import pdfRoutes from "./routes/pdf.routes";
 
 // Routes
+import inventoryRoutes from "./routes/inventory.routes";
+import accountingRoutes from "./routes/accounting.routes";
 import accountantReportRoutes from "./routes/accountantReport.routes";
 import parentRoutes from "./routes/parent.routes";
 import admissionRoutes from "./routes/admission.routes";
@@ -180,6 +182,8 @@ app.get("/health", async (_req, res) => {
 
 // Routes
 app.use("/accountant-reports", accountantReportRoutes);
+app.use("/accounting", accountingRoutes);
+app.use("/inventory", inventoryRoutes);
 app.use("/notices", noticeRoutes);
 app.use("/fees", feeRoutes);
 app.use("/seating", seatingRoutes);

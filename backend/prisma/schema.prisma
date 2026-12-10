@@ -72,6 +72,12 @@ model School {
 
   reportCardSettings ReportCardSettings?
   receiptCounter     ReceiptCounter?
+  accountingLedgers  AccountingLedger[]
+  journalEntries     AccountingJournal[]
+  stockGroups        StockGroup[]
+  stockCategories    StockCategory[]
+  stockItems         StockItem[]
+  stockDocuments     StockDocument[]
   users              User[]
   academicYears      AcademicYear[]
   teachers           Teacher[]
@@ -462,6 +468,7 @@ model User {
   homeworks      Homework[]
   admissions     Admission[]
   auditLogs      AuditLog[]
+  postedJournals AccountingJournal[]
   refreshTokens  RefreshToken[]
   galleryPhotos  GalleryPhoto[]
   announcements  Announcement[]
@@ -998,4 +1005,196 @@ model RefreshToken {
   @@index([userId])
   @@index([expiresAt])
   @@map("refresh_tokens")
+}
+
+enum LedgerGroup {
+  CASH_IN_HAND
+  BANK_ACCOUNTS
+  CURRENT_ASSETS
+  FIXED_ASSETS
+  CURRENT_LIABILITIES
+  CAPITAL_ACCOUNT
+  DIRECT_INCOME
+  INDIRECT_INCOME
+  DIRECT_EXPENSES
+  INDIRECT_EXPENSES
+}
+
+enum VoucherKind {
+  PAYMENT
+  CONTRA
+  JOURNAL
+  RECEIPT
+  PURCHASE
+  SALE
+  DEBIT_NOTE
+  CREDIT_NOTE
+}
+
+model AccountingLedger {
+  id        String      @id @default(cuid())
+  schoolId  String      @map("school_id")
+  code      String
+  name      String
+  group     LedgerGroup
+  inventoryRole InventoryLedgerRole? @map("inventory_role")
+  createdAt DateTime    @default(now()) @map("created_at")
+
+  school School           @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+  lines  AccountingLine[]
+  stockDocuments StockDocument[]
+
+  @@unique([schoolId, id])
+  @@unique([schoolId, code])
+  @@unique([schoolId, inventoryRole])
+  @@map("accounting_ledgers")
+}
+
+model AccountingJournal {
+  id          String      @id @default(cuid())
+  schoolId    String      @map("school_id")
+  number      Int
+  kind        VoucherKind
+  postingDate String      @map("posting_date")
+  narration   String
+  requestKey  String      @map("request_key")
+  requestHash String      @map("request_hash")
+  createdById String      @map("created_by_id")
+  createdAt   DateTime    @default(now()) @map("created_at")
+
+  school    School           @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+  createdBy User             @relation(fields: [createdById], references: [id], onDelete: Restrict)
+  lines     AccountingLine[]
+  stockDocuments StockDocument[]
+
+  @@unique([schoolId, id])
+  @@unique([schoolId, number])
+  @@unique([schoolId, requestKey])
+  @@index([schoolId, postingDate, number])
+  @@map("accounting_journals")
+}
+
+model AccountingLine {
+  id        String  @id @default(cuid())
+  schoolId  String  @map("school_id")
+  journalId String  @map("journal_id")
+  ledgerId  String  @map("ledger_id")
+  position  Int
+  debit     Decimal @db.Decimal(16, 2)
+  credit    Decimal @db.Decimal(16, 2)
+
+  journal AccountingJournal @relation(fields: [schoolId, journalId], references: [schoolId, id], onDelete: Cascade)
+  ledger  AccountingLedger  @relation(fields: [schoolId, ledgerId], references: [schoolId, id], onDelete: NoAction)
+
+  @@unique([journalId, position])
+  @@index([schoolId, ledgerId])
+  @@map("accounting_lines")
+}
+
+enum InventoryLedgerRole {
+  STOCK
+  SALES
+  COST_OF_SALES
+  PURCHASE_RETURN_VARIANCE
+}
+
+enum StockDocumentKind {
+  PURCHASE
+  SALE
+  DEBIT_NOTE
+  CREDIT_NOTE
+}
+
+model StockGroup {
+  id       String @id @default(cuid())
+  schoolId String @map("school_id")
+  name     String
+
+  school     School          @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+  categories StockCategory[]
+
+  @@unique([schoolId, id])
+  @@unique([schoolId, name])
+  @@map("stock_groups")
+}
+
+model StockCategory {
+  id       String @id @default(cuid())
+  schoolId String @map("school_id")
+  groupId  String @map("group_id")
+  name     String
+
+  school School      @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+  group  StockGroup  @relation(fields: [schoolId, groupId], references: [schoolId, id], onDelete: NoAction)
+  items  StockItem[]
+
+  @@unique([schoolId, id])
+  @@unique([schoolId, groupId, name])
+  @@map("stock_categories")
+}
+
+model StockItem {
+  id         String  @id @default(cuid())
+  schoolId   String  @map("school_id")
+  categoryId String  @map("category_id")
+  code       String
+  name       String
+  unit       String
+  quantity   Decimal @default(0) @db.Decimal(16, 3)
+  stockValue Decimal @default(0) @map("stock_value") @db.Decimal(16, 2)
+
+  school   School              @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+  category StockCategory       @relation(fields: [schoolId, categoryId], references: [schoolId, id], onDelete: NoAction)
+  lines    StockDocumentLine[]
+
+  @@unique([schoolId, id])
+  @@unique([schoolId, code])
+  @@index([schoolId, categoryId])
+  @@map("stock_items")
+}
+
+model StockDocument {
+  id              String            @id @default(cuid())
+  schoolId        String            @map("school_id")
+  journalId       String            @unique @map("journal_id")
+  partyLedgerId   String            @map("party_ledger_id")
+  originalId      String?           @map("original_id")
+  kind            StockDocumentKind
+  externalRef     String?           @map("external_ref")
+  total           Decimal           @db.Decimal(16, 2)
+
+  school      School              @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+  journal     AccountingJournal   @relation(fields: [schoolId, journalId], references: [schoolId, id], onDelete: NoAction)
+  partyLedger AccountingLedger    @relation(fields: [schoolId, partyLedgerId], references: [schoolId, id], onDelete: NoAction)
+  original    StockDocument?       @relation("InvoiceReturns", fields: [schoolId, originalId], references: [schoolId, id], onDelete: NoAction)
+  returns     StockDocument[]      @relation("InvoiceReturns")
+  lines       StockDocumentLine[]
+
+  @@unique([schoolId, id])
+  @@index([schoolId, kind])
+  @@index([schoolId, originalId])
+  @@map("stock_documents")
+}
+
+model StockDocumentLine {
+  id             String  @id @default(cuid())
+  schoolId       String  @map("school_id")
+  documentId     String  @map("document_id")
+  itemId         String  @map("item_id")
+  originalLineId String? @map("original_line_id")
+  position       Int
+  quantity       Decimal @db.Decimal(16, 3)
+  unitPrice      Decimal @map("unit_price") @db.Decimal(16, 2)
+  amount         Decimal @db.Decimal(16, 2)
+  cost           Decimal @db.Decimal(16, 2)
+
+  document     StockDocument        @relation(fields: [schoolId, documentId], references: [schoolId, id], onDelete: Cascade)
+  item         StockItem            @relation(fields: [schoolId, itemId], references: [schoolId, id], onDelete: NoAction)
+  originalLine StockDocumentLine?   @relation("LineReturns", fields: [schoolId, originalLineId], references: [schoolId, id], onDelete: NoAction)
+  returns      StockDocumentLine[]  @relation("LineReturns")
+
+  @@unique([schoolId, id])
+  @@unique([documentId, position])
+  @@index([schoolId, originalLineId])
+  @@map("stock_document_lines")
 }
