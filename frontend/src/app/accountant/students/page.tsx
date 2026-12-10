@@ -1,7 +1,7 @@
 "use client";
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect } from "react";
+import Link from "next/link";
 import useSWR from "swr";
-import { api } from "@/lib/api";
 import { Search, User } from "lucide-react";
 import { useGrades } from "@/hooks/useReferenceData";
 
@@ -24,31 +24,16 @@ export default function AccountantStudentSearchPage() {
 
   // Global search
   const [globalQuery, setGlobalQuery] = useState("");
-  const [globalResults, setGlobalResults] = useState<Student[]>([]);
-  const [globalSearching, setGlobalSearching] = useState(false);
-  const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  // Global search effect
+  const [searchTerm, setSearchTerm] = useState("");
+  const query = globalQuery.trim();
   useEffect(() => {
-    if (globalQuery.trim().length < 2) {
-      setGlobalResults([]);
-      setGlobalSearching(false);
-      return;
-    }
-    if (debounceRef.current) clearTimeout(debounceRef.current);
-    debounceRef.current = setTimeout(async () => {
-      setGlobalSearching(true);
-      try {
-        const data = await api.get<Student[]>(`/students?search=${encodeURIComponent(globalQuery.trim())}`);
-        setGlobalResults(Array.isArray(data) ? data : []);
-      } catch {
-        setGlobalResults([]);
-      } finally {
-        setGlobalSearching(false);
-      }
-    }, 350);
-    return () => { if (debounceRef.current) clearTimeout(debounceRef.current); };
-  }, [globalQuery]);
+    const timer = setTimeout(() => setSearchTerm(query), 350);
+    return () => clearTimeout(timer);
+  }, [query]);
+  const ready = query.length >= 2 && query === searchTerm;
+  const search = useSWR<Student[]>(ready ? `/students?search=${encodeURIComponent(searchTerm)}` : null);
+  const globalResults = ready ? search.data ?? [] : [];
+  const globalSearching = query.length >= 2 && (!ready || search.isLoading);
 
   const sections = grades.find((g) => g.id === selectedGrade)?.sections ?? [];
 
@@ -89,7 +74,7 @@ export default function AccountantStudentSearchPage() {
             {globalResults.map((s) => (
               <div
                 key={s.id}
-                onClick={() => { setSelectedStudent(s); setGlobalQuery(""); setGlobalResults([]); }}
+                onClick={() => { setSelectedStudent(s); setGlobalQuery(""); }}
                 className={`flex items-center justify-between px-4 py-3 border-b border-gray-50 cursor-pointer hover:bg-surface transition-colors ${selectedStudent?.id === s.id ? "bg-primary/5" : ""}`}
               >
                 <div>
@@ -106,7 +91,8 @@ export default function AccountantStudentSearchPage() {
             ))}
           </div>
         )}
-        {globalQuery.trim().length >= 2 && !globalSearching && globalResults.length === 0 && (
+        {ready && search.error && <p role="alert" className="mt-3 text-sm text-red-700">Could not search students. <button type="button" className="underline" onClick={() => void search.mutate()}>Retry</button></p>}
+        {ready && search.data && !search.error && globalResults.length === 0 && (
           <p className="mt-3 text-sm text-gray-400 text-center">No students found</p>
         )}
       </div>
@@ -124,7 +110,12 @@ export default function AccountantStudentSearchPage() {
                 {selectedStudent.nameNp && <p className="text-sm text-gray-500">{selectedStudent.nameNp}</p>}
               </div>
             </div>
-            <button onClick={() => setSelectedStudent(null)} className="btn-ghost text-xs">Close</button>
+            <div className="flex flex-wrap items-center justify-end gap-2">
+              {selectedStudent.status === "ACTIVE" && (
+                <Link href={`/accountant/fees?student=${encodeURIComponent(selectedStudent.id)}`} className="btn-primary text-xs">Collect Fee</Link>
+              )}
+              <button onClick={() => setSelectedStudent(null)} className="btn-ghost text-xs">Close</button>
+            </div>
           </div>
           <div className="grid grid-cols-2 gap-3 text-sm">
             <div><span className="text-gray-500">Class:</span> <b>{selectedStudent.section.grade.name} — Section {selectedStudent.section.name}</b></div>

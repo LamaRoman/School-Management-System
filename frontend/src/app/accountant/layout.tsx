@@ -9,6 +9,7 @@ import {
   Landmark,
   UserPlus,
   Receipt,
+  Banknote,
   Search,
   Megaphone,
   LayoutDashboard,
@@ -19,9 +20,10 @@ import {
 
 const tabs = [
   { href: "/accountant", label: "Dashboard", icon: LayoutDashboard },
+  { href: "/accountant/fees", label: "Fee Collection", icon: Banknote },
+  { href: "/accountant/receipts", label: "Receipts", icon: Receipt },
+  { href: "/accountant/students", label: "Students", icon: Search },
   { href: "/accountant/admissions", label: "Admissions", icon: UserPlus },
-  { href: "/accountant/fees", label: "Fee Collection", icon: Receipt },
-  { href: "/accountant/students", label: "Student Search", icon: Search },
   { href: "/accountant/reports", label: "Reports", icon: FileBarChart },
   { href: "/accountant/notices", label: "Notices", icon: Megaphone },
 ];
@@ -47,7 +49,7 @@ export default function AccountantLayout({ children }: { children: React.ReactNo
   return (
     <div className="min-h-screen bg-surface">
       <header className="bg-primary text-white shadow-md">
-        <div className="max-w-6xl mx-auto px-4 sm:px-6 py-3 flex items-center justify-between gap-2">
+        <div className="max-w-[96rem] mx-auto px-4 sm:px-6 py-3 flex items-center justify-between gap-2">
           <div className="flex items-center gap-3">
             <Landmark size={22} />
             <span className="font-display font-bold">Zentara <span className="text-accent-light">शिक्षा</span></span>
@@ -64,33 +66,24 @@ export default function AccountantLayout({ children }: { children: React.ReactNo
           <div className="flex items-center gap-1 sm:gap-4 min-w-0">
             <span className="hidden sm:inline text-sm text-white/70 truncate">{user?.email}</span>
             <button onClick={() => setShowChangePassword(true)} className="p-2 hover:bg-white/10 rounded-lg" title="Change password"><KeyRound size={16} className="text-white/60" /></button>
-            <button onClick={logout} className="p-2 hover:bg-white/10 rounded-lg">
+            <button aria-label="Sign out" onClick={logout} className="p-2 hover:bg-white/10 rounded-lg">
               <LogOut size={16} />
             </button>
           </div>
         </div>
-        <div className="max-w-6xl mx-auto px-2 sm:px-6 overflow-x-auto">
-          <div className="flex gap-1">
-            {tabs.map((tab) => (
-              <Link
-                key={tab.href}
-                href={tab.href}
-                className={`flex items-center gap-2 px-4 py-2.5 text-sm font-medium rounded-t-lg transition-all whitespace-nowrap ${
-                  tab.href === "/accountant"
-                    ? pathname === "/accountant"
-                      ? "bg-surface text-primary"
-                      : "text-white/70 hover:text-white hover:bg-white/10"
-                    : pathname.startsWith(tab.href)
-                      ? "bg-surface text-primary"
-                      : "text-white/70 hover:text-white hover:bg-white/10"
-                }`}
-              >
-                <tab.icon size={16} />
-                {tab.label}
-              </Link>
-            ))}
+        <nav aria-label="Accountant navigation" className="mx-auto max-w-[96rem] overflow-x-auto px-2 sm:px-6">
+          <div className="flex min-w-max gap-1">
+            {tabs.map(({ href, label, icon: Icon }) => {
+              const active = href === "/accountant" ? pathname === href : pathname === href || pathname.startsWith(`${href}/`);
+              return (
+                <Link key={href} href={href} aria-current={active ? "page" : undefined}
+                  className={`flex shrink-0 items-center gap-2 whitespace-nowrap rounded-t-lg px-4 py-2.5 text-sm font-medium transition-colors ${href.endsWith("/notices") ? "ml-auto" : ""} ${active ? "bg-white text-primary" : "text-white/80 hover:bg-white/10 hover:text-white"}`}>
+                  <Icon size={16} aria-hidden />{label}
+                </Link>
+              );
+            })}
           </div>
-        </div>
+        </nav>
       </header>
       {authorized ? children : (
         <div className="flex items-center justify-center py-24">
