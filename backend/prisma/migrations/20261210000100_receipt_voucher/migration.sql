@@ -1,0 +1,1 @@
+ALTER TYPE "VoucherKind" ADD VALUE 'RECEIPT';

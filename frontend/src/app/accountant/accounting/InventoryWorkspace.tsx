@@ -1,0 +1,415 @@
+"use client";
+
+import { useRef, useState, type FormEvent } from "react";
+import { ArrowLeft, PackagePlus, Plus, RotateCcw, Search, Trash2 } from "lucide-react";
+import useSWR, { useSWRConfig } from "swr";
+import BSDatePicker from "@/components/ui/BSDatePicker";
+import { api } from "@/lib/api";
+import { formatBSDateLong, getTodayBS } from "@/lib/bsDate";
+import { stockVoucherTypes as documentTypes, voucherNumber } from "./presentation";
+
+type Kind = "PURCHASE" | "SALE" | "DEBIT_NOTE" | "CREDIT_NOTE";
+type Workspace = "stock" | "purchases" | "sales";
+
+interface Category { id: string; name: string }
+interface Group { id: string; name: string; categories: Category[] }
+interface Item {
+  id: string; code: string; name: string; unit: string; quantity: string; stockValue: string;
+  category: Category & { group: { id: string; name: string } };
+}
+interface Catalog { groups: Group[]; items: Item[] }
+interface PartyLedger { id: string; name: string; group: string; managedByStock: boolean }
+interface InvoiceLine {
+  id: string; quantity: string; unitPrice: string; amount: string; cost: string;
+  item: Pick<Item, "id" | "code" | "name" | "unit">;
+  returns: { quantity: string }[];
+}
+interface Document {
+  id: string; kind: Kind; total: string; externalRef: string | null;
+  partyLedger: { name: string };
+  journal: { number: number; postingDate: string; narration: string };
+  original: { id: string; kind: Kind; journal: { number: number } } | null;
+  lines: InvoiceLine[];
+}
+interface DocumentPage { documents: Document[]; nextBefore: number | null }
+
+const voucherName = (kind: Kind, number: number) => voucherNumber({ kind, number });
+
+function minorUnits(value: string, decimals: number) {
+  const [whole, fraction = ""] = value.split(".");
+  return BigInt(whole) * BigInt(10 ** decimals) + BigInt(fraction.padEnd(decimals, "0"));
+}
+
+function displayUnits(value: bigint, decimals: number, trim = false) {
+  const scale = BigInt(10 ** decimals);
+  const whole = (value / scale).toLocaleString("en-NP");
+  const fraction = String(value % scale).padStart(decimals, "0");
+  const displayFraction = trim ? fraction.replace(/0+$/, "") : fraction;
+  return displayFraction ? `${whole}.${displayFraction}` : whole;
+}
+
+const amount = (value: string) => `Rs ${displayUnits(minorUnits(value, 2), 2)}`;
+const availableReturn = (line: InvoiceLine) => line.returns.reduce(
+  (remaining, returned) => remaining - minorUnits(returned.quantity, 3), minorUnits(line.quantity, 3),
+);
+const errorMessage = (error: unknown) => error instanceof Error ? error.message : "Could not complete the request.";
+const inputClass = "input mt-1 w-full";
+const nameClass = "text-sm font-medium text-primary";
+
+function CatalogForm({ mode, groups, onChange, onClose }: {
+  mode: "groups" | "categories" | "items"; groups: Group[];
+  onChange: () => Promise<unknown>; onClose: () => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const isItem = mode === "items";
+  const label = mode === "groups" ? "Stock Group" : isItem ? "Stock Item" : "Category";
+
+  async function save(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      await api.post(`/inventory/${mode}`, Object.fromEntries(new FormData(event.currentTarget)));
+      await onChange();
+      onClose();
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <form onSubmit={save} className="space-y-3 rounded-xl border border-slate-200 bg-slate-50 p-4">
+      <h3 className="font-semibold text-primary">Add {label}</h3>
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        {mode === "categories" && <label className={nameClass}>Stock group<select name="groupId" className={inputClass} required defaultValue="">
+          <option value="">Choose a group</option>
+          {groups.map(group => <option key={group.id} value={group.id}>{group.name}</option>)}
+        </select></label>}
+        {isItem && <>
+          <label className={nameClass}>Category<select name="categoryId" className={inputClass} required defaultValue="">
+            <option value="">Choose a category</option>
+            {groups.filter(group => group.categories.length > 0).map(group => <optgroup key={group.id} label={group.name}>
+              {group.categories.map(category => <option key={category.id} value={category.id}>{category.name}</option>)}
+            </optgroup>)}
+          </select></label>
+          <label className={nameClass}>Item code<input name="code" className={inputClass} required maxLength={20} /></label>
+          <label className={nameClass}>Unit<input name="unit" className={inputClass} required maxLength={20} placeholder="e.g. piece" /></label>
+        </>}
+        <label className={nameClass}>{label} name<input name="name" className={inputClass} required maxLength={100} /></label>
+      </div>
+      {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
+      <div className="flex gap-2">
+        <button className="btn-primary text-sm" disabled={busy}>Save {label}</button>
+        <button type="button" className="btn-outline text-sm" onClick={onClose}>Cancel</button>
+      </div>
+    </form>
+  );
+}
+
+function StockCatalog({ catalog, onChange }: { catalog: Catalog; onChange: () => Promise<unknown> }) {
+  const [mode, setMode] = useState<"groups" | "categories" | "items">();
+  const [groupId, setGroupId] = useState("");
+  const [categoryId, setCategoryId] = useState("");
+  const [search, setSearch] = useState("");
+  const categories = catalog.groups.filter(group => !groupId || group.id === groupId).flatMap(group => group.categories);
+  const shown = catalog.items.filter(item =>
+    (!groupId || item.category.group.id === groupId) && (!categoryId || item.category.id === categoryId)
+    && `${item.code} ${item.name}`.toLowerCase().includes(search.trim().toLowerCase()),
+  );
+
+  return (
+    <section className="card space-y-4 p-4 sm:p-5">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h2 className="text-lg font-bold text-primary">Stock Items</h2>
+        <div className="flex flex-wrap gap-2">
+          <button className="btn-outline text-sm" onClick={() => setMode("groups")}><Plus size={15} /> Add Group</button>
+          <button className="btn-outline text-sm" disabled={!catalog.groups.length} onClick={() => setMode("categories")}><Plus size={15} /> Add Category</button>
+          <button className="btn-primary text-sm" disabled={!catalog.groups.some(group => group.categories.length > 0)} onClick={() => setMode("items")}><PackagePlus size={15} /> Add Item</button>
+        </div>
+      </div>
+      {mode && <CatalogForm key={mode} mode={mode} groups={catalog.groups} onChange={onChange} onClose={() => setMode(undefined)} />}
+      {!catalog.groups.length && <p className="text-sm text-slate-600">Start with a stock group, then add a category and assign items to it.</p>}
+      {catalog.groups.length > 0 && (
+        <div className="grid gap-3 sm:grid-cols-3">
+          <label className={nameClass}>Find item<input type="search" value={search} className={inputClass} onChange={event => setSearch(event.target.value)} /></label>
+          <label className={nameClass}>Group<select className={inputClass} value={groupId} onChange={event => { setGroupId(event.target.value); setCategoryId(""); }}>
+            <option value="">All groups</option>{catalog.groups.map(group => <option key={group.id} value={group.id}>{group.name}</option>)}
+          </select></label>
+          <label className={nameClass}>Category<select className={inputClass} value={categoryId} onChange={event => setCategoryId(event.target.value)}>
+            <option value="">All categories</option>{categories.map(category => <option key={category.id} value={category.id}>{category.name}</option>)}
+          </select></label>
+        </div>
+      )}
+      {catalog.groups.length > 0 && (shown.length ? (
+        <div className="overflow-x-auto">
+          <table className="w-full text-sm">
+            <thead className="bg-slate-100 text-left text-xs text-slate-700"><tr>
+              {["Code", "Stock item", "Group", "Category", "On hand", "Stock value"].map(label => <th key={label} scope="col" className="whitespace-nowrap px-3 py-2.5">{label}</th>)}
+            </tr></thead>
+            <tbody className="divide-y divide-slate-100">
+              {shown.map(item => (
+                <tr key={item.id}>
+                  <td className="px-3 py-2.5">{item.code}</td><td className="px-3 py-2.5 font-semibold text-primary">{item.name}</td>
+                  <td className="px-3 py-2.5">{item.category.group.name}</td><td className="px-3 py-2.5">{item.category.name}</td>
+                  <td className="whitespace-nowrap px-3 py-2.5 tabular-nums">{item.quantity} {item.unit}</td>
+                  <td className="whitespace-nowrap px-3 py-2.5 tabular-nums">{amount(item.stockValue)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ) : <p className="text-sm text-slate-600">No stock items match these filters.</p>)}
+    </section>
+  );
+}
+
+interface DraftItem { key: number; itemId: string; quantity: string; unitPrice: string }
+
+function VoucherForm({ kind, catalog, ledgers, original, onPost, onClose, onChart }: {
+  kind: Kind; catalog: Catalog; ledgers: PartyLedger[]; original?: Document;
+  onPost: (document: Document) => void; onClose: () => void; onChart: () => void;
+}) {
+  const [date, setDate] = useState(getTodayBS);
+  const [narration, setNarration] = useState("");
+  const [reference, setReference] = useState("");
+  const [party, setParty] = useState("");
+  const [items, setItems] = useState<DraftItem[]>([{ key: 0, itemId: "", quantity: "", unitPrice: "" }]);
+  const [returns, setReturns] = useState<Record<string, string>>({});
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const nextKey = useRef(1);
+  const retry = useRef<{ fingerprint: string; key: string } | null>(null);
+  const partyLedgers = ledgers.filter(ledger => !ledger.managedByStock && ledger.group === (kind === "PURCHASE" ? "CURRENT_LIABILITIES" : "CURRENT_ASSETS"));
+  const hasSetup = original || (partyLedgers.length && catalog.items.length);
+  const totalPaisa = items.reduce((sum, item) => {
+    if (!/^\d{1,9}(?:\.\d{1,3})?$/.test(item.quantity) || !/^\d{1,11}(?:\.\d{1,2})?$/.test(item.unitPrice)) return sum;
+    return sum + ((minorUnits(item.quantity, 3) * minorUnits(item.unitPrice, 2) + BigInt(500)) / BigInt(1000));
+  }, BigInt(0));
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (busy) return;
+    setError("");
+    if (original && !Object.values(returns).some(value => value && Number(value) > 0)) {
+      setError("Enter a return quantity for at least one invoice line.");
+      return;
+    }
+    const header = { kind, postingDate: date, externalRef: reference, narration };
+    const payload = original ? {
+      ...header, originalId: original.id, lines: original.lines.flatMap(line => {
+        const quantity = returns[line.id];
+        return quantity && Number(quantity) > 0 ? [{ originalLineId: line.id, quantity }] : [];
+      }),
+    } : {
+      ...header, partyLedgerId: party, lines: items.map(({ itemId, quantity, unitPrice }) => ({ itemId, quantity, unitPrice })),
+    };
+    const fingerprint = JSON.stringify(payload);
+    if (retry.current?.fingerprint !== fingerprint) retry.current = { fingerprint, key: crypto.randomUUID() };
+    setBusy(true);
+    try {
+      const document = await api.post<Document>("/inventory/documents", { ...payload, requestKey: retry.current.key });
+      onPost(document);
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <form className="card space-y-4 p-4 sm:p-5" onSubmit={submit}>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 className="text-lg font-semibold text-primary">New {documentTypes[kind].label}</h2>
+        <button type="button" onClick={onClose} className="btn-outline text-sm" disabled={busy}><ArrowLeft size={15} /> Back</button>
+      </div>
+      {original ? (
+        <p className="rounded-lg bg-slate-100 p-3 text-sm text-primary">
+          Original {voucherName(original.kind, original.journal.number)} · {original.partyLedger.name} · {formatBSDateLong(original.journal.postingDate)}
+        </p>
+      ) : (
+        <p className="text-sm text-slate-600">
+          {kind === "PURCHASE" ? "Record a supplier invoice on credit." : "Record a customer invoice on credit."}
+          {!partyLedgers.length && <> <button type="button" onClick={onChart} className="font-semibold text-blue-700 underline">Add a {kind === "PURCHASE" ? "supplier payable" : "customer receivable"} ledger</button>.</>}
+          {!catalog.items.length && " Create a stock item in the Stock tab first."}
+        </p>
+      )}
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+        <BSDatePicker label="Posting date (BS)" value={date} onChange={setDate} required />
+        {!original && <label className={nameClass}>{kind === "PURCHASE" ? "Supplier payable ledger" : "Customer receivable ledger"}
+          <select className={inputClass} value={party} onChange={event => setParty(event.target.value)} required>
+            <option value="">Choose a ledger</option>{partyLedgers.map(ledger => <option key={ledger.id} value={ledger.id}>{ledger.name}</option>)}
+          </select>
+        </label>}
+        <label className={nameClass}>External reference (optional)<input maxLength={100} className={inputClass} value={reference} onChange={event => setReference(event.target.value)} /></label>
+      </div>
+      {original ? (
+        <div className="space-y-2">
+          {original.lines.map(line => {
+            const available = availableReturn(line);
+            return (
+              <div key={line.id} className="grid items-end gap-2 rounded-lg border border-slate-200 p-3 sm:grid-cols-2">
+                <div className="text-sm"><strong className="text-primary">{line.item.name}</strong><p className="text-slate-600">{displayUnits(available, 3, true)} {line.item.unit} remaining to return · {amount(line.unitPrice)} per unit</p></div>
+                <label className={nameClass}>Quantity to return
+                  <input className={inputClass} type="number" inputMode="decimal" step="0.001" min="0"
+                    max={Number(available) / 1000} value={returns[line.id] ?? ""} disabled={available === BigInt(0)}
+                    onChange={event => setReturns({ ...returns, [line.id]: event.target.value })} />
+                </label>
+              </div>
+            );
+          })}
+        </div>
+      ) : (
+        <div className="space-y-2">
+          {items.map((item, index) => {
+            const update = (change: Partial<DraftItem>) => setItems(current => current.map(row => row.key === item.key ? { ...row, ...change } : row));
+            return <div key={item.key} className="grid items-end gap-2 rounded-lg border border-slate-200 p-3 sm:grid-cols-[minmax(0,2fr)_1fr_1fr_auto]">
+              <label className={nameClass}>Item {index + 1}<select className={inputClass} value={item.itemId} onChange={event => update({ itemId: event.target.value })} required>
+                <option value="">Choose an item</option>
+                {catalog.items.map(stock => <option key={stock.id} value={stock.id} disabled={items.some(row => row.key !== item.key && row.itemId === stock.id)}>
+                  {stock.name} · {stock.quantity} {stock.unit} on hand
+                </option>)}
+              </select></label>
+              <label className={nameClass}>Quantity<input className={inputClass} type="number" inputMode="decimal" min="0.001" step="0.001" value={item.quantity} onChange={event => update({ quantity: event.target.value })} required /></label>
+              <label className={nameClass}>Unit price (Rs)<input className={inputClass} type="number" inputMode="decimal" min="0.01" step="0.01" value={item.unitPrice} onChange={event => update({ unitPrice: event.target.value })} required /></label>
+              <button type="button" className="btn-outline min-h-9" aria-label={`Remove item ${index + 1}`} disabled={items.length < 2}
+                onClick={() => setItems(items.filter(row => row.key !== item.key))}><Trash2 size={16} /></button>
+            </div>;
+          })}
+          <button type="button" className="btn-outline text-sm" disabled={items.length >= 50} onClick={() => {
+            const key = nextKey.current++;
+            setItems(current => [...current, { key, itemId: "", quantity: "", unitPrice: "" }]);
+          }}><Plus size={15} /> Add Item</button>
+        </div>
+      )}
+      <label className={`block ${nameClass}`}>Narration<textarea className={inputClass} rows={2} maxLength={500} required value={narration} onChange={event => setNarration(event.target.value)} /></label>
+      {error && <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-800">{error}</p>}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span className="font-semibold text-primary">{original ? "Return value uses the original invoice price." : `Total Rs ${displayUnits(totalPaisa, 2)}`}</span>
+        <button className="btn-primary text-sm" disabled={busy || !hasSetup || !date}>{busy ? "Posting…" : `Post ${documentTypes[kind].label}`}</button>
+      </div>
+    </form>
+  );
+}
+
+function DocumentDetails({ doc, onReturn, onOriginal, returnAction }: {
+  doc: Document; onReturn: (doc: Document) => void; onOriginal: (number: number) => void; returnAction: string;
+}) {
+  const original = doc.original;
+  return (
+    <details className="rounded-xl border border-slate-200 p-4">
+      <summary className="cursor-pointer text-sm font-semibold text-primary">
+        {voucherName(doc.kind, doc.journal.number)} · {doc.partyLedger.name} · {formatBSDateLong(doc.journal.postingDate)} · {amount(doc.total)}
+      </summary>
+      <p className="my-2 text-sm text-slate-600">{doc.journal.narration}{doc.externalRef && ` · Ref. ${doc.externalRef}`}</p>
+      {original && <p className="my-2 text-sm font-medium text-primary">Original invoice{" "}
+        <button type="button" className="text-blue-700 underline" onClick={() => onOriginal(original.journal.number)}>
+          {voucherName(original.kind, original.journal.number)}
+        </button>
+      </p>}
+      <div className="overflow-x-auto">
+        <table className="w-full text-sm">
+          <thead className="text-left text-xs text-slate-600"><tr>
+            {["Item", "Quantity", "Unit price", "Amount", ...(!doc.original ? ["Available to return"] : [])].map(label => <th key={label} scope="col" className="whitespace-nowrap px-2 py-2">{label}</th>)}
+          </tr></thead>
+          <tbody className="divide-y divide-slate-100 border-y border-slate-100">
+            {doc.lines.map(line => <tr key={line.id}>
+              <td className="px-2 py-2 font-medium text-primary">{line.item.name}</td><td className="whitespace-nowrap px-2 py-2">{line.quantity} {line.item.unit}</td>
+              <td className="whitespace-nowrap px-2 py-2">{amount(line.unitPrice)}</td><td className="whitespace-nowrap px-2 py-2">{amount(line.amount)}</td>
+              {!doc.original && <td className="px-2 py-2">{displayUnits(availableReturn(line), 3, true)}</td>}
+            </tr>)}
+          </tbody>
+        </table>
+      </div>
+      {!doc.original && doc.lines.some(line => availableReturn(line) > BigInt(0)) &&
+        <button className="btn-outline mt-3 text-sm" onClick={() => onReturn(doc)}><RotateCcw size={15} /> {returnAction}</button>}
+    </details>
+  );
+}
+
+function Trading({ view, catalog, ledgers, onChart }: {
+  view: "purchases" | "sales"; catalog: Catalog; ledgers: PartyLedger[]; onChart: () => void;
+}) {
+  const purchase = view === "purchases";
+  const invoiceKind = purchase ? "PURCHASE" : "SALE";
+  const returnKind = purchase ? "DEBIT_NOTE" : "CREDIT_NOTE";
+  const returnTab = purchase ? "Debit Notes (Purchase Returns)" : "Credit Notes (Sales Returns)";
+  const returnAction = purchase ? "Record Purchase Return" : "Record Sales Return";
+  const [mode, setMode] = useState<Kind>(invoiceKind);
+  const [posting, setPosting] = useState<Kind>();
+  const [original, setOriginal] = useState<Document>();
+  const [success, setSuccess] = useState("");
+  const [search, setSearch] = useState("");
+  const [invoiceNumber, setInvoiceNumber] = useState<number>();
+  const [history, setHistory] = useState<number[]>([]);
+  const { mutate } = useSWRConfig();
+  const before = history.at(-1);
+  const result = useSWR<DocumentPage>(`/inventory/documents?kind=${mode}${before ? `&before=${before}` : ""}${invoiceNumber ? `&invoice=${invoiceNumber}` : ""}`);
+
+  function pickMode(kind: Kind) {
+    setMode(kind);
+    setSearch("");
+    setInvoiceNumber(undefined);
+    setHistory([]);
+  }
+
+  if (posting) return <VoucherForm kind={posting} original={original} catalog={catalog} ledgers={ledgers} onChart={onChart}
+    onClose={() => setPosting(undefined)} onPost={document => {
+      setSuccess(`Posted ${voucherName(document.kind, document.journal.number)} · ${amount(document.total)}`);
+      setPosting(undefined);
+      pickMode(document.kind);
+      void mutate("/inventory/catalog");
+      void mutate("/accounting/ledgers");
+      void mutate(key => typeof key === "string" && (key.startsWith("/inventory/documents") || key.startsWith("/accounting/journals") || key.startsWith("/accounting/day-book") || key.startsWith("/accounting/ledger-statement")));
+    }} />;
+
+  return (
+    <section className="card space-y-4 p-4 sm:p-5">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h2 className="text-lg font-bold text-primary">{purchase ? "Purchases" : "Sales"}</h2>
+        <button className="btn-primary text-sm" onClick={() => { setOriginal(undefined); setPosting(invoiceKind); setSuccess(""); }}>
+          <Plus size={16} /> New {documentTypes[invoiceKind].label}
+        </button>
+      </div>
+      {success && <p role="status" className="rounded-lg bg-emerald-50 p-3 text-sm font-medium text-emerald-800">{success}</p>}
+      <div className="flex flex-wrap gap-2">
+        <button type="button" aria-pressed={mode === invoiceKind} className="btn-outline text-sm" onClick={() => pickMode(invoiceKind)}>Invoices</button>
+        <button type="button" aria-pressed={mode === returnKind} className="btn-outline text-sm" onClick={() => pickMode(returnKind)}>{returnTab}</button>
+      </div>
+      <form className="flex flex-wrap items-end gap-2" onSubmit={event => {
+        event.preventDefault();
+        const match = /^(?:[a-z]+-)?(\d+)$/i.exec(search.trim());
+        const number = match ? Number(match[1]) : 0;
+        setInvoiceNumber(number > 0 && number <= 2_147_483_647 ? number : undefined);
+        setHistory([]);
+      }}>
+        <label className={nameClass}>Voucher number<input className={inputClass} value={search} onChange={event => setSearch(event.target.value)} placeholder={purchase ? "e.g. PI-000001" : "e.g. SI-000002"} /></label>
+        <button className="btn-outline text-sm"><Search size={16} /> Find</button>
+        {invoiceNumber && <button type="button" className="btn-outline text-sm" onClick={() => { setSearch(""); setInvoiceNumber(undefined); }}>Clear</button>}
+      </form>
+      {result.error && <p role="alert" className="text-sm text-red-700">Could not load vouchers. <button onClick={() => void result.mutate()} className="underline">Retry</button></p>}
+      {result.isLoading && <p role="status" className="text-sm text-slate-600">Loading vouchers…</p>}
+      {result.data?.documents.length === 0 && <p className="text-sm text-slate-600">No matching vouchers.</p>}
+      {result.data?.documents.map(doc => <DocumentDetails key={doc.id} doc={doc} returnAction={returnAction}
+        onOriginal={number => { pickMode(invoiceKind); setSearch(voucherName(invoiceKind, number)); setInvoiceNumber(number); }}
+        onReturn={selected => { setOriginal(selected); setPosting(returnKind); setSuccess(""); }} />)}
+      {(history.length > 0 || result.data?.nextBefore) && <div className="flex justify-end gap-2">
+        <button className="btn-outline text-sm" disabled={!history.length} onClick={() => setHistory(history.slice(0, -1))}>Newer</button>
+        <button className="btn-outline text-sm" disabled={!result.data?.nextBefore} onClick={() => {
+          if (result.data?.nextBefore) setHistory([...history, result.data.nextBefore]);
+        }}>Older</button>
+      </div>}
+    </section>
+  );
+}
+
+export function InventoryWorkspace({ view, ledgers, onChart }: { view: Workspace; ledgers: PartyLedger[]; onChart: () => void }) {
+  const catalog = useSWR<Catalog>("/inventory/catalog");
+  if (catalog.error) return <p role="alert" className="card p-4 text-sm text-red-700">Could not load stock. <button className="underline" onClick={() => void catalog.mutate()}>Retry</button></p>;
+  if (!catalog.data) return <p role="status" className="card p-4 text-sm text-slate-600">Loading stock…</p>;
+  if (view === "stock") return <StockCatalog catalog={catalog.data} onChange={catalog.mutate} />;
+  return <Trading view={view} catalog={catalog.data} ledgers={ledgers} onChart={onChart} />;
+}

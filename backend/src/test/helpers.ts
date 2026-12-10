@@ -55,6 +55,15 @@ export async function cleanDatabase(): Promise<void> {
     // Audit
     prisma.auditLog.deleteMany(),
 
+    prisma.stockDocumentLine.deleteMany(),
+    prisma.stockDocument.deleteMany(),
+    prisma.stockItem.deleteMany(),
+    prisma.stockCategory.deleteMany(),
+    prisma.stockGroup.deleteMany(),
+    prisma.accountingLine.deleteMany(),
+    prisma.accountingJournal.deleteMany(),
+    prisma.accountingLedger.deleteMany(),
+
     // Fee tables
     prisma.feePayment.deleteMany(),
     prisma.studentFeeAssignment.deleteMany(),
