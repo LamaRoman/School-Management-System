@@ -19,20 +19,32 @@ const DATE_CONFIG_MONTH_KEYS = [
 
 // ─── Core functions ─────────────────────────────────────
 
+const nepalCalendar = new Intl.DateTimeFormat("en-CA", {
+  timeZone: "Asia/Kathmandu",
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+});
+
+function todayInNepal(): NepaliDate {
+  const [year, month, day] = nepalCalendar.format(new Date()).split("-").map(Number);
+  return new NepaliDate(new Date(year, month - 1, day, 12));
+}
+
 /** Get today's BS date as formatted string "YYYY/MM/DD" */
 export function getTodayBS(): string {
-  return new NepaliDate().format("YYYY/MM/DD");
+  return todayInNepal().format("YYYY/MM/DD");
 }
 
 /** Get today's BS date as an object */
 export function getTodayBSParts(): { year: number; month: number; day: number } {
-  const d = new NepaliDate();
+  const d = todayInNepal();
   return { year: d.getYear(), month: d.getMonth() + 1, day: d.getDate() }; // month is 1-indexed in return
 }
 
 /** Get current BS month name */
 export function getCurrentBSMonthName(): string {
-  return BS_MONTH_NAMES[new NepaliDate().getMonth()];
+  return BS_MONTH_NAMES[todayInNepal().getMonth()];
 }
 
 // ─── Parsing and formatting ─────────────────────────────

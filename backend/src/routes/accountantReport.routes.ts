@@ -1,33 +1,97 @@
 import { Router } from "express";
 import prisma from "../utils/prisma";
 import { authenticate, authorize, getSchoolId } from "../middleware/auth";
+import { buildExamMonthMap, feeObligations, groupByKey, nepaliMonths, summarizeObligations } from "../services/feeObligations.service";
+import { addDaysBS } from "../services/bsRange.service";
+import { countReceipts, normalizeReceiptDate, receiptDateVariants, todayInNepalBS } from "../services/feeReceiptDate.service";
 import { verifyAcademicYear } from "../utils/schoolScope";
 
 const router = Router();
 
 const ADMIN_OR_ACCOUNTANT = authorize("ADMIN", "ACCOUNTANT");
 
-const nepaliMonths = ["Baisakh", "Jestha", "Ashadh", "Shrawan", "Bhadra", "Ashwin", "Kartik", "Mangsir", "Poush", "Magh", "Falgun", "Chaitra"];
+
+// Cash metrics follow the payment date and include receipts against older fee obligations.
+router.get("/dashboard-collections", authenticate, ADMIN_OR_ACCOUNTANT, async (req, res) => {
+  const schoolId = getSchoolId(req);
+  const today = todayInNepalBS();
+  const dates = Array.from({ length: 7 }, (_, index) => addDaysBS(today, index - 6));
+  const yesterday = dates[5];
+  const currentYear = today.slice(0, 4);
+  const where = { academicYear: { schoolId }, deletedAt: null };
+  const [grouped, dailyPayments] = await Promise.all([
+    prisma.feePayment.groupBy({
+      by: ["paymentDate", "paymentMethod"],
+      where: {
+        ...where,
+        OR: [
+          { paymentDate: { startsWith: currentYear } },
+          { paymentDate: { in: dates.flatMap(receiptDateVariants) } },
+        ],
+      },
+      _sum: { amount: true },
+    }),
+    prisma.feePayment.findMany({
+      where: { ...where, paymentDate: { in: [today, yesterday].flatMap(receiptDateVariants) } },
+      select: { id: true, receiptNumber: true, paymentDate: true },
+    }),
+  ]);
+
+  const totalsByDate = new Map<string, number>();
+  const methodsByMonth = new Map<string, Record<string, number>>();
+  const methodsByYear: Record<string, number> = Object.create(null);
+  const methodsToday: Record<string, number> = Object.create(null);
+  for (const row of grouped) {
+    const date = normalizeReceiptDate(row.paymentDate);
+    if (!/^\d{4}\/\d{2}\/\d{2}$/.test(date) || date > today) continue;
+    const amount = row._sum.amount ?? 0;
+    totalsByDate.set(date, (totalsByDate.get(date) ?? 0) + amount);
+    const method = row.paymentMethod?.trim() || "Cash";
+    if (date === today) methodsToday[method] = (methodsToday[method] ?? 0) + amount;
+    if (date.slice(0, 4) === currentYear) {
+      const month = date.slice(0, 7);
+      const methods = methodsByMonth.get(month) ?? Object.create(null);
+      methods[method] = (methods[method] ?? 0) + amount;
+      methodsByMonth.set(month, methods);
+      methodsByYear[method] = (methodsByYear[method] ?? 0) + amount;
+    }
+  }
+
+  const daily = (date: string) => ({
+    amount: totalsByDate.get(date) ?? 0,
+    receipts: countReceipts(dailyPayments.filter((p) => normalizeReceiptDate(p.paymentDate) === date)),
+  });
+
+  res.json({ data: {
+    today,
+    current: daily(today),
+    previous: daily(yesterday),
+    trend: dates.map((date) => ({ date, amount: totalsByDate.get(date) ?? 0 })),
+    methodsToday,
+    methodsByYear,
+    methodsByMonth: Object.fromEntries(methodsByMonth),
+  } });
+});
 
 // ─── DAILY CASH BOOK ────────────────────────────────────
 
 // GET /api/accountant-reports/daily-cashbook?date=2082/12/12&academicYearId=xxx
 router.get("/daily-cashbook", authenticate, ADMIN_OR_ACCOUNTANT, async (req, res) => {
   const schoolId = getSchoolId(req);
-  const { date, academicYearId } = req.query;
-  if (!date || !academicYearId) {
+  const { date, academicYearId, allYears } = req.query;
+  if (!date || (!academicYearId && allYears !== "true")) {
     return res.status(400).json({ error: "date and academicYearId are required" });
   }
 
   const dateStr = String(date);
   const yearId = String(academicYearId);
-  await verifyAcademicYear(yearId, schoolId);
+  if (academicYearId) await verifyAcademicYear(yearId, schoolId);
 
   // Get all payments for this date
   const payments = await prisma.feePayment.findMany({
     where: {
-      paymentDate: dateStr,
-      academicYearId: yearId,
+      paymentDate: { in: receiptDateVariants(dateStr) },
+      ...(academicYearId ? { academicYearId: yearId } : { academicYear: { schoolId } }),
       deletedAt: null,
     },
     include: {
@@ -112,13 +176,16 @@ router.get("/daily-cashbook", authenticate, ADMIN_OR_ACCOUNTANT, async (req, res
 // GET /api/accountant-reports/payment-history?academicYearId=xxx&search=xxx&dateFrom=xxx&dateTo=xxx&gradeId=xxx&sectionId=xxx
 router.get("/payment-history", authenticate, ADMIN_OR_ACCOUNTANT, async (req, res) => {
   const schoolId = getSchoolId(req);
-  const { academicYearId, search, dateFrom, dateTo, gradeId, sectionId, page = "1", limit = "50" } = req.query;
-  if (!academicYearId) {
+  const { academicYearId, search, dateFrom, dateTo, gradeId, sectionId, page = "1", limit = "50", dashboard, paymentDate } = req.query;
+  if (!academicYearId && dashboard !== "true") {
     return res.status(400).json({ error: "academicYearId is required" });
   }
-  await verifyAcademicYear(String(academicYearId), schoolId);
+  if (academicYearId) await verifyAcademicYear(String(academicYearId), schoolId);
 
-  const where: any = { academicYearId: String(academicYearId), deletedAt: null };
+  const where: any = {
+    ...(academicYearId ? { academicYearId: String(academicYearId) } : { academicYear: { schoolId } }),
+    deletedAt: null,
+  };
 
   // Date range filter
   if (dateFrom || dateTo) {
@@ -130,6 +197,10 @@ router.get("/payment-history", authenticate, ADMIN_OR_ACCOUNTANT, async (req, re
     } else if (dateTo) {
       where.paymentDate = { lte: String(dateTo) };
     }
+  }
+
+  if (dashboard === "true" && typeof paymentDate === "string" && paymentDate) {
+    where.paymentDate = { in: receiptDateVariants(paymentDate) };
   }
 
   // Grade/section filter
@@ -148,12 +219,28 @@ router.get("/payment-history", authenticate, ADMIN_OR_ACCOUNTANT, async (req, re
     ];
   }
 
-  const pageNum = Math.max(1, parseInt(String(page)));
-  const pageSize = Math.min(100, Math.max(1, parseInt(String(limit))));
+  const pageNum = Math.max(1, parseInt(String(page), 10) || 1);
+  const pageSize = Math.min(100, Math.max(1, parseInt(String(limit), 10) || 50));
+
+  // Find matching receipts first, then retrieve all their lines even when a
+  // receipt crosses a page boundary or only one of its lines matches.
+  const receiptHeaders = dashboard === "true" ? await prisma.feePayment.groupBy({
+    by: ["receiptNumber"],
+    where: { AND: [where, { receiptNumber: { not: null } }] },
+    _max: { createdAt: true },
+    orderBy: [{ _max: { createdAt: "desc" } }, { receiptNumber: "desc" }],
+    skip: (pageNum - 1) * pageSize,
+    take: pageSize + 1,
+  }) : null;
 
   const [payments, total] = await Promise.all([
     prisma.feePayment.findMany({
-      where,
+      where: receiptHeaders ? {
+        academicYear: { schoolId },
+        ...(academicYearId ? { academicYearId: String(academicYearId) } : {}),
+        deletedAt: null,
+        receiptNumber: { in: receiptHeaders.slice(0, pageSize).flatMap(({ receiptNumber }) => receiptNumber ?? []) },
+      } : where,
       include: {
         student: {
           select: {
@@ -163,11 +250,10 @@ router.get("/payment-history", authenticate, ADMIN_OR_ACCOUNTANT, async (req, re
         },
         feeCategory: { select: { id: true, name: true } },
       },
-      orderBy: { createdAt: "desc" },
-      skip: (pageNum - 1) * pageSize,
-      take: pageSize,
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+      ...(receiptHeaders ? {} : { skip: (pageNum - 1) * pageSize, take: pageSize }),
     }),
-    prisma.feePayment.count({ where }),
+    receiptHeaders ? Promise.resolve(Math.min(receiptHeaders.length, pageSize)) : prisma.feePayment.count({ where }),
   ]);
 
   res.json({
@@ -183,11 +269,13 @@ router.get("/payment-history", authenticate, ADMIN_OR_ACCOUNTANT, async (req, re
         amount: p.amount,
         paidMonth: p.paidMonth,
         paymentDate: p.paymentDate,
+        createdAt: p.createdAt,
         paymentMethod: p.paymentMethod || "Cash",
       })),
       total,
       page: pageNum,
       pages: Math.ceil(total / pageSize),
+      ...(receiptHeaders ? { hasMore: receiptHeaders.length > pageSize } : {}),
     },
   });
 });
@@ -232,72 +320,45 @@ router.get("/defaulters", authenticate, ADMIN_OR_ACCOUNTANT, async (req, res) =>
   });
 
   if (students.length === 0) {
-    return res.json({ data: { defaulters: [], summary: { totalStudents: 0, totalDefaulters: 0, totalDue: 0 } } });
+    return res.json({ data: { defaulters: [], summary: { totalStudents: 0, totalDefaulters: 0, totalDue: 0, monthlyArrears: 0 } } });
   }
 
-  // Get fee structures for relevant grades
-  const gradeIds = [...new Set(students.map((s) => s.section.gradeId))];
-  const structures = await prisma.feeStructure.findMany({
-    where: { academicYearId: yearId, gradeId: { in: gradeIds } },
-    include: { feeCategory: { select: { name: true } } },
-  });
-
-  // Get all payments for these students
-  const studentIds = students.map((s) => s.id);
-  const [payments, overrides] = await Promise.all([
-    prisma.feePayment.findMany({
-      where: { studentId: { in: studentIds }, academicYearId: yearId, deletedAt: null },
+  const gradeIds = [...new Set(students.map(student => student.section.gradeId))];
+  const studentIds = students.map(student => student.id);
+  const studentScope = { academicYearId: yearId, studentId: { in: studentIds } };
+  const [structures, routines, payments, overrides, assignments] = await Promise.all([
+    prisma.feeStructure.findMany({ where: { academicYearId: yearId, gradeId: { in: gradeIds } } }),
+    prisma.examRoutine.findMany({
+      where: { gradeId: { in: gradeIds } },
+      select: { gradeId: true, examTypeId: true, examDate: true },
     }),
-    prisma.studentFeeOverride.findMany({
-      where: { studentId: { in: studentIds }, academicYearId: yearId },
-    }),
+    prisma.feePayment.findMany({ where: { ...studentScope, deletedAt: null } }),
+    prisma.studentFeeOverride.findMany({ where: studentScope }),
+    prisma.studentFeeAssignment.findMany({ where: studentScope }),
   ]);
 
-  const paymentsByStudent = new Map<string, number>();
-  for (const p of payments) {
-    paymentsByStudent.set(p.studentId, (paymentsByStudent.get(p.studentId) || 0) + p.amount);
-  }
+  const structuresByGrade = groupByKey(structures, entry => entry.gradeId);
+  const examMonthsByGrade = new Map([...groupByKey(routines, entry => entry.gradeId)]
+    .map(([gradeId, entries]) => [gradeId, buildExamMonthMap(entries)]));
+  const paymentsByStudent = groupByKey(payments, entry => entry.studentId);
+  const overridesByStudent = groupByKey(overrides, entry => entry.studentId);
+  const assignmentsByStudent = groupByKey(assignments, entry => entry.studentId);
 
-  // Helper to apply discount (same logic as fee.routes.ts)
-  function applyDiscount(
-    amount: number,
-    override?: { discountType: string; overrideAmount: number; discountPercent: number | null } | null,
-  ): number {
-    if (!override) return amount;
-    if (override.discountType === "PERCENTAGE" && override.discountPercent !== null) {
-      return amount * (1 - override.discountPercent / 100);
-    }
-    if (override.discountType === "FLAT") return override.overrideAmount;
-    return amount;
-  }
-
-  // Build defaulter list — calculate expected per student (not per grade) to account for overrides
   const defaulters = [];
+  let monthlyArrears = 0;
   for (const student of students) {
-    const gradeStructures = structures.filter((s) => s.gradeId === student.section.gradeId);
-    const studentOverrides = overrides.filter((o) => o.studentId === student.id);
+    const gradeId = student.section.gradeId;
+    const studentOverrides = new Map((overridesByStudent.get(student.id) ?? []).map(entry => [entry.feeCategoryId, entry]));
+    const obligations = feeObligations(
+      structuresByGrade.get(gradeId) ?? [],
+      assignmentsByStudent.get(student.id) ?? [],
+      studentOverrides,
+      examMonthsByGrade.get(gradeId) ?? {},
+    );
+    const due = summarizeObligations(obligations, paymentsByStudent.get(student.id) ?? [], monthIndex);
+    monthlyArrears += due.monthlyArrears;
 
-    let expected = 0;
-    let monthlyTotal = 0;
-    for (const s of gradeStructures) {
-      const ov = studentOverrides.find((o) => o.feeCategoryId === s.feeCategoryId);
-      const amount = applyDiscount(s.amount, ov as any);
-      if (s.frequency === "MONTHLY") {
-        expected += amount * (monthIndex + 1);
-        monthlyTotal += amount;
-      } else if (s.frequency === "ANNUAL" || s.frequency === "ONE_TIME") {
-        expected += amount;
-      } else if (s.frequency === "PER_EXAM") {
-        expected += amount;
-      }
-    }
-
-    const paid = paymentsByStudent.get(student.id) || 0;
-    const balance = Math.round(expected - paid);
-
-    if (balance > 0) {
-      const monthsPending = monthlyTotal > 0 ? Math.ceil(balance / monthlyTotal) : 0;
-
+    if (due.balance > 0) {
       defaulters.push({
         studentId: student.id,
         studentName: student.name,
@@ -305,10 +366,10 @@ router.get("/defaulters", authenticate, ADMIN_OR_ACCOUNTANT, async (req, res) =>
         section: student.section.name,
         rollNo: student.rollNo,
         guardianPhone: student.guardianPhone || "—",
-        expectedUpTo: expected,
-        totalPaid: paid,
-        balance,
-        monthsPending,
+        expectedUpTo: due.expected,
+        totalPaid: due.paid,
+        balance: due.balance,
+        monthsPending: due.pending.size,
       });
     }
   }
@@ -321,6 +382,7 @@ router.get("/defaulters", authenticate, ADMIN_OR_ACCOUNTANT, async (req, res) =>
         totalStudents: students.length,
         totalDefaulters: defaulters.length,
         totalDue: defaulters.reduce((s, d) => s + d.balance, 0),
+        monthlyArrears,
       },
     },
   });
@@ -436,7 +498,8 @@ router.get("/monthly-summary", authenticate, ADMIN_OR_ACCOUNTANT, async (req, re
     categoryData[cat] = (categoryData[cat] || 0) + p.amount;
   }
 
-  // Get expected amounts — calculated PER STUDENT to account for overrides
+  // Project scheduled fees by their allocation month, including student assignments
+  // and exam fees scheduled for that month.
   const grades = await prisma.grade.findMany({
     where: { academicYearId: yearId },
     include: {
@@ -448,52 +511,35 @@ router.get("/monthly-summary", authenticate, ADMIN_OR_ACCOUNTANT, async (req, re
           },
         },
       },
-      feeStructures: {
-        where: { academicYearId: yearId, frequency: "MONTHLY" },
-      },
+      feeStructures: { where: { academicYearId: yearId, frequency: { in: ["MONTHLY", "PER_EXAM"] } } },
     },
   });
 
-  // Collect all active student IDs
-  const allStudentIds: string[] = [];
+  const allStudentIds = grades.flatMap(grade => grade.sections.flatMap(section => section.students.map(student => student.id)));
+  const studentScope = { studentId: { in: allStudentIds }, academicYearId: yearId };
+  const [overrides, assignments, routines] = await Promise.all([
+    prisma.studentFeeOverride.findMany({ where: studentScope }),
+    prisma.studentFeeAssignment.findMany({ where: { ...studentScope, frequency: "MONTHLY" } }),
+    prisma.examRoutine.findMany({
+      where: { gradeId: { in: grades.map(grade => grade.id) } },
+      select: { gradeId: true, examTypeId: true, examDate: true },
+    }),
+  ]);
+  const overridesByStudent = groupByKey(overrides, entry => entry.studentId);
+  const assignmentsByStudent = groupByKey(assignments, entry => entry.studentId);
+  const routinesByGrade = groupByKey(routines, entry => entry.gradeId);
+  const expectedByMonth = new Map<string, number>();
+
   for (const grade of grades) {
+    const examMonths = buildExamMonthMap(routinesByGrade.get(grade.id) ?? []);
     for (const section of grade.sections) {
-      for (const stu of section.students) {
-        allStudentIds.push(stu.id);
-      }
-    }
-  }
-
-  // Fetch overrides for all students
-  const allOverrides = allStudentIds.length > 0
-    ? await prisma.studentFeeOverride.findMany({
-        where: { studentId: { in: allStudentIds }, academicYearId: yearId },
-      })
-    : [];
-
-  // Helper to apply discount
-  function applyDiscount(
-    amount: number,
-    override?: { discountType: string; overrideAmount: number; discountPercent: number | null } | null,
-  ): number {
-    if (!override) return amount;
-    if (override.discountType === "PERCENTAGE" && override.discountPercent !== null) {
-      return amount * (1 - override.discountPercent / 100);
-    }
-    if (override.discountType === "FLAT") return override.overrideAmount;
-    return amount;
-  }
-
-  let expectedMonthly = 0;
-  let studentCount = 0;
-  for (const grade of grades) {
-    for (const section of grade.sections) {
-      for (const stu of section.students) {
-        studentCount++;
-        const studentOverrides = allOverrides.filter((o) => o.studentId === stu.id);
-        for (const s of grade.feeStructures) {
-          const ov = studentOverrides.find((o) => o.feeCategoryId === s.feeCategoryId);
-          expectedMonthly += applyDiscount(s.amount, ov as any);
+      for (const student of section.students) {
+        const studentOverrides = new Map((overridesByStudent.get(student.id) ?? []).map(entry => [entry.feeCategoryId, entry]));
+        const obligations = feeObligations(
+          grade.feeStructures, assignmentsByStudent.get(student.id) ?? [], studentOverrides, examMonths,
+        );
+        for (const { paidMonth, amount } of obligations) {
+          if (paidMonth) expectedByMonth.set(paidMonth, (expectedByMonth.get(paidMonth) ?? 0) + amount);
         }
       }
     }
@@ -507,12 +553,12 @@ router.get("/monthly-summary", authenticate, ADMIN_OR_ACCOUNTANT, async (req, re
         month: m,
         collected: monthlyData[m]?.collected || 0,
         receiptCount: monthlyData[m]?.receipts.size || 0,
-        expected: expectedMonthly,
+        expected: expectedByMonth.get(m) ?? 0,
       })),
       byCategory: Object.entries(categoryData).map(([name, amount]) => ({ name, amount })),
       totalCollected,
-      totalExpected: expectedMonthly * 12,
-      studentCount,
+      totalExpected: [...expectedByMonth.values()].reduce((sum, amount) => sum + amount, 0),
+      studentCount: allStudentIds.length,
     },
   });
 });

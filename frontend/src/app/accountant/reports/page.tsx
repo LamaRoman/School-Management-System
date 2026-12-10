@@ -1,5 +1,7 @@
 "use client";
-import { useState, useEffect } from "react";
+import { Suspense, useState, useEffect } from "react";
+import { useSearchParams } from "next/navigation";
+import Link from "next/link";
 import { api } from "@/lib/api";
 import { getTodayBS, formatBSDateLong, BS_MONTH_NAMES, getCurrentBSMonthName, getPreviousDayBS, getNextDayBS, isFutureBS, isTodayBS } from "@/lib/bsDate";
 import { ChevronLeft, ChevronRight, Printer, Search, AlertTriangle, BookOpen, FileBarChart, Users, Calendar, Receipt } from "lucide-react";
@@ -8,7 +10,17 @@ import { useActiveYear, useGrades } from "@/hooks/useReferenceData";
 type ReportView = "menu" | "daily-cashbook" | "payment-history" | "defaulters" | "discounts" | "monthly-summary" | "student-count";
 
 export default function AccountantReportsPage() {
-  const [view, setView] = useState<ReportView>("menu");
+  return <Suspense fallback={null}><ReportRoute /></Suspense>;
+}
+
+function ReportRoute() {
+  const report = useSearchParams().get("report");
+  const initialView = report === "daily-cashbook" || report === "defaulters" || report === "monthly-summary" || report === "payment-history" ? report : "menu";
+  return <Reports key={initialView} initialView={initialView} />;
+}
+
+function Reports({ initialView }: { initialView: ReportView }) {
+  const [view, setView] = useState<ReportView>(initialView);
   const { activeYear } = useActiveYear();
 
   if (!activeYear) return <div className="max-w-5xl mx-auto p-4 sm:p-6"><div className="card p-8 text-center text-gray-400">Loading...</div></div>;
@@ -16,7 +28,7 @@ export default function AccountantReportsPage() {
   return (
     <div className="max-w-5xl mx-auto p-4 sm:p-6">
       {view === "menu" && <ReportMenu onSelect={setView} />}
-      {view === "daily-cashbook" && <DailyCashBook activeYear={activeYear} onBack={() => setView("menu")} />}
+      {view === "daily-cashbook" && <DailyCashBook onBack={() => setView("menu")} />}
       {view === "payment-history" && <PaymentHistory activeYear={activeYear} onBack={() => setView("menu")} />}
       {view === "defaulters" && <DefaulterReport activeYear={activeYear} onBack={() => setView("menu")} />}
       {view === "discounts" && <DiscountReport activeYear={activeYear} onBack={() => setView("menu")} />}
@@ -57,15 +69,15 @@ function ReportMenu({ onSelect }: { onSelect: (v: ReportView) => void }) {
 
 // ─── DAILY CASH BOOK ────────────────────────────────────
 
-function DailyCashBook({ activeYear, onBack }: { activeYear: any; onBack: () => void }) {
-  const [date, setDate] = useState(getTodayBS());
+function DailyCashBook({ onBack }: { onBack: () => void }) {
+  const [date, setDate] = useState(getTodayBS);
   const [data, setData] = useState<any>(null);
   const [loading, setLoading] = useState(false);
 
   const fetchData = async (d: string) => {
     setLoading(true);
     try {
-      const result = await api.get<any>(`/accountant-reports/daily-cashbook?date=${d}&academicYearId=${activeYear.id}`);
+      const result = await api.get<any>(`/accountant-reports/daily-cashbook?date=${encodeURIComponent(d)}&allYears=true`);
       setData(result);
     } catch { setData(null); } finally { setLoading(false); }
   };
@@ -103,7 +115,10 @@ function DailyCashBook({ activeYear, onBack }: { activeYear: any; onBack: () => 
     <div>
       <div className="flex items-center justify-between mb-4">
         <button onClick={onBack} className="text-sm text-primary hover:underline">← Back to Reports</button>
-        {data && data.receipts?.length > 0 && <button onClick={handlePrint} className="btn-outline text-xs"><Printer size={14} /> Print Cash Book</button>}
+        <div className="flex flex-wrap gap-2">
+          <Link href="/accountant/receipts" className="btn-outline text-xs">Receipts</Link>
+          {data && data.receipts?.length > 0 && <button onClick={handlePrint} className="btn-outline text-xs"><Printer size={14} /> Print Cash Book</button>}
+        </div>
       </div>
       <h1 className="text-2xl font-display font-bold text-primary mb-4">Daily Cash Book</h1>
 
@@ -119,6 +134,8 @@ function DailyCashBook({ activeYear, onBack }: { activeYear: any; onBack: () => 
       </div>
 
       {loading && <div className="card p-8 text-center text-gray-400 animate-pulse">Loading...</div>}
+
+      {!loading && !data && <div role="alert" className="card p-4 text-sm text-red-700">The daily cash book could not be loaded. <button onClick={() => fetchData(date)} className="underline">Retry</button></div>}
 
       {!loading && data && (
         <>
