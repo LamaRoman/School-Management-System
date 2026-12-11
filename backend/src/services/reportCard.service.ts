@@ -1,7 +1,7 @@
 /**
  * The data behind a report card — one implementation for the printed PDF, its on-screen
- * preview and the portal / parent-app JSON (`/api/reports/...`), so none of them can show a
- * different grade or GPA from the others.
+ * preview and the staff JSON API (`/api/reports/...`), so they show the same
+ * grade and GPA.
  *
  * The report card is the credit-hour / grade-point design (SEE/NEB style): each subject
  * prints its credit hours, a Theory and a Practical grade, a Final Grade and its Grade
@@ -16,11 +16,7 @@ import {
 } from "./grading.service";
 import { termAttendance, yearAttendance, cardAttendance, type Days } from "./examAttendance.service";
 
-/**
- * The school fields the card prints. Selected explicitly because this data also goes to
- * parents and guardians as JSON (`/reports/...`): the full row carries internal fields such as
- * the website revalidation secret.
- */
+/** Include only the school fields printed on the report card. */
 const CARD_SCHOOL_FIELDS = { name: true, nameNp: true, address: true, logo: true } as const;
 
 export interface ReportSubject {
@@ -383,7 +379,7 @@ export async function buildFinalReportData(
   };
 }
 
-/** The report as the portal and the parent app receive it: no internal `_` fields. */
-export function toPortalReport(report: Record<string, any>) {
+/** Serialize the report without internal fields. */
+export function serializeReport(report: Record<string, any>) {
   return Object.fromEntries(Object.entries(report).filter(([k]) => !k.startsWith("_")));
 }

@@ -8,7 +8,7 @@ import {
 } from '../../utils/resultsView';
 
 // Class teacher: see how complete a section's marks are for an exam, then mark it complete
-// (or re-open it). An admin publishes on the web. Mirrors the web "Results" page.
+// or reopen it for entry.
 
 interface ClassSection { assignmentId: string; sectionId: string; sectionName: string; gradeName: string; academicYearId: string }
 interface ExamType { id: string; name: string }
@@ -100,7 +100,7 @@ export default function ResultsScreen() {
       contentContainerStyle={styles.content}
       refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); loadStatus(); }} />}
     >
-      <Text style={styles.intro}>Mark an exam complete when marks entry is done. An admin publishes it to parents and guardians.</Text>
+      <Text style={styles.intro}>Check for missing marks and mark entry complete when ready.</Text>
 
       {sections.length > 1 && (
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.pillRow} style={styles.pills}>

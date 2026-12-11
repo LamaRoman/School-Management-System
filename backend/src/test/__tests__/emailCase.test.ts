@@ -43,7 +43,7 @@ describe("sign-in ignores case and surrounding spaces", () => {
   });
 
   it("an older account stored with capitals still signs in, typed in any case", async () => {
-    await createTestUser(ctx.school.id, "PARENT", { email: "Sita.Sharma@Example.com", password: PASSWORD });
+    await createTestUser(ctx.school.id, "ACCOUNTANT", { email: "Sita.Sharma@Example.com", password: PASSWORD });
     for (const typed of ["Sita.Sharma@Example.com", "sita.sharma@example.com", "SITA.SHARMA@EXAMPLE.COM"]) {
       const res = await login(typed).expect(200);
       expect(res.body.data.user.email).toBe("Sita.Sharma@Example.com"); // untouched; only matching is loose
@@ -94,13 +94,6 @@ describe("new accounts are stored lower-case", () => {
     const user = await prisma.user.findFirstOrThrow({ where: { teacherId: res.body.data.id } });
     expect(user.email).toBe("case.teacher@school.edu.np");
     await login("Case.Teacher@school.edu.np").expect(200);
-  });
-
-  it("a parent login is stored lower-case", async () => {
-    const res = await request(app).post("/parents").set("Authorization", authHeader(adminToken))
-      .send({ email: "Parent.One@Example.com", password: PASSWORD, studentIds: [ctx.student.id] }).expect(201);
-    expect(res.body.data.user.email).toBe("parent.one@example.com");
-    await login("PARENT.ONE@example.com").expect(200);
   });
 
   it("an invalid address is still rejected", async () => {

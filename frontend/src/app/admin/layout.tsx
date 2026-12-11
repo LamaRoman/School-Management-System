@@ -20,7 +20,6 @@ import {
   Receipt,
   Megaphone,
   UserPlus,
-  Users2,
   KeyRound,
   ChevronDown,
   ChevronRight,
@@ -28,7 +27,6 @@ import {
   Eye,
   Award,
   Image,
-  Send,
   History,
   Bell,
   Menu,
@@ -50,26 +48,36 @@ const navGroups: NavGroup[] = [
     items: [
       { href: "/admin/students", label: "Students", icon: Users },
       { href: "/admin/staff", label: "Staff Accounts", icon: KeyRound },
-      { href: "/admin/parents", label: "Parents", icon: Users2 },
+      { href: "/admin/teacher-assignments", label: "Teacher Assignments", icon: UserCheck },
     ],
   },
   {
     label: "Academics",
     items: [
-      { href: "/admin/grades", label: "Grades & Sections", icon: Layers },
-      { href: "/admin/subjects", label: "Subjects", icon: BookOpen },
       { href: "/admin/exam-routine", label: "Exam Routine", icon: CalendarDays },
       { href: "/admin/seating", label: "Exam Seating", icon: LayoutGrid },
+      { href: "/admin/calendar", label: "Calendar", icon: Calendar },
+    ],
+  },
+  {
+    label: "Academic Setup",
+    collapsible: true,
+    items: [
+      { href: "/admin/grades", label: "Grades & Sections", icon: Layers },
+      { href: "/admin/subjects", label: "Subjects", icon: BookOpen },
+      { href: "/admin/observations", label: "Observation Setup", icon: Eye },
+      { href: "/admin/academic-years", label: "Academic Years", icon: CalendarDays },
+      { href: "/admin/exam-types", label: "Exam Types", icon: ClipboardList },
+      { href: "/admin/grading-policy", label: "Grading Policy", icon: Settings },
     ],
   },
   {
     label: "Results",
     items: [
-      { href: "/admin/results", label: "Publish Results", icon: Send },
-      { href: "/admin/observations", label: "Observation Setup", icon: Eye },
       { href: "/admin/promotion", label: "Promotion", icon: GraduationCap },
       { href: "/admin/certificates", label: "Certificates", icon: Award },
-      { href: "/admin/report-reprint", label: "Reprint Report Card", icon: History },
+      { href: "/admin/report-reprint", label: "Report Cards", icon: History },
+      { href: "/admin/report-settings", label: "Report Card Settings", icon: Settings },
     ],
   },
   {
@@ -87,40 +95,30 @@ const navGroups: NavGroup[] = [
       { href: "/admin/announcements", label: "Announcements", icon: Bell },
     ],
   },
-  {
-    label: "Setup",
-    collapsible: true,
-    items: [
-      { href: "/admin/calendar", label: "Calendar", icon: Calendar },
-      { href: "/admin/academic-years", label: "Academic Years", icon: CalendarDays },
-      { href: "/admin/teacher-assignments", label: "Teacher Assignments", icon: UserCheck },
-      { href: "/admin/exam-types", label: "Exam Types", icon: ClipboardList },
-      { href: "/admin/grading-policy", label: "Grading Policy", icon: Settings },
-      { href: "/admin/report-settings", label: "Report Card Settings", icon: Settings },
-    ],
-  },
 ];
+
+function matchesPage(pathname: string, href: string) {
+  return pathname === href || (href !== "/admin" && pathname.startsWith(href + "/"));
+}
 
 export default function AdminLayout({ children }: { children: React.ReactNode }) {
   const [showChangePassword, setShowChangePassword] = useState(false);
-  const [setupOpen, setSetupOpen] = useState(false);
+  const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>({});
   const [navOpen, setNavOpen] = useState(false);
   const { user, loading, logout } = useAuth();
   const router = useRouter();
   const pathname = usePathname();
 
-  // Auto-expand Setup if a setup page is active
-  const setupHrefs = navGroups.find((g) => g.collapsible)?.items.map((i) => i.href) || [];
-  const isSetupActive = setupHrefs.some((href) => pathname === href || pathname.startsWith(href + "/"));
+  const activeGroup = navGroups.find(group =>
+    group.collapsible && group.items.some(item => matchesPage(pathname, item.href)),
+  )?.label;
 
-  // Close the mobile drawer after navigating.
   useEffect(() => {
     setNavOpen(false);
-  }, [pathname]);
-
-  useEffect(() => {
-    if (isSetupActive) setSetupOpen(true);
-  }, [isSetupActive]);
+    if (activeGroup) {
+      setExpandedGroups(groups => groups[activeGroup] ? groups : { ...groups, [activeGroup]: true });
+    }
+  }, [pathname, activeGroup]);
 
   useEffect(() => {
     if (!loading && !user) router.replace("/login");
@@ -157,41 +155,46 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
 
         {/* Nav */}
         <nav className="flex-1 py-3 px-3 overflow-y-auto space-y-4">
-          {navGroups.map((group) => (
-            <div key={group.label}>
-              {group.collapsible ? (
-                <button
-                  onClick={() => setSetupOpen(!setupOpen)}
-                  className="flex items-center justify-between w-full px-3 mb-1 group"
-                >
-                  <div className="flex items-center gap-1.5">
-                    <Wrench size={10} className="text-white/30" />
-                    <p className="text-[9px] font-bold text-white/30 uppercase tracking-widest group-hover:text-white/50 transition-colors">
-                      {group.label}
-                    </p>
-                  </div>
-                  {setupOpen ? (
-                    <ChevronDown size={12} className="text-white/30" />
-                  ) : (
-                    <ChevronRight size={12} className="text-white/30" />
-                  )}
-                </button>
-              ) : (
-                <p className="text-[9px] font-bold text-white/30 uppercase tracking-widest px-3 mb-1">
-                  {group.label}
-                </p>
-              )}
+          {navGroups.map(group => {
+            const expanded = !group.collapsible || (expandedGroups[group.label] ?? (group.label === activeGroup));
+            const linksId = `admin-nav-${group.label.toLowerCase().replaceAll(" ", "-")}`;
 
-              {(!group.collapsible || setupOpen) && (
-                <div className="space-y-0.5">
+            return (
+              <div key={group.label}>
+                {group.collapsible ? (
+                  <button
+                    type="button"
+                    aria-expanded={expanded}
+                    aria-controls={linksId}
+                    onClick={() => setExpandedGroups(groups => ({ ...groups, [group.label]: !expanded }))}
+                    className="flex items-center justify-between w-full px-3 mb-1 group"
+                  >
+                    <span className="flex items-center gap-1.5">
+                      <Wrench size={10} className="text-white/30" />
+                      <span className="text-[9px] font-bold text-white/30 uppercase tracking-widest group-hover:text-white/50 transition-colors">
+                        {group.label}
+                      </span>
+                    </span>
+                    {expanded ? (
+                      <ChevronDown size={12} className="text-white/30" />
+                    ) : (
+                      <ChevronRight size={12} className="text-white/30" />
+                    )}
+                  </button>
+                ) : (
+                  <p className="text-[9px] font-bold text-white/30 uppercase tracking-widest px-3 mb-1">
+                    {group.label}
+                  </p>
+                )}
+
+                <div id={linksId} className="space-y-0.5" hidden={!expanded}>
                   {group.items.map((item) => {
-                    const isActive =
-                      pathname === item.href ||
-                      (item.href !== "/admin" && pathname.startsWith(item.href));
+                    const isActive = matchesPage(pathname, item.href);
                     return (
                       <Link
                         key={item.href}
                         href={item.href}
+                        aria-current={isActive ? "page" : undefined}
                         className={`flex items-center gap-3 px-3 py-2 rounded-lg text-sm transition-all ${
                           isActive
                             ? "bg-white/15 text-white font-semibold"
@@ -204,9 +207,9 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
                     );
                   })}
                 </div>
-              )}
-            </div>
-          ))}
+              </div>
+            );
+          })}
         </nav>
 
         {/* Brand footer */}

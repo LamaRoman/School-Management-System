@@ -7,9 +7,10 @@ const row = (n: number): SubjectRow => ({
   missingStudents: Array.from({ length: n }, (_, i) => ({ id: `${i}`, name: `S${i + 1}`, rollNo: i + 1 })),
 });
 
-test('statusInfo names who marked it complete and says families cannot see it yet', () => {
-  assert.equal(statusInfo('READY', 'Bijaya').detail.includes('by Bijaya'), true);
+test('statusInfo shows who marked entry complete', () => {
+  assert.equal(statusInfo('READY', 'Bijaya').detail, 'Marked complete by Bijaya.');
   assert.equal(statusInfo('READY', null).detail.includes(' by '), false);
+  assert.equal(statusInfo('PUBLISHED', null).title, 'Complete');
   assert.equal(statusInfo('PUBLISHED', null).tone, 'success');
   assert.equal(statusInfo('DRAFT', null).title, 'Entry in progress');
 });

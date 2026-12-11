@@ -3,9 +3,8 @@
  *
  * Permanent delete is irreversible, so it is pinned tightly: only an admin, only a
  * deactivated record, only with the typed phrase. Students with posted fees stay deactivated
- * with their receipts preserved. Otherwise the student's login and the login of a parent left
- * with no children are removed. A teacher's login is kept (disabled), because homework and
- * notices they posted belong to it.
+ * with their receipts preserved. Historical guardian accounts stay archived.
+ * A teacher's archived login preserves the history of their homework and notices.
  */
 
 import request from "supertest";
@@ -54,8 +53,8 @@ describe("students", () => {
     sibling = await createTestStudent(ctx.section.id, { name: "Sibling", rollNo: 3 });
     studentLoginId = (await createTestUser(ctx.school.id, "STUDENT", { studentId: gone.id })).id;
     // One parent has only this child; the other also has the sibling.
-    soleParentId = (await createTestUser(ctx.school.id, "PARENT")).id;
-    sharedParentId = (await createTestUser(ctx.school.id, "PARENT")).id;
+    soleParentId = (await createTestUser(ctx.school.id, "PARENT", { isActive: false })).id;
+    sharedParentId = (await createTestUser(ctx.school.id, "PARENT", { isActive: false })).id;
     await prisma.parentStudent.createMany({
       data: [
         { parentId: soleParentId, studentId: gone.id },
@@ -85,7 +84,7 @@ describe("students", () => {
 
   it("reports existing fee history in the deletion impact", async () => {
     const res = await request(app).get(`/students/${paidStudent.id}/delete-impact`).set("Authorization", authHeader(adminToken)).expect(200);
-    expect(res.body.data).toMatchObject({ feePayments: 1, feeAmount: 1500, parentLoginsRemoved: 0 });
+    expect(res.body.data).toMatchObject({ feePayments: 1, feeAmount: 1500 });
   });
 
   it("refuses without the typed phrase, and refuses an active student", async () => {
@@ -104,14 +103,15 @@ describe("students", () => {
     expect(await prisma.feePayment.count({ where: { studentId: paidStudent.id } })).toBe(1);
   });
 
-  it("deletes the student, everything attached, their login and a parent left with no children", async () => {
+  it("deletes the student and their legacy login while preserving archived parent accounts", async () => {
     await del(`/students/${gone.id}/permanent`, "  Delete Permanently ").expect(200);
 
     expect(await prisma.student.findUnique({ where: { id: gone.id } })).toBeNull();
     expect(await prisma.feePayment.count({ where: { studentId: gone.id } })).toBe(0);
     expect(await prisma.user.findUnique({ where: { id: studentLoginId } })).toBeNull();
-    expect(await prisma.user.findUnique({ where: { id: soleParentId } })).toBeNull();
-    // The parent with another child keeps their login and that child.
+    expect(await prisma.user.findUnique({ where: { id: soleParentId } })).toMatchObject({ isActive: false });
+    expect(await prisma.parentStudent.count({ where: { parentId: soleParentId } })).toBe(0);
+    // An archive link to another student remains.
     expect(await prisma.user.findUnique({ where: { id: sharedParentId } })).not.toBeNull();
     expect(await prisma.parentStudent.count({ where: { parentId: sharedParentId } })).toBe(1);
   });

@@ -422,10 +422,9 @@ async function main() {
   console.log(`✅ ${classTeachers.length + subjectSpecialists.length + sectionBTeachers.length} teachers with assignments`);
 
   // ══════════════════════════════════════════════════════
-  // 9. STUDENTS + 10. PARENTS
+  // 9. STUDENTS
   // ══════════════════════════════════════════════════════
-  const hashedParentPw = await pw("parent123");
-  let totalStudents = 0, totalParents = 0;
+  let totalStudents = 0;
 
   for (const gn of gradeNames) {
     const grade = gradeMap[gn];
@@ -453,35 +452,10 @@ async function main() {
 
         totalStudents++;
 
-        // Parent (every 2 students share)
-        if (i % 2 === 0) {
-          const parentEmail = `parent.${gn.toLowerCase()}.${section.name.toLowerCase()}.${Math.floor(i / 2)}@school.edu.np`;
-          const parentUser = await prisma.user.upsert({
-            where: { email: parentEmail },
-            update: {},
-            create: { email: parentEmail, password: hashedParentPw, role: "PARENT", schoolId: school.id, isActive: true },
-          });
-          await prisma.parentStudent.upsert({
-            where: { parentId_studentId: { parentId: parentUser.id, studentId: student.id } },
-            update: {},
-            create: { parentId: parentUser.id, studentId: student.id, relationship: "Father" },
-          });
-          totalParents++;
-        } else {
-          const siblingId = `student-${gn}-${section.name}-${i - 1}`;
-          const sibLink = await prisma.parentStudent.findFirst({ where: { studentId: siblingId } });
-          if (sibLink) {
-            await prisma.parentStudent.upsert({
-              where: { parentId_studentId: { parentId: sibLink.parentId, studentId: student.id } },
-              update: {},
-              create: { parentId: sibLink.parentId, studentId: student.id, relationship: "Mother" },
-            });
-          }
-        }
       }
     }
   }
-  console.log(`✅ ${totalStudents} students, ${totalParents} parent accounts`);
+  console.log(`✅ ${totalStudents} students`);
 
   // ══════════════════════════════════════════════════════
   // 10b. EXAM ROUTINES
@@ -737,13 +711,11 @@ async function main() {
 ║  Admin       : admin@school.edu.np       ║
 ║  Accountant  : accountant@school.edu.np  ║
 ║  Teacher     : ram.sharma@school.edu.np  ║
-║  Parent      : parent.nursery.a.0@...    ║
 ║  All passwords: [role]123                ║
 ╠══════════════════════════════════════════╣
 ║  School      : ${school.name.padEnd(24)}║
 ║  Students    : ${String(totalStudents).padEnd(24)}║
 ║  Teachers    : ${String(classTeachers.length + subjectSpecialists.length + sectionBTeachers.length).padEnd(24)}║
-║  Parents     : ${String(totalParents).padEnd(24)}║
 ║  Marks       : ${String(marksCount).padEnd(24)}║
 ║  Exam Routine: ${String(routineCount).padEnd(24)}║
 ║  Payments    : ${String(paymentCount).padEnd(24)}║

@@ -1,13 +1,4 @@
-/**
- * Results publish workflow (W1)
- *
- * The failure this exists to prevent is specific: a parent opens the portal on
- * day one of marks entry and sees a GPA computed from one
- * subject, with nothing distinguishing it from a finished result. So the tests
- * that matter most are the ones asserting what a PARENT can see
- * at each stage — including through the PDF route, which would otherwise be a
- * one-URL bypass of the whole thing.
- */
+/** Results publishing and staff report access. */
 
 import request from "supertest";
 import {
@@ -29,7 +20,6 @@ import * as pdfService from "../../services/pdf.service";
 let adminToken: string;
 let classTeacherToken: string;
 let otherTeacherToken: string;
-let parentToken: string;
 
 let yearId: string;
 let gradeId: string;
@@ -133,12 +123,7 @@ beforeAll(async () => {
   });
   otherTeacherToken = (await loginAs("other@publish.test")).token;
 
-  const parent = await createTestUser(school.id, "PARENT", {
-    email: "parent@publish.test",
-    password: "Test@123",
-  });
-  await prisma.parentStudent.create({ data: { parentId: parent.id, studentId } });
-  parentToken = (await loginAs("parent@publish.test")).token;
+
 });
 
 afterEach(async () => {
@@ -150,27 +135,7 @@ afterAll(async () => {
   await disconnectDatabase();
 });
 
-describe("what a family sees before results are published (W1e)", () => {
-  it("gives a parent an explicit pending state, not a number and not an error", async () => {
-    const res = await termReport(parentToken).expect(200);
-
-    expect(res.body.data.pending).toBe(true);
-    expect(res.body.data.examName).toBe("First Terminal");
-    expect(res.body.data.message).toMatch(/not been published/i);
-    // The thing this whole feature exists to stop reaching a family. Field
-    // names taken from the real payload — `gpa` is undefined on a *finished*
-    // report too, so asserting that would prove nothing.
-    expect(res.body.data.overallGpa).toBeUndefined();
-    expect(res.body.data.subjects).toBeUndefined();
-  });
-
-  it("keeps the PDF and its on-screen preview pending until publication", async () => {
-    for (const query of ["", "?format=html"]) {
-      await request(app).get(`/pdf/term/${studentId}/${firstTermId}${query}`)
-        .set("Authorization", authHeader(parentToken)).expect(403);
-    }
-  });
-
+describe("staff report previews", () => {
   it("gives the class teacher the preview as the PDF's own HTML", async () => {
     const res = await request(app)
       .get(`/pdf/term/${studentId}/${firstTermId}?format=html`)
@@ -181,7 +146,7 @@ describe("what a family sees before results are published (W1e)", () => {
     expect(res.body.data.html).toContain("Credit Hr.");
   });
 
-  it("leaves admins and the student's own teachers seeing everything, unaffected by the publish gate (W1g)", async () => {
+  it("lets admins and assigned teachers preview draft results", async () => {
     for (const token of [adminToken, classTeacherToken]) {
       const res = await termReport(token).expect(200);
       expect(res.body.data.pending).toBeUndefined();
@@ -189,30 +154,16 @@ describe("what a family sees before results are published (W1e)", () => {
     }
   });
 
-  it("refuses a teacher who isn't assigned to the student's section, publish gate aside (S7)", async () => {
+  it("refuses a teacher who is not assigned to the student's section", async () => {
     // otherTeacherToken is class teacher of otherSectionId, not this student's
     // section — S7 scopes teacher report access to assigned sections, so this
     // is a 403 regardless of publish state.
     await termReport(otherTeacherToken).expect(403);
   });
 
-  it("keeps results pending while the class teacher has only marked them READY", async () => {
-    await setStatus({ sectionId, examTypeId: firstTermId }, "ready", classTeacherToken).expect(200);
-
-    // READY is a hand-off to the admin, not a release to families.
-    expect((await termReport(parentToken).expect(200)).body.data.pending).toBe(true);
-  });
 });
 
-describe("what a family sees once published", () => {
-  it("returns the published report to a linked parent", async () => {
-    await publishFirstTerm();
-    const res = await termReport(parentToken).expect(200);
-    expect(res.body.data.pending).toBeUndefined();
-    expect(res.body.data.subjects.length).toBe(2);
-    expect(res.body.data.overallGpa).toBeGreaterThan(0);
-  });
-
+describe("publishing and unpublishing", () => {
   it("publishes one section without publishing another", async () => {
     const classmateInB = await createTestStudent(otherSectionId, { name: "Chetan B", rollNo: 1 });
     await prisma.mark.create({
@@ -225,7 +176,10 @@ describe("what a family sees once published", () => {
       adminToken
     ).expect(200);
 
-    expect((await termReport(parentToken).expect(200)).body.data.pending).toBeUndefined();
+    const published = await prisma.examResultStatus.findUniqueOrThrow({
+      where: { examTypeId_sectionId: { examTypeId: firstTermId, sectionId } },
+    });
+    expect(published.status).toBe("PUBLISHED");
 
     const other = await prisma.examResultStatus.findUnique({
       where: { examTypeId_sectionId: { examTypeId: firstTermId, sectionId: otherSectionId } },
@@ -235,12 +189,10 @@ describe("what a family sees once published", () => {
     await prisma.student.delete({ where: { id: classmateInB.id } });
   });
 
-  it("goes back to pending when an admin unpublishes", async () => {
+  it("returns to READY when an admin unpublishes", async () => {
     await publishFirstTerm();
     await setStatus({ examTypeId: firstTermId, sectionIds: [sectionId] }, "unpublish", adminToken).expect(200);
 
-    expect((await termReport(parentToken).expect(200)).body.data.pending).toBe(true);
-    // Withdrawing the release doesn't unsay "entry is finished".
     const row = await prisma.examResultStatus.findUniqueOrThrow({
       where: { examTypeId_sectionId: { examTypeId: firstTermId, sectionId } },
     });
@@ -248,41 +200,9 @@ describe("what a family sees once published", () => {
   });
 });
 
-describe("the annual result is gated by its terms, not published separately", () => {
-  it("stays pending while any weighted term is unpublished, and names which", async () => {
-    await publishFirstTerm();
-
-    const res = await finalReport(parentToken).expect(200);
-    expect(res.body.data.pending).toBe(true);
-    expect(res.body.data.pendingTerms).toEqual(["Final"]);
-  });
-
-  it("appears once every weighted term is out", async () => {
-    await publishFirstTerm();
-    await setStatus({ examTypeId: finalExamId, all: true, notify: false }, "publish", adminToken).expect(200);
-
-    const res = await finalReport(parentToken).expect(200);
-    expect(res.body.data.pending).toBeUndefined();
-    expect(res.body.data.subjects.length).toBe(2);
-  });
-
-  it("ignores a term carrying no weight in this grade's policy", async () => {
-    const makeup = await prisma.examType.create({
-      data: { name: "Makeup", academicYearId: yearId, displayOrder: 3 },
-    });
-    await prisma.gradingPolicy.create({
-      data: { examTypeId: makeup.id, gradeId, weightagePercent: 0 },
-    });
-
-    await publishFirstTerm();
-    await setStatus({ examTypeId: finalExamId, all: true, notify: false }, "publish", adminToken).expect(200);
-
-    // Makeup is never published, but it weights 0, so it holds nothing back.
-    expect((await finalReport(parentToken).expect(200)).body.data.pending).toBeUndefined();
-
-    await prisma.gradingPolicy.deleteMany({ where: { examTypeId: makeup.id } });
-    await prisma.examType.delete({ where: { id: makeup.id } });
-  });
+it("gives staff the annual report using the grade's weighted terms", async () => {
+  const res = await finalReport(adminToken).expect(200);
+  expect(res.body.data.subjects).toHaveLength(2);
 });
 
 describe("who may download the report card PDF (X5)", () => {
@@ -300,30 +220,20 @@ describe("who may download the report card PDF (X5)", () => {
   const termPdf = (token: string, sid = studentId) =>
     request(app).get(`/pdf/term/${sid}/${firstTermId}`).set("Authorization", authHeader(token));
 
-  it("gives a linked parent their child’s published PDF", async () => {
-    await publishFirstTerm();
-
-    const res = await termPdf(parentToken).expect(200);
+  it("gives an assigned teacher the PDF", async () => {
+    const res = await termPdf(classTeacherToken).expect(200);
     expect(res.headers["content-type"]).toBe("application/pdf");
   });
 
-  it("refuses a parent the PDF of a child who is not theirs", async () => {
-    await publishFirstTerm();
-
-    // Bina is in the same section and equally published — being allowed the
-    // route at all is what makes this check the one that matters.
-    await termPdf(parentToken, classmateId).expect(403);
+  it("refuses a teacher assigned to a different section", async () => {
+    await termPdf(otherTeacherToken).expect(403);
   });
 
-  it("gives a linked parent the annual PDF once every term is out", async () => {
-    await publishFirstTerm();
-    await setStatus({ examTypeId: finalExamId, all: true, notify: false }, "publish", adminToken).expect(200);
-
-    await request(app)
-      .get(`/pdf/final/${studentId}/${yearId}`)
-      .set("Authorization", authHeader(parentToken))
-      .expect(200);
+  it("gives the admin the annual PDF", async () => {
+    await request(app).get(`/pdf/final/${studentId}/${yearId}`)
+      .set("Authorization", authHeader(adminToken)).expect(200);
   });
+
 });
 
 describe("who may mark a section's results complete (W1a)", () => {
@@ -334,10 +244,6 @@ describe("who may mark a section's results complete (W1a)", () => {
 
   it("refuses a teacher who is class teacher of a different section", async () => {
     await setStatus({ sectionId, examTypeId: firstTermId }, "ready", otherTeacherToken).expect(403);
-  });
-
-  it("refuses a parent outright", async () => {
-    await setStatus({ sectionId, examTypeId: firstTermId }, "ready", parentToken).expect(403);
   });
 
   it("refuses to publish as a teacher — that is the admin's act (W1d)", async () => {

@@ -5,7 +5,7 @@ import { api } from "@/lib/api";
 interface User {
   id: string;
   email: string;
-  role: "SUPER_ADMIN" | "ADMIN" | "TEACHER" | "PARENT" | "ACCOUNTANT";
+  role: "SUPER_ADMIN" | "ADMIN" | "TEACHER" | "ACCOUNTANT";
   schoolId?: string | null;
   teacher?: { id: string; name: string } | null;
 }

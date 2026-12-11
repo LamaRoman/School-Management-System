@@ -21,8 +21,8 @@ enum UserRole {
   ADMIN
   ACCOUNTANT
   TEACHER
-  STUDENT
-  PARENT
+  STUDENT // Retired login role retained for historical user records
+  PARENT  // Retired login role retained for historical user records
 }
 
 enum AttendanceStatus {
@@ -34,10 +34,9 @@ enum AttendanceStatus {
 // from ExamType.isFinal (which is about weighting in the annual result) and
 // from Notice.isPublished (which is about the announcement, not the data).
 //
-//   DRAFT     — marks entry in progress. Parents and guardians see "Pending".
-//   READY     — the section's class teacher says entry is done. Still not
-//               visible to families; this is a hand-off, not a publish.
-//   PUBLISHED — an admin has released it. Now visible in the portals.
+//   DRAFT     — marks entry in progress.
+//   READY     — the section's class teacher has marked entry complete.
+//   PUBLISHED — a school admin has published the results.
 enum ResultStatus {
   DRAFT
   READY
@@ -588,6 +587,7 @@ model ReportCardSettings {
   showNepaliName    Boolean @default(false) @map("show_nepali_name")
   logoPosition      String  @default("center") @map("logo_position")
   logoSize          String  @default("medium") @map("logo_size")
+  design            String  @default("DESIGN_1")
   createdAt         DateTime @default(now()) @map("created_at")
   updatedAt         DateTime @updatedAt @default(now()) @map("updated_at")
 
@@ -789,7 +789,7 @@ model Notice {
   content         String
   type            String   @default("GENERAL")     // GENERAL, EXAM, EVENT, HOLIDAY, FEE
   priority        String   @default("NORMAL")      // NORMAL, IMPORTANT, URGENT
-  targetAudience  String   @default("ALL") @map("target_audience")  // ALL, TEACHERS, STUDENTS, PARENTS
+  targetAudience  String   @default("ALL") @map("target_audience")  // ALL or TEACHERS. STUDENTS and PARENTS can appear on archived notices.
   gradeId         String?  @map("grade_id")        // optional — for grade-specific notices
   publishDate     String   @map("publish_date")    // BS date
   expiryDate      String?  @map("expiry_date")     // BS date, null = no expiry

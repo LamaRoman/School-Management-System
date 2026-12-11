@@ -209,18 +209,6 @@ async function main() {
     },
   });
 
-  // ── Parent, linked to the student ──
-  const parentUser = await prisma.user.upsert({
-    where: { email: "ram.devkota@demo.local" },
-    update: { password: await pw("demo1234"), role: "PARENT", schoolId: school.id, isActive: true },
-    create: { email: "ram.devkota@demo.local", password: await pw("demo1234"), role: "PARENT", schoolId: school.id, isActive: true },
-  });
-  await prisma.parentStudent.upsert({
-    where: { parentId_studentId: { parentId: parentUser.id, studentId: student.id } },
-    update: {},
-    create: { parentId: parentUser.id, studentId: student.id },
-  });
-
   // ── Marks — a deliberate spread from A+ down to D so the report shows
   // off every grade band, not just one flat performance level ──
   const markPlan: Record<string, { theory: number; practical: number }> = {
@@ -272,7 +260,6 @@ async function main() {
   console.log(`Exam:          ${examType.name}\n`);
   console.log("Logins (all password: demo1234):");
   console.log(`  Teacher: sunita.gurung@demo.local`);
-  console.log(`  Parent:  ram.devkota@demo.local\n`);
   console.log("Direct PDF test URL:");
   console.log(`  GET /api/pdf/term/${student.id}/${examType.id}\n`);
   console.log(`studentId:  ${student.id}`);

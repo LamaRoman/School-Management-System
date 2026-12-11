@@ -1,4 +1,4 @@
-// Pure helpers for the Results screen (class teacher marks an exam complete; an admin publishes).
+// Display the status of marks entry for the class teacher.
 
 export type ResultStatus = 'DRAFT' | 'READY' | 'PUBLISHED';
 
@@ -12,16 +12,16 @@ export interface StatusInfo { title: string; detail: string; tone: 'muted' | 'in
 
 export function statusInfo(status: ResultStatus, markedReadyBy: string | null): StatusInfo {
   if (status === 'PUBLISHED') {
-    return { title: 'Published', detail: 'Parents and guardians can see these results.', tone: 'success' };
+    return { title: 'Complete', detail: 'Marks entry is complete.', tone: 'success' };
   }
   if (status === 'READY') {
     return {
       title: 'Marked complete',
-      detail: `Marked complete${markedReadyBy ? ` by ${markedReadyBy}` : ''}. Waiting for an admin to publish — families cannot see these yet.`,
+      detail: `Marked complete${markedReadyBy ? ` by ${markedReadyBy}` : ''}.`,
       tone: 'info',
     };
   }
-  return { title: 'Entry in progress', detail: 'Families see a “not published yet” message until an admin publishes.', tone: 'muted' };
+  return { title: 'Entry in progress', detail: 'Enter the remaining marks and mark this section complete when ready.', tone: 'muted' };
 }
 
 /** Which action the class teacher may take. Once published only an admin can change it. */

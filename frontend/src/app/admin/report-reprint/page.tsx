@@ -114,11 +114,10 @@ export default function ReportReprintPage() {
     <div>
       <div className="mb-6">
         <h1 className="text-2xl font-display font-bold text-primary flex items-center gap-2">
-          <History size={22} /> Reprint Past Report Card
+          <History size={22} /> Report Cards
         </h1>
         <p className="text-sm text-gray-500 mt-1">
-          Look up any student from a past academic year and reprint their report card — for
-          transfer certificates, records requests, or a lost copy.
+          Select a student and exam to print or download a report card.
         </p>
       </div>
 

@@ -85,7 +85,7 @@ function WrongAppScreen() {
     <View style={s.wrongApp}>
       <Text style={s.icon}>🏫</Text>
       <Text style={s.title}>Wrong App</Text>
-      <Text style={s.msg}>This app is for school staff only (teachers and accountants).{'\n\n'}Parents and guardians should use the <Text style={s.bold}>Zentara Parent</Text> app.</Text>
+      <Text style={s.msg}>Use this app with a teacher or accountant account.</Text>
       <TouchableOpacity style={s.btn} onPress={logout}><Text style={s.btnText}>Log out</Text></TouchableOpacity>
     </View>
   );
@@ -166,7 +166,6 @@ const s = StyleSheet.create({
   wrongApp: { flex: 1, backgroundColor: Colors.surface, alignItems: 'center', justifyContent: 'center', padding: Spacing.xxxl, gap: Spacing.lg },
   icon: { fontSize: 64 }, title: { fontSize: 24, fontWeight: FontWeight.bold as any, color: Colors.text },
   msg: { fontSize: FontSize.md, color: Colors.textMuted, textAlign: 'center', lineHeight: 24 },
-  bold: { fontWeight: FontWeight.bold as any, color: Colors.primary },
   btn: { backgroundColor: Colors.danger, paddingHorizontal: Spacing.xxxl, paddingVertical: Spacing.md, borderRadius: 8, marginTop: Spacing.md },
   btnText: { color: Colors.white, fontWeight: FontWeight.bold as any, fontSize: FontSize.md },
 });

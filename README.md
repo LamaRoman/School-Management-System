@@ -30,13 +30,11 @@ School-Management-System/
 │       ├── components/
 │       ├── hooks/
 │       └── lib/
-├── mobile-staff/     ← Expo app for teachers and accountants
-│   └── src/
-└── mobile-parent/    ← Expo app for parents and guardians
+└── mobile-staff/     ← Expo app for teachers and accountants
     └── src/
 ```
 
-Each of the four sub-projects has its own `package.json` and `package-lock.json`. There is no root-level workspace; install and run each one independently.
+Each of the three sub-projects has its own `package.json` and `package-lock.json`. There is no root-level workspace; install and run each one independently.
 
 ## Getting Started
 
@@ -64,10 +62,10 @@ npm install
 npm run dev                # starts web app on http://localhost:3000
 ```
 
-### Mobile apps (optional)
+### Staff mobile app (optional)
 
 ```bash
-cd mobile-staff   # or mobile-parent
+cd mobile-staff
 npm install
 npx expo start
 ```

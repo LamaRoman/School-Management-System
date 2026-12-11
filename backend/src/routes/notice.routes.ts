@@ -6,7 +6,7 @@ import { AppError } from "../middleware/errorHandler";
 import { Prisma } from "@prisma/client";
 
 const router = Router();
-const noticeAudiences = z.enum(["ALL", "TEACHERS", "PARENTS"]);
+const noticeAudiences = z.enum(["ALL", "TEACHERS"]);
 
 // Schema reference:
 //   Notice { id, title, content, type, priority, targetAudience, gradeId?, publishDate, expiryDate?, isPublished, isPinned, createdById, createdAt, updatedAt }
@@ -22,10 +22,7 @@ router.get("/", authenticate, async (req, res) => {
 
   const where: any = { createdBy: { schoolId } };
 
-  if (user.role === "PARENT") {
-    where.isPublished = true;
-    where.targetAudience = { in: ["ALL", "PARENTS"] };
-  } else if (user.role === "TEACHER" || user.role === "ACCOUNTANT") {
+  if (user.role === "TEACHER" || user.role === "ACCOUNTANT") {
     // Teachers and accountants see ALL + TEACHERS targeted notices, plus ones they created
     where.OR = [
       { targetAudience: "ALL" },

@@ -98,20 +98,13 @@ async function authorizeStudentRead(userId: string, role: string, studentId: str
     return;
   }
 
-  // Parents can only see linked children
-  if (role === "PARENT") {
-    const link = await prisma.parentStudent.findFirst({ where: { parentId: userId, studentId } });
-    if (!link) throw new AppError("You can only view your linked children", 403);
-    return;
-  }
-
   throw new AppError("Not authorized", 403);
 }
 
 // ─── ROUTES ─────────────────────────────────────────────
 
 // GET /api/students?sectionId=xxx&gradeId=xxx
-// Admin/Accountant: all students. Teacher: only their assigned sections. Student/Parent: denied (use /me or /my-children).
+// Admins and accountants see their school. Teachers see their assigned sections.
 router.get("/", authenticate, async (req, res) => {
   const user = req.user!;
   const schoolId = getSchoolId(req);
@@ -143,10 +136,6 @@ router.get("/", authenticate, async (req, res) => {
     if (subject.isOptional) {
       where.optionalSubjects = { some: { subjectId: String(subjectId) } };
     }
-  }
-
-  if (user.role === "PARENT") {
-    throw new AppError("Use /parents/my-children instead", 403);
   }
 
   // Teachers can only list students in sections they're assigned to
@@ -524,22 +513,16 @@ const PERMANENT_DELETE_PHRASE = "delete permanently";
  * rather than in general terms.
  */
 async function studentDeleteImpact(studentId: string) {
-  const [marks, attendanceDays, payments, parents] = await Promise.all([
+  const [marks, attendanceDays, payments] = await Promise.all([
     prisma.mark.count({ where: { studentId } }),
     prisma.dailyAttendance.count({ where: { studentId } }),
     prisma.feePayment.aggregate({ where: { studentId }, _count: true, _sum: { amount: true } }),
-    prisma.parentStudent.findMany({
-      where: { studentId },
-      select: { parentId: true, parent: { select: { _count: { select: { parentLinks: true } } } } },
-    }),
   ]);
   return {
     marks,
     attendanceDays,
     feePayments: payments._count,
     feeAmount: payments._sum.amount ?? 0,
-    // A parent whose only child in the school is this student loses their login too.
-    parentLoginsRemoved: parents.filter((p) => p.parent._count.parentLinks <= 1).map((p) => p.parentId),
   };
 }
 
@@ -548,15 +531,12 @@ router.get("/:id/delete-impact", authenticate, authorize("ADMIN"), async (req, r
   const schoolId = getSchoolId(req);
   await verifyStudent(req.params.id, schoolId);
   const impact = await studentDeleteImpact(req.params.id);
-  res.json({ data: { ...impact, parentLoginsRemoved: impact.parentLoginsRemoved.length } });
+  res.json({ data: impact });
 });
 
 // DELETE /api/students/:id/permanent { confirm: "delete permanently" } (admin only)
 //
-// Irreversible: the student and everything attached — marks, attendance, report-card
-// snapshots and parent links — plus the student's login, and the
-// login of any parent left with no children in the school. Only a deactivated student can
-// be deleted, so it always takes two deliberate steps.
+// Only a deactivated student without fee history can be permanently deleted.
 router.delete("/:id/permanent", authenticate, authorize("ADMIN"), async (req, res) => {
   const schoolId = getSchoolId(req);
   await verifyStudent(req.params.id, schoolId);
@@ -576,17 +556,8 @@ router.delete("/:id/permanent", authenticate, authorize("ADMIN"), async (req, re
       throw new AppError("This student has fee history and must remain deactivated to preserve their receipts.", 409);
     }
 
-    const [studentLogins, parentLinks] = await Promise.all([
-      tx.user.findMany({ where: { studentId: student.id }, select: { id: true } }),
-      tx.parentStudent.findMany({
-        where: { studentId: student.id },
-        select: { parentId: true, parent: { select: { _count: { select: { parentLinks: true } } } } },
-      }),
-    ]);
-    const removedUserIds = [
-      ...studentLogins.map(user => user.id),
-      ...parentLinks.filter(link => link.parent._count.parentLinks <= 1).map(link => link.parentId),
-    ];
+    const studentLogins = await tx.user.findMany({ where: { studentId: student.id }, select: { id: true } });
+    const removedUserIds = studentLogins.map(user => user.id);
     if (removedUserIds.length) await tx.user.deleteMany({ where: { id: { in: removedUserIds } } });
     await tx.student.delete({ where: { id: student.id } });
     return { student, removedUserIds };

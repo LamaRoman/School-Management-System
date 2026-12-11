@@ -99,7 +99,7 @@ export default function StudentsPage() {
   // Irreversible. Says what will be erased, with this student's numbers, and needs the
   // phrase typed; the server checks the phrase and that the student is deactivated too.
   const handlePermanentDelete = async (s: Student) => {
-    let impact: { marks: number; attendanceDays: number; feePayments: number; feeAmount: number; parentLoginsRemoved: number };
+    let impact: { marks: number; attendanceDays: number; feePayments: number; feeAmount: number };
     try { impact = await api.get(`/students/${s.id}/delete-impact`); } catch (err: any) { toast.error(err.message); return; }
     if (impact.feePayments > 0) {
       toast.error("This student has fee history and must remain deactivated to preserve their receipts.");
@@ -108,7 +108,6 @@ export default function StudentsPage() {
     const lines = [
       `${s.name} and everything attached will be erased for good:`,
       `• ${impact.marks} marks, ${impact.attendanceDays} days of attendance, report cards`,
-      ...(impact.parentLoginsRemoved ? [`• ${impact.parentLoginsRemoved} parent login${impact.parentLoginsRemoved === 1 ? "" : "s"} with no other children`] : []),
       "This cannot be undone.",
     ];
     if (!await confirm({ title: "Delete permanently", message: lines.join("\n"), confirmLabel: "Delete permanently", variant: "danger", typeToConfirm: "delete permanently" })) return;

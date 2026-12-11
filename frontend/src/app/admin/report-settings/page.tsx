@@ -1,10 +1,12 @@
 "use client";
 import { useState, useEffect } from "react";
+import Link from "next/link";
 import { api } from "@/lib/api";
 import toast from "react-hot-toast";
 import { Save, Settings, Upload, Trash2 } from "lucide-react";
 
 interface SettingsData {
+  design: "DESIGN_1" | "DESIGN_2";
   showTheoryPrac: boolean;
   showGrade: boolean;
   showGpa: boolean;
@@ -176,6 +178,30 @@ export default function ReportCardSettingsPage() {
       )}
 
       <div className="space-y-6">
+        <section className="card p-5" aria-labelledby="report-card-design-label">
+          <label id="report-card-design-label" htmlFor="report-card-design" className="block font-display font-bold text-primary mb-2">
+            Report Card Design
+          </label>
+          <select
+            id="report-card-design"
+            className="input max-w-sm"
+            value={settings.design ?? "DESIGN_1"}
+            onChange={(event) => {
+              const design = event.target.value === "DESIGN_2" ? "DESIGN_2" : "DESIGN_1";
+              const updated: SettingsData = { ...settings, design };
+              setSettings(updated);
+              setHasChanges(JSON.stringify(updated) !== JSON.stringify(originalSettings));
+            }}
+          >
+            <option value="DESIGN_1">Design 1 · Current Report Card</option>
+            <option value="DESIGN_2">Design 2 · Grade Sheet</option>
+          </select>
+          <p className="mt-2 text-xs text-gray-500">
+            Both designs support A4 and A5. Set the paper size for each exam in{" "}
+            <Link href="/admin/exam-types" className="font-medium text-primary underline">Exam Types</Link>.
+          </p>
+        </section>
+
         {/* Logo Upload */}
         <div className="card p-5">
           <div className="flex items-center gap-2 mb-1">
@@ -280,8 +306,9 @@ export default function ReportCardSettingsPage() {
       {/* Preview hint */}
       <div className="mt-6 card p-4 text-center">
         <p className="text-xs text-gray-500">
-          Changes apply to all report cards — browser view, PDF downloads, and batch prints.
-          Log in as a student to preview how the report card looks with these settings.
+          Save your settings, then open{" "}
+          <Link href="/admin/report-reprint" className="font-medium text-primary underline">Report Cards</Link>{" "}
+          to download or print a sample.
         </p>
       </div>
     </div>

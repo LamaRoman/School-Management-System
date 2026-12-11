@@ -42,6 +42,7 @@ router.get("/", authenticate, async (req, res) => {
 router.put("/", authenticate, authorize("ADMIN"), async (req, res) => {
   const schoolId = getSchoolId(req);
   const schema = z.object({
+    design: z.enum(["DESIGN_1", "DESIGN_2"]).optional(),
     showTheoryPrac: z.boolean().optional(),
     showGrade: z.boolean().optional(),
     showGpa: z.boolean().optional(),

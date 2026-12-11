@@ -386,3 +386,97 @@ describe("PDF concurrency cap", () => {
     expect(getPdfConcurrency().queued).toBe(0);
   }, 120000);
 });
+
+describe("General Observation on printed report cards", () => {
+  it("prints only recorded ratings from active categories in individual and class reports", async () => {
+    const paths = [
+      `/pdf/term/${ctx.student.id}/${firstTermId}`,
+      `/pdf/final/${ctx.student.id}/${ctx.year.id}`,
+      `/pdf/class/term/${ctx.section.id}/${firstTermId}`,
+      `/pdf/class/final/${ctx.section.id}/${ctx.year.id}`,
+    ];
+
+    async function renderReports() {
+      const { captured, restore } = captureHtml();
+      try {
+        for (const path of paths) {
+          await request(app).get(path).set("Authorization", authHeader(adminToken)).expect(200);
+        }
+      } finally {
+        restore();
+      }
+      expect(captured).toHaveLength(paths.length);
+      return captured;
+    }
+
+    for (const html of await renderReports()) expect(html).not.toContain("General Observation");
+
+    const rated = await prisma.observationCategory.create({
+      data: { gradeId: ctx.grade.id, name: "Class Participation" },
+    });
+    const unrated = await prisma.observationCategory.create({
+      data: { gradeId: ctx.grade.id, name: "Handwriting" },
+    });
+    try {
+      for (const html of await renderReports()) expect(html).not.toContain("General Observation");
+
+      await prisma.observationResult.createMany({
+        data: [firstTermId, finalTermId].map(examTypeId => ({
+          studentId: ctx.student.id, categoryId: rated.id, examTypeId,
+          academicYearId: ctx.year.id, grade: "A+",
+        })),
+      });
+      for (const html of await renderReports()) {
+        expect(html).toMatch(/General Observation<\/caption>\s*<tr><td[^>]*>Class Participation<\/td><td[^>]*>A\+<\/td><\/tr>/);
+        expect(html).not.toContain("Handwriting");
+      }
+
+      await prisma.observationCategory.update({ where: { id: rated.id }, data: { isActive: false } });
+      for (const html of await renderReports()) expect(html).not.toContain("General Observation");
+    } finally {
+      await prisma.observationCategory.deleteMany({ where: { id: { in: [rated.id, unrated.id] } } });
+    }
+  });
+});
+
+describe("Report card design settings", () => {
+  it("defaults to Design 1, persists Design 2, and uses the selected layout in previews and all PDF routes", async () => {
+    const authorization = authHeader(adminToken);
+    const settingsPath = "/report-card-settings";
+    const termPath = `/pdf/term/${ctx.student.id}/${firstTermId}`;
+    const paths = [
+      termPath,
+      `/pdf/final/${ctx.student.id}/${ctx.year.id}`,
+      `/pdf/class/term/${ctx.section.id}/${firstTermId}`,
+      `/pdf/class/final/${ctx.section.id}/${ctx.year.id}`,
+    ];
+    const settings = await request(app).get(settingsPath).set("Authorization", authorization).expect(200);
+    expect(settings.body.data.design).toBe("DESIGN_1");
+
+    await request(app).put(settingsPath).set("Authorization", authorization).send({ design: "unknown" }).expect(400);
+    const { captured, restore } = captureHtml();
+    try {
+      await request(app).put(settingsPath).set("Authorization", authorization).send({ design: "DESIGN_2" }).expect(200);
+      const saved = await request(app).get(settingsPath).set("Authorization", authorization).expect(200);
+      expect(saved.body.data.design).toBe("DESIGN_2");
+
+      const preview = await request(app).get(termPath + "?format=html").set("Authorization", authorization).expect(200);
+      expect(preview.body.data.html).toContain('data-report-design="DESIGN_2"');
+      expect(preview.body.data.html).toContain("Grade Sheet</h1>");
+      for (const path of paths) {
+        await request(app).get(path + "?mode=bw").set("Authorization", authorization).expect(200);
+      }
+      expect(captured).toHaveLength(paths.length);
+      for (const html of captured) {
+        expect(html).toContain('data-report-design="DESIGN_2"');
+        expect(html).toContain("Grade Point");
+        expect(html).not.toContain("General Observation");
+      }
+    } finally {
+      restore();
+      await request(app).put(settingsPath).set("Authorization", authorization).send({ design: "DESIGN_1" }).expect(200);
+    }
+    const preview = await request(app).get(termPath + "?format=html").set("Authorization", authorization).expect(200);
+    expect(preview.body.data.html).toContain('data-report-design="DESIGN_1"');
+  });
+});

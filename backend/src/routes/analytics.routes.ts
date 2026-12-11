@@ -10,10 +10,8 @@ import { getDayStatus, type DayStatus } from "../services/schoolDay.service";
 const router = Router();
 
 // ─── Dashboard cache ──────────────────────────────────────
-// This is the admin's landing page, and everything on it except today's
-// present/absent counts derives from data that changes a few times a term —
-// marks entry, a new enrolment — not a few times a minute. Recomputing all of
-// it on every load was the bulk of P5.
+// Academic analytics are cached across dashboard loads. Today's attendance
+// and pending admissions are calculated separately on each request.
 //
 // Deliberately in-process rather than Redis: one Railway instance, and the
 // worst case of a cold cache is the same work the endpoint used to do every
@@ -63,50 +61,55 @@ router.get("/dashboard", authenticate, authorize("ADMIN"), async (req, res) => {
   const schoolId = getSchoolId(req);
   const { academicYearId, todayBS } = req.query;
 
-  const yearId = academicYearId
-    ? String(academicYearId)
-    : (await prisma.academicYear.findFirst({ where: { isActive: true, schoolId } }))?.id;
+  const year = academicYearId
+    ? await verifyAcademicYear(String(academicYearId), schoolId)
+    : await prisma.academicYear.findFirst({ where: { isActive: true, schoolId }, select: { id: true } });
 
-  if (yearId) await verifyAcademicYear(yearId, schoolId);
+  if (!year) return res.json({ data: null });
+  const yearId = year.id;
 
-  if (!yearId) {
-    return res.json({ data: null });
-  }
+  // Fresh on every request. Group by section in one query and use the same active
+  // roster as attendance entry. A section is complete when every student is marked.
+  const liveSummary = async () => {
+    const date = typeof todayBS === "string" ? todayBS : "";
+    type SectionAttendance = {
+      sectionId: string; sectionName: string; gradeName: string;
+      studentCount: number; present: number; absent: number;
+    };
+    const sectionAttendance: Promise<SectionAttendance[]> = date ? prisma.$queryRaw<SectionAttendance[]>`
+        SELECT sec.id AS "sectionId", sec.name AS "sectionName", grd.name AS "gradeName",
+               COUNT(*)::int AS "studentCount",
+               COUNT(*) FILTER (WHERE att.status = 'PRESENT')::int AS present,
+               COUNT(*) FILTER (WHERE att.status = 'ABSENT')::int AS absent
+        FROM grades grd
+        JOIN sections sec ON sec.grade_id = grd.id
+        JOIN students stu ON stu.section_id = sec.id AND stu.is_active
+        LEFT JOIN daily_attendances att ON att.student_id = stu.id
+          AND att.academic_year_id = ${yearId} AND att.date = ${date}
+        WHERE grd.academic_year_id = ${yearId}
+        GROUP BY sec.id, sec.name, grd.name, grd.display_order
+        ORDER BY grd.display_order, grd.name, sec.name
+      ` : Promise.resolve([]);
+    const [sections, day, pendingAdmissions] = await Promise.all([
+      sectionAttendance,
+      date ? getDayStatus(schoolId, date).catch(() => null) : null,
+      prisma.admission.count({ where: { academicYearId: yearId, status: "PENDING" } }),
+    ]);
+    const todayStatus: Pick<DayStatus, "closed" | "reasons"> | null = day
+      ? { closed: day.closed, reasons: day.reasons } : null;
+    const todayPresent = sections.reduce((sum, section) => sum + section.present, 0);
+    const todayAbsent = sections.reduce((sum, section) => sum + section.absent, 0);
+    const pendingSections = todayStatus?.closed ? [] : sections
+      .map(({ present, absent, ...section }) => ({ ...section, marked: present + absent }))
+      .filter(section => section.marked < section.studentCount);
 
-  // Today's counts are deliberately outside the cache: an admin watching
-  // attendance arrive through the morning should see it arrive. It is one
-  // grouped count, so serving it fresh on a cache hit is nearly free.
-  const todayCounts = async () => {
-    let todayPresent = 0;
-    let todayAbsent = 0;
-    if (todayBS) {
-      const byStatus = await prisma.dailyAttendance.groupBy({
-        by: ["status"],
-        where: { date: String(todayBS), academicYearId: yearId },
-        _count: { _all: true },
-      });
-      todayPresent = byStatus.find((r) => r.status === "PRESENT")?._count._all ?? 0;
-      todayAbsent = byStatus.find((r) => r.status === "ABSENT")?._count._all ?? 0;
-    }
-    // Is today a weekly day off / holiday? Lets the dashboard say "Closed" instead of an
-    // empty "—". Only computed when the client sent a valid todayBS; never fails the dashboard.
-    let todayStatus: Pick<DayStatus, "closed" | "reasons"> | null = null;
-    if (todayBS) {
-      try {
-        const st = await getDayStatus(schoolId, String(todayBS));
-        todayStatus = { closed: st.closed, reasons: st.reasons };
-      } catch {
-        todayStatus = null;
-      }
-    }
-    return { todayPresent, todayAbsent, todayStatus };
+    return { todayPresent, todayAbsent, todayStatus, pendingSections, pendingAdmissions };
   };
 
   const cached = readDashboardCache(schoolId, yearId);
   if (cached) {
-    const { todayPresent, todayAbsent, todayStatus } = await todayCounts();
     return res.json({
-      data: { ...cached, summary: { ...cached.summary, todayPresent, todayAbsent, todayStatus } },
+      data: { ...cached, summary: { ...cached.summary, ...await liveSummary() } },
     });
   }
 
@@ -304,10 +307,8 @@ router.get("/dashboard", authenticate, authorize("ADMIN"), async (req, res) => {
   };
   writeDashboardCache(schoolId, yearId, payload);
 
-  const { todayPresent, todayAbsent, todayStatus } = await todayCounts();
-
   res.json({
-    data: { ...payload, summary: { ...payload.summary, todayPresent, todayAbsent, todayStatus } },
+    data: { ...payload, summary: { ...payload.summary, ...await liveSummary() } },
   });
 });
 
@@ -336,6 +337,7 @@ router.get("/absent-students", authenticate, authorize("ADMIN"), async (req, res
       date: String(date),
       status: "ABSENT",
       academicYearId: yearId,
+      student: { isActive: true, section: { grade: { academicYearId: yearId } } },
     },
     include: {
       student: {

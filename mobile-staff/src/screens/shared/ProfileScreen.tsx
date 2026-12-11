@@ -11,14 +11,12 @@ import { Ionicons } from '@expo/vector-icons';
 
 const ROLE_LABELS: Record<string, string> = {
   TEACHER: 'Teacher',
-  PARENT: 'Parent',
   ACCOUNTANT: 'Accountant',
   ADMIN: 'Administrator',
 };
 
 const ROLE_COLORS: Record<string, string> = {
   TEACHER: Colors.info,
-  PARENT: Colors.warning,
   ACCOUNTANT: Colors.accent,
   ADMIN: Colors.primary,
 };
