@@ -1,0 +1,78 @@
+name: Pull Request Checks
+
+on: pull_request
+
+permissions:
+  contents: read
+
+jobs:
+  backend:
+    name: Backend tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: ci_test
+          POSTGRES_PASSWORD: ci_test
+          POSTGRES_DB: zentara_ci_test
+        ports:
+          - 55432:5432
+        options: >-
+          --health-cmd "pg_isready -U ci_test -d zentara_ci_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+
+    env:
+      DATABASE_URL: postgresql://ci_test:ci_test@127.0.0.1:55432/zentara_ci_test
+      JWT_SECRET: pull-request-test-key-for-ci-only-8f34cb60
+      NODE_ENV: test
+      PUPPETEER_SKIP_DOWNLOAD: 'true'
+
+    defaults:
+      run:
+        working-directory: backend
+
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+      - name: Install backend dependencies
+        run: npm ci
+      - name: Apply migrations to the disposable database
+        run: npx --no-install prisma migrate deploy
+      - name: Run backend tests
+        run: |
+          chrome_path=$(command -v google-chrome)
+          PUPPETEER_EXECUTABLE_PATH="$chrome_path" npm test
+
+  frontend:
+    name: Frontend build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+
+    defaults:
+      run:
+        working-directory: frontend
+
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Install frontend dependencies
+        run: npm ci
+      - name: Build frontend
+        run: npm run build
