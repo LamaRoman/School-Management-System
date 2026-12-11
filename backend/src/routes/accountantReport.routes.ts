@@ -3,7 +3,7 @@ import { Prisma } from "@prisma/client";
 import { receiptStudentDetails, receiptStudentSelect } from "../services/feeReceiptSnapshot.service";
 import prisma from "../utils/prisma";
 import { authenticate, authorize, getSchoolId } from "../middleware/auth";
-import { buildExamMonthMap, feeObligations, groupByKey, nepaliMonths, summarizeObligations } from "../services/feeObligations.service";
+import { buildExamMonthMap, feeObligations, feeMinorUnits, feeRupees, groupByKey, nepaliMonths, summarizeObligations, sumFeeAmounts } from "../services/feeObligations.service";
 import { addDaysBS } from "../services/bsRange.service";
 import { countReceipts, normalizeReceiptDate, receiptDateVariants, todayInNepalBS } from "../services/feeReceiptDate.service";
 import { verifyAcademicYear } from "../utils/schoolScope";
@@ -22,42 +22,39 @@ router.get("/dashboard-collections", authenticate, ADMIN_OR_ACCOUNTANT, async (r
   const yesterday = dates[5];
   const currentYear = today.slice(0, 4);
   const school = { academicYear: { schoolId } };
+  const dateVariants = dates.flatMap(receiptDateVariants);
+  const yearPrefix = `${currentYear}%`;
+  type DailyMoney = { date: string; method: string | null; amount: Prisma.Decimal };
   const [receipts, dailyPayments, corrections] = await Promise.all([
-    prisma.feePayment.groupBy({
-      by: ["paymentDate", "paymentMethod"],
-      where: {
-        ...school, ...issuedPayments,
-        AND: [{ OR: [
-          { paymentDate: { startsWith: currentYear } },
-          { paymentDate: { in: dates.flatMap(receiptDateVariants) } },
-        ] }],
-      },
-      _sum: { amount: true },
-    }),
+    prisma.$queryRaw<DailyMoney[]>`
+      SELECT p.payment_date AS date, p.payment_method AS method, SUM(ROUND(p.amount::numeric, 2)) AS amount
+      FROM fee_payments p JOIN academic_years y ON y.id = p.academic_year_id
+      WHERE y.school_id = ${schoolId}
+        AND (p.deleted_at IS NULL OR p.correction_date IS NOT NULL)
+        AND (p.payment_date LIKE ${yearPrefix} OR p.payment_date IN (${Prisma.join(dateVariants)}))
+      GROUP BY p.payment_date, p.payment_method
+    `,
     prisma.feePayment.findMany({
       where: { ...school, ...issuedPayments, paymentDate: { in: [today, yesterday].flatMap(receiptDateVariants) } },
       select: { id: true, receiptNumber: true, paymentDate: true },
     }),
-    prisma.feePayment.groupBy({
-      by: ["correctionDate", "paymentMethod"],
-      where: { ...school, OR: [
-        { correctionDate: { startsWith: currentYear } },
-        { correctionDate: { in: dates } },
-      ] },
-      _sum: { amount: true },
-    }),
+    prisma.$queryRaw<DailyMoney[]>`
+      SELECT p.correction_date AS date, p.payment_method AS method, -SUM(ROUND(p.amount::numeric, 2)) AS amount
+      FROM fee_payments p JOIN academic_years y ON y.id = p.academic_year_id
+      WHERE y.school_id = ${schoolId}
+        AND (p.correction_date LIKE ${yearPrefix} OR p.correction_date IN (${Prisma.join(dates)}))
+      GROUP BY p.correction_date, p.payment_method
+    `,
   ]);
-  const grouped = [
-    ...receipts.map(row => ({ date: normalizeReceiptDate(row.paymentDate), method: row.paymentMethod, amount: row._sum.amount ?? 0 })),
-    ...corrections.map(row => ({ date: row.correctionDate!, method: row.paymentMethod, amount: -(row._sum.amount ?? 0) })),
-  ];
+  const grouped = [...receipts, ...corrections];
 
   const totalsByDate = new Map<string, number>();
   const methodsByMonth = new Map<string, Record<string, number>>();
   const methodsByYear: Record<string, number> = Object.create(null);
   const methodsToday: Record<string, number> = Object.create(null);
   for (const row of grouped) {
-    const { date, amount } = row;
+    const date = normalizeReceiptDate(row.date);
+    const amount = feeMinorUnits(row.amount);
     if (!/^\d{4}\/\d{2}\/\d{2}$/.test(date) || date > today) continue;
     totalsByDate.set(date, (totalsByDate.get(date) ?? 0) + amount);
     const method = row.method?.trim() || "Cash";
@@ -72,18 +69,22 @@ router.get("/dashboard-collections", authenticate, ADMIN_OR_ACCOUNTANT, async (r
   }
 
   const daily = (date: string) => ({
-    amount: totalsByDate.get(date) ?? 0,
+    amount: feeRupees(totalsByDate.get(date) ?? 0),
     receipts: countReceipts(dailyPayments.filter((p) => normalizeReceiptDate(p.paymentDate) === date)),
   });
+
+  const methodAmounts = (methods: Record<string, number>) => Object.fromEntries(
+    Object.entries(methods).map(([method, paisa]) => [method, feeRupees(paisa)]),
+  );
 
   res.json({ data: {
     today,
     current: daily(today),
     previous: daily(yesterday),
-    trend: dates.map((date) => ({ date, amount: totalsByDate.get(date) ?? 0 })),
-    methodsToday,
-    methodsByYear,
-    methodsByMonth: Object.fromEntries(methodsByMonth),
+    trend: dates.map(date => ({ date, amount: feeRupees(totalsByDate.get(date) ?? 0) })),
+    methodsToday: methodAmounts(methodsToday),
+    methodsByYear: methodAmounts(methodsByYear),
+    methodsByMonth: Object.fromEntries([...methodsByMonth].map(([month, methods]) => [month, methodAmounts(methods)])),
   } });
 });
 
@@ -153,10 +154,10 @@ router.get("/daily-cashbook", authenticate, ADMIN_OR_ACCOUNTANT, async (req, res
       amount: p.amount,
       paidMonth: p.paidMonth,
     });
-    entry.total += p.amount;
+    entry.total += feeMinorUnits(p.amount);
   }
 
-  const receipts = Array.from(receiptMap.values());
+  const receipts = Array.from(receiptMap.values(), receipt => ({ ...receipt, total: feeRupees(receipt.total) }));
 
   const categorySummary = new Map<string, number>();
   const methodSummary = new Map<string, number>();
@@ -166,23 +167,24 @@ router.get("/daily-cashbook", authenticate, ADMIN_OR_ACCOUNTANT, async (req, res
   ];
   for (const { category, paymentMethod, amount } of movements) {
     const method = paymentMethod || "Cash";
-    categorySummary.set(category, (categorySummary.get(category) ?? 0) + amount);
-    methodSummary.set(method, (methodSummary.get(method) ?? 0) + amount);
+    const paisa = feeMinorUnits(amount);
+    categorySummary.set(category, (categorySummary.get(category) ?? 0) + paisa);
+    methodSummary.set(method, (methodSummary.get(method) ?? 0) + paisa);
   }
 
-  const grossTotal = payments.reduce((sum, p) => sum + p.amount, 0);
-  const correctionTotal = corrections.reduce((sum, p) => sum + p.amount, 0);
+  const grossTotal = payments.reduce((sum, p) => sum + feeMinorUnits(p.amount), 0);
+  const correctionTotal = corrections.reduce((sum, p) => sum + feeMinorUnits(p.amount), 0);
 
   res.json({
     data: {
       date: dateStr,
       receipts,
       corrections,
-      categorySummary: [...categorySummary].map(([name, amount]) => ({ name, amount })),
-      methodSummary: [...methodSummary].map(([method, amount]) => ({ method, amount })),
-      grossTotal,
-      correctionTotal,
-      grandTotal: grossTotal - correctionTotal,
+      categorySummary: [...categorySummary].map(([name, paisa]) => ({ name, amount: feeRupees(paisa) })),
+      methodSummary: [...methodSummary].map(([method, paisa]) => ({ method, amount: feeRupees(paisa) })),
+      grossTotal: feeRupees(grossTotal),
+      correctionTotal: feeRupees(correctionTotal),
+      grandTotal: feeRupees(grossTotal - correctionTotal),
       totalReceipts: receipts.length,
     },
   });
@@ -373,7 +375,7 @@ router.get("/defaulters", authenticate, ADMIN_OR_ACCOUNTANT, async (req, res) =>
       examMonthsByGrade.get(gradeId) ?? {},
     );
     const due = summarizeObligations(obligations, paymentsByStudent.get(student.id) ?? [], monthIndex);
-    monthlyArrears += due.monthlyArrears;
+    monthlyArrears += feeMinorUnits(due.monthlyArrears);
 
     if (due.balance > 0) {
       defaulters.push({
@@ -398,8 +400,8 @@ router.get("/defaulters", authenticate, ADMIN_OR_ACCOUNTANT, async (req, res) =>
       summary: {
         totalStudents: students.length,
         totalDefaulters: defaulters.length,
-        totalDue: defaulters.reduce((s, d) => s + d.balance, 0),
-        monthlyArrears,
+        totalDue: sumFeeAmounts(defaulters, entry => entry.balance),
+        monthlyArrears: feeRupees(monthlyArrears),
       },
     },
   });
@@ -442,7 +444,7 @@ router.get("/discounts", authenticate, ADMIN_OR_ACCOUNTANT, async (req, res) => 
     if (!categorySummary[cat]) categorySummary[cat] = { count: 0, totalDiscount: 0 };
     categorySummary[cat].count++;
     if (o.discountType === "FLAT") {
-      categorySummary[cat].totalDiscount += o.overrideAmount;
+      categorySummary[cat].totalDiscount += feeMinorUnits(o.overrideAmount);
     }
   }
 
@@ -463,7 +465,9 @@ router.get("/discounts", authenticate, ADMIN_OR_ACCOUNTANT, async (req, res) => 
       summary: {
         totalDiscounts: overrides.length,
         byType: typeSummary,
-        byCategory: Object.entries(categorySummary).map(([name, data]) => ({ name, ...data })),
+        byCategory: Object.entries(categorySummary).map(([name, data]) => ({
+          name, count: data.count, totalDiscount: feeRupees(data.totalDiscount),
+        })),
       },
     },
   });
@@ -508,14 +512,15 @@ router.get("/monthly-summary", authenticate, ADMIN_OR_ACCOUNTANT, async (req, re
 
   for (const p of payments) {
     const m = p.paidMonth || "Other";
+    const paisa = feeMinorUnits(p.amount);
     const bucket = p.paidMonth ? monthlyData[m] : fixedFees;
     if (bucket) {
-      bucket.collected += p.amount;
+      bucket.collected += paisa;
       bucket.receipts.add(p.receiptNumber ?? p.id);
     }
 
     const cat = p.feeCategory.name;
-    categoryData[cat] = (categoryData[cat] || 0) + p.amount;
+    categoryData[cat] = (categoryData[cat] || 0) + paisa;
   }
 
   // Project scheduled fees by their allocation month, including student assignments
@@ -559,27 +564,28 @@ router.get("/monthly-summary", authenticate, ADMIN_OR_ACCOUNTANT, async (req, re
           grade.feeStructures, assignmentsByStudent.get(student.id) ?? [], studentOverrides, examMonths,
         );
         for (const { paidMonth, amount } of obligations) {
-          if (paidMonth) expectedByMonth.set(paidMonth, (expectedByMonth.get(paidMonth) ?? 0) + amount);
-          else fixedFees.expected += amount;
+          const paisa = feeMinorUnits(amount);
+          if (paidMonth) expectedByMonth.set(paidMonth, (expectedByMonth.get(paidMonth) ?? 0) + paisa);
+          else fixedFees.expected += paisa;
         }
       }
     }
   }
 
-  const totalCollected = payments.reduce((s, p) => s + p.amount, 0);
+  const totalCollected = sumFeeAmounts(payments, payment => payment.amount);
 
   res.json({
     data: {
       months: nepaliMonths.map((m) => ({
         month: m,
-        collected: monthlyData[m]?.collected || 0,
+        collected: feeRupees(monthlyData[m]?.collected ?? 0),
         receiptCount: monthlyData[m]?.receipts.size || 0,
-        expected: expectedByMonth.get(m) ?? 0,
+        expected: feeRupees(expectedByMonth.get(m) ?? 0),
       })),
-      byCategory: Object.entries(categoryData).map(([name, amount]) => ({ name, amount })),
-      fixedFees: { expected: fixedFees.expected, collected: fixedFees.collected, receiptCount: fixedFees.receipts.size },
+      byCategory: Object.entries(categoryData).map(([name, paisa]) => ({ name, amount: feeRupees(paisa) })),
+      fixedFees: { expected: feeRupees(fixedFees.expected), collected: feeRupees(fixedFees.collected), receiptCount: fixedFees.receipts.size },
       totalCollected,
-      totalExpected: [...expectedByMonth.values()].reduce((sum, amount) => sum + amount, fixedFees.expected),
+      totalExpected: feeRupees([...expectedByMonth.values()].reduce((sum, paisa) => sum + paisa, fixedFees.expected)),
       studentCount: allStudentIds.length,
     },
   });

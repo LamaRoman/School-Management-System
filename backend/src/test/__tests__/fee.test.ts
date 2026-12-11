@@ -784,5 +784,93 @@ it("preserves an issued receipt and historical Cash Book after a category rename
   expect(reprint.body.data).toMatchObject({ totalAmount: 275, items: [original], corrections: [{ ...original, date: today }] });
   expect(thenBook.body.data.receipts).toContainEqual(expect.objectContaining({ receiptNumber, total: 275 }));
   expect(nowBook.body.data.corrections).toContainEqual(expect.objectContaining({ receiptNumber, ...original }));
-  expect(nowBook.body.data.grandTotal).toBe(nowBook.body.data.grossTotal - nowBook.body.data.correctionTotal);
+  const { grandTotal, grossTotal, correctionTotal } = nowBook.body.data;
+  expect(grandTotal).toBe((Math.round(grossTotal * 100) - Math.round(correctionTotal * 100)) / 100);
+});
+
+describe("Fee precision and overlapping assignments", () => {
+  it("bills the grade rate once when a grade adopts an existing individual fee", async () => {
+    const school = await seedSchoolContext({ schoolCode: "FOV", adminEmail: "admin@fee-overlap.test" });
+    await createTestUser(school.school.id, "ACCOUNTANT", { email: "accountant@fee-overlap.test" });
+    const auth = authHeader((await loginAs("accountant@fee-overlap.test")).token);
+    const academicYearId = school.year.id;
+    const studentId = school.student.id;
+    const food = await createTestFeeCategory(school.school.id, { name: "Food" });
+    const transport = await createTestFeeCategory(school.school.id, { name: "Transport" });
+
+    for (const [feeCategoryId, amount] of [[food.id, 80.25], [transport.id, 100.49]] as const) {
+      await request(app).post("/fees/assignments").set("Authorization", auth).send({
+        academicYearId, studentId, feeCategoryId, amount, frequency: "MONTHLY",
+      }).expect(201);
+    }
+    await request(app).post("/fees/structure").set("Authorization", auth).send({
+      academicYearId, gradeId: school.grade.id, feeCategoryId: food.id, amount: 100.50, frequency: "MONTHLY",
+    }).expect(201);
+
+    const [invoice, ledger, monthly, defaulters] = await Promise.all([
+      request(app).get(`/fees/invoice/${studentId}`).query({ academicYearId, month: "Baisakh" }).set("Authorization", auth).expect(200),
+      request(app).get(`/fees/student-ledger/${studentId}`).query({ academicYearId }).set("Authorization", auth).expect(200),
+      request(app).get("/accountant-reports/monthly-summary").query({ academicYearId }).set("Authorization", auth).expect(200),
+      request(app).get("/accountant-reports/defaulters").query({ academicYearId, currentMonth: "Baisakh" }).set("Authorization", auth).expect(200),
+    ]);
+    expect(invoice.body.data.currentItems).toMatchObject([{ category: "Food", amount: 100.5 }, { category: "Transport", amount: 100.49 }]);
+    expect(invoice.body.data.totalCurrent).toBe(200.99);
+    expect(ledger.body.data.monthGrid[0]).toMatchObject({ totalDue: 200.99 });
+    expect(monthly.body.data.months[0]).toMatchObject({ expected: 200.99 });
+    expect(defaulters.body.data.summary.totalDue).toBe(200.99);
+    const pay = (amount: number) => request(app).post("/fees/payments/bulk").set("Authorization", auth).send({
+      studentId, academicYearId, paymentDate: todayInNepalBS(),
+      items: [{ feeCategoryId: food.id, amount, paidMonth: "Baisakh" }],
+    });
+    await pay(100.51).expect(409);
+    await pay(100.50).expect(201);
+    await pay(0.01).expect(409);
+  });
+
+  it("keeps scholarship and payment values to the paisa across the ledger and reports", async () => {
+    const school = await seedSchoolContext({ schoolCode: "FPR", adminEmail: "admin@fee-precision.test" });
+    await createTestUser(school.school.id, "ACCOUNTANT", { email: "accountant@fee-precision.test" });
+    const auth = authHeader((await loginAs("accountant@fee-precision.test")).token);
+    const { id: academicYearId } = school.year;
+    const { id: studentId } = school.student;
+    const tuition = await createTestFeeCategory(school.school.id, { name: "Tuition" });
+    const annual = await createTestFeeCategory(school.school.id, { name: "Annual fee" });
+    const structure = (feeCategoryId: string, amount: number, frequency: string) =>
+      request(app).post("/fees/structure").set("Authorization", auth).send({
+        academicYearId, gradeId: school.grade.id, feeCategoryId, amount, frequency,
+      });
+    await structure(tuition.id, 999.001, "MONTHLY").expect(400);
+    await structure(tuition.id, 999, "MONTHLY").expect(201);
+    await structure(annual.id, 90, "ANNUAL").expect(201);
+    const scholarship = (feeCategoryId: string, details: object) =>
+      request(app).post("/fees/overrides").set("Authorization", auth).send({ academicYearId, studentId, feeCategoryId, ...details });
+    await scholarship(tuition.id, { discountType: "PERCENTAGE", discountPercent: 12.5 }).expect(200);
+    await scholarship(annual.id, { discountType: "FLAT", overrideAmount: 50.25 }).expect(200);
+
+    const date = todayInNepalBS();
+    const posted = await request(app).post("/fees/payments/bulk").set("Authorization", auth).send({
+      studentId, academicYearId, paymentDate: date,
+      items: [0.10, 0.20].map(amount => ({ feeCategoryId: tuition.id, amount, paidMonth: "Baisakh" })),
+    }).expect(201);
+    const { receiptNumber } = posted.body.data;
+    const get = (url: string, query: object = {}) =>
+      request(app).get(url).query(query).set("Authorization", auth).expect(200);
+    const [receipt, cashBook, dashboard, monthly, section, ledger, invoice] = await Promise.all([
+      get(`/fees/receipt/${receiptNumber}`),
+      get("/accountant-reports/daily-cashbook", { academicYearId, date }),
+      get("/accountant-reports/dashboard-collections"),
+      get("/accountant-reports/monthly-summary", { academicYearId }),
+      get("/fees/section-overview", { academicYearId, sectionId: school.section.id, currentMonth: "Baisakh" }),
+      get(`/fees/student-ledger/${studentId}`, { academicYearId }),
+      get(`/fees/invoice/${studentId}`, { academicYearId, month: "Baisakh" }),
+    ]);
+    expect(receipt.body.data.totalAmount).toBe(0.30);
+    expect(cashBook.body.data).toMatchObject({ grandTotal: 0.30, totalReceipts: 1, receipts: [{ receiptNumber, total: 0.30 }] });
+    expect(dashboard.body.data.current).toEqual({ amount: 0.30, receipts: 1 });
+    expect(monthly.body.data).toMatchObject({ totalCollected: 0.30, fixedFees: { expected: 50.25 } });
+    expect(monthly.body.data.months[0]).toMatchObject({ expected: 874.13, collected: 0.30 });
+    expect(section.body.data.students[0]).toMatchObject({ totalPaid: 0.30, paidAgainstDue: 0.30, balance: 924.08 });
+    expect(ledger.body.data.monthGrid[0]).toMatchObject({ totalDue: 874.13, totalPaid: 0.30 });
+    expect(invoice.body.data).toMatchObject({ totalCurrent: 873.83, totalOther: 50.25, grandTotal: 924.08 });
+  });
 });

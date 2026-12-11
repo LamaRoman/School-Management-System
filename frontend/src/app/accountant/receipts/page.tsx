@@ -1,5 +1,6 @@
 "use client";
 
+import { formatFeeAmount } from "@/lib/feeAmounts";
 import { useState, type FormEvent } from "react";
 import Link from "next/link";
 import { createPortal } from "react-dom";
@@ -20,7 +21,7 @@ interface ReceiptDetail {
   corrections?: { category: string; paidMonth: string | null; amount: number; date: string | null }[];
 }
 
-const money = (amount: number) => `Rs ${amount.toLocaleString("en-NP", { maximumFractionDigits: 2 })}`;
+const money = (amount: number) => `Rs ${formatFeeAmount(amount)}`;
 const displayDate = (date: string) => formatBSDateLong(date.replaceAll("-", "/"));
 function paymentMethod(value: string | null) {
   const names: Record<string, string> = { CASH: "Cash", BANK: "Bank Transfer", ONLINE: "Digital", CHEQUE: "Cheque" };

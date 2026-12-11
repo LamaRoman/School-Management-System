@@ -1,5 +1,6 @@
 "use client";
 
+import { formatFeeAmount, remainingFee, sumFeeAmounts } from "@/lib/feeAmounts";
 import { useEffect, useState, type ReactNode } from "react";
 import Link from "next/link";
 import useSWR from "swr";
@@ -51,9 +52,8 @@ const methodStyles: { name: string; color: string; codes: string[] }[] = [
   { name: "Digital", color: "#edaa19", codes: ["online", "digital", "esewa", "fonepay"] },
 ];
 const timestamp = new Intl.DateTimeFormat("en-NP", { timeZone: "Asia/Kathmandu", timeStyle: "short" });
-const amountFormat = new Intl.NumberFormat("en-NP", { maximumFractionDigits: 2 });
-const money = (value: number) => `Rs ${amountFormat.format(value)}`;
-const sumMethods = (methods: Methods) => Object.values(methods).reduce((sum, value) => sum + value, 0);
+const money = (value: number) => `Rs ${formatFeeAmount(value)}`;
+const sumMethods = (methods: Methods) => sumFeeAmounts(Object.values(methods), amount => amount);
 
 function methodName(value: string) {
   return methodStyles.find(({ codes }) => codes.includes(value.trim().toLowerCase()))?.name ?? value;
@@ -170,7 +170,7 @@ function Trend({ values }: { values: Collections["trend"] }) {
     <figure>
       <div className="flex items-stretch gap-2">
         <div aria-hidden className="flex w-10 shrink-0 flex-col justify-between py-1 text-right text-[10px] tabular-nums text-slate-500">
-          {ticks.map((value) => <span key={value}>{amountFormat.format(value)}</span>)}
+          {ticks.map((value) => <span key={value}>{formatFeeAmount(value)}</span>)}
         </div>
         <svg className="h-32 w-full min-w-0 overflow-visible" viewBox="0 0 464 128" preserveAspectRatio="none" role="img" aria-label="Daily fee collection in Nepalese rupees">
           {[12, 38, 64, 90, 116].map((y) => <line key={y} x1="0" x2="464" y1={y} y2={y} stroke="#e2e8f0" />)}
@@ -351,7 +351,7 @@ export default function AccountantDashboardPage() {
             {[
               ["Expected", currentFees ? money(currentFees.expected) : "—", "text-primary"],
               ["Collected", currentFees ? money(currentFees.collected) : "—", "text-emerald-700"],
-              ["Remaining", currentFees ? money(Math.max(0, currentFees.expected - currentFees.collected)) : "—", "text-red-700"],
+              ["Remaining", currentFees ? money(remainingFee(currentFees.expected, currentFees.collected)) : "—", "text-red-700"],
               ["Collection Rate", rate === null ? "—" : `${rate}%`, "text-primary"],
             ].map(([label, value, color]) => (
               <div key={label} className="px-2"><dt className="text-slate-600">{label}</dt><dd className={`mt-1 text-lg font-bold ${color}`}>{value}</dd></div>
