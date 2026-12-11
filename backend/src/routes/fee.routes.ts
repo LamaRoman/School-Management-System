@@ -12,6 +12,7 @@ import logger from "../utils/logger";
 import { sanitizeSchool } from "../utils/sanitizeSchool";
 
 const router = Router();
+const financeWrite = authorize("ACCOUNTANT");
 
 function orderedExamFees<T extends { frequency: string; examType: { displayOrder: number; id: string } | null }>(structures: T[]): T[] {
   return structures.filter(fee => fee.frequency === "PER_EXAM" && fee.examType)
@@ -270,7 +271,7 @@ router.get("/categories", authenticate, authorize("ADMIN", "ACCOUNTANT"), async 
   res.json({ data: categories });
 });
 
-router.post("/categories", authenticate, authorize("ADMIN"), async (req, res) => {
+router.post("/categories", authenticate, financeWrite, async (req, res) => {
   const schoolId = getSchoolId(req);
   const schema = z.object({
     name: z.string().min(1),
@@ -281,7 +282,7 @@ router.post("/categories", authenticate, authorize("ADMIN"), async (req, res) =>
   res.status(201).json({ data: category });
 });
 
-router.put("/categories/:id", authenticate, authorize("ADMIN"), async (req, res) => {
+router.put("/categories/:id", authenticate, financeWrite, async (req, res) => {
   const schoolId = getSchoolId(req);
   const schema = z.object({
     name: z.string().min(1).optional(),
@@ -295,7 +296,7 @@ router.put("/categories/:id", authenticate, authorize("ADMIN"), async (req, res)
   res.json({ data: category });
 });
 
-router.delete("/categories/:id", authenticate, authorize("ADMIN"), async (req, res) => {
+router.delete("/categories/:id", authenticate, financeWrite, async (req, res) => {
   const schoolId = getSchoolId(req);
   await prisma.feeCategory.findFirstOrThrow({ where: { id: req.params.id, schoolId } });
   await prisma.feeCategory.update({ where: { id: req.params.id }, data: { isActive: false } });
@@ -366,7 +367,7 @@ async function lockStructureGrade(tx: Prisma.TransactionClient, gradeId: string)
   await tx.$queryRaw`SELECT id FROM grades WHERE id = ${gradeId} FOR UPDATE`;
 }
 
-router.post("/structure", authenticate, authorize("ADMIN"), async (req, res) => {
+router.post("/structure", authenticate, financeWrite, async (req, res) => {
   const { academicYearId, gradeId } = structureScope.parse(req.body);
   const { feeCategoryId, amount, frequency, examTypeId } = structureEntry.parse(req.body);
   await verifyStructureReferences(getSchoolId(req), academicYearId, gradeId, [{ feeCategoryId, amount, frequency, examTypeId }]);
@@ -386,7 +387,7 @@ router.post("/structure", authenticate, authorize("ADMIN"), async (req, res) => 
   res.status(201).json({ data: structure });
 });
 
-router.post("/structure/bulk", authenticate, authorize("ADMIN"), async (req, res) => {
+router.post("/structure/bulk", authenticate, financeWrite, async (req, res) => {
   const { academicYearId, gradeId, entries } = structureScope.extend({
     entries: z.array(structureEntry).max(50),
   }).parse(req.body);
@@ -408,7 +409,7 @@ router.post("/structure/bulk", authenticate, authorize("ADMIN"), async (req, res
   res.status(201).json({ data: { message: `${entries.length} fee structure entries saved` } });
 });
 
-router.delete("/structure/:id", authenticate, authorize("ADMIN"), async (req, res) => {
+router.delete("/structure/:id", authenticate, financeWrite, async (req, res) => {
   const schoolId = getSchoolId(req);
   const structure = await prisma.feeStructure.findUnique({ where: { id: req.params.id }, select: { gradeId: true } });
   if (!structure) throw new AppError("Fee structure not found", 404);
@@ -441,7 +442,7 @@ router.get("/overrides", authenticate, authorize("ADMIN", "ACCOUNTANT"), async (
   res.json({ data: overrides });
 });
 
-router.post("/overrides", authenticate, authorize("ADMIN"), async (req, res) => {
+router.post("/overrides", authenticate, financeWrite, async (req, res) => {
   const schema = z.object({
     studentId: z.string().min(1),
     feeCategoryId: z.string().min(1),
@@ -455,11 +456,24 @@ router.post("/overrides", authenticate, authorize("ADMIN"), async (req, res) => 
   if (data.discountType === "PERCENTAGE" && !data.discountPercent) throw new AppError("discountPercent required");
   if (data.discountType === "FLAT" && data.overrideAmount === undefined) throw new AppError("overrideAmount required");
   const schoolId = getSchoolId(req);
-  await Promise.all([
+  const [student] = await Promise.all([
     verifyStudent(data.studentId, schoolId),
     verifyFeeCategory(data.feeCategoryId, schoolId),
     verifyAcademicYear(data.academicYearId, schoolId),
   ]);
+  const categoryScope = { academicYearId: data.academicYearId, feeCategoryId: data.feeCategoryId };
+  const [scheduledFee, individualFee] = await Promise.all([
+    prisma.feeStructure.findFirst({
+      where: { ...categoryScope, grade: { sections: { some: { id: student.sectionId } } } },
+      select: { id: true },
+    }),
+    prisma.studentFeeAssignment.findFirst({
+      where: { ...categoryScope, studentId: student.id }, select: { id: true },
+    }),
+  ]);
+  if (!scheduledFee && !individualFee) {
+    throw new AppError("Choose a fee billed to this student, such as Tuition Fee or an assigned individual fee.");
+  }
   const override = await prisma.studentFeeOverride.upsert({
     where: {
       studentId_feeCategoryId_academicYearId: {
@@ -487,7 +501,7 @@ router.post("/overrides", authenticate, authorize("ADMIN"), async (req, res) => 
   res.json({ data: override });
 });
 
-router.delete("/overrides/:id", authenticate, authorize("ADMIN"), async (req, res) => {
+router.delete("/overrides/:id", authenticate, financeWrite, async (req, res) => {
   const schoolId = getSchoolId(req);
   const override = await prisma.studentFeeOverride.findUnique({ where: { id: req.params.id }, select: { studentId: true } });
   if (!override) throw new AppError("Override not found", 404);
@@ -514,7 +528,7 @@ router.get("/assignments", authenticate, authorize("ADMIN", "ACCOUNTANT"), async
   res.json({ data: assignments });
 });
 
-router.post("/assignments", authenticate, authorize("ADMIN"), async (req, res) => {
+router.post("/assignments", authenticate, financeWrite, async (req, res) => {
   const schoolId = getSchoolId(req);
   const schema = z.object({
     studentId: z.string().min(1),
@@ -561,7 +575,7 @@ router.post("/assignments", authenticate, authorize("ADMIN"), async (req, res) =
   res.status(201).json({ data: assignment });
 });
 
-router.delete("/assignments/:id", authenticate, authorize("ADMIN"), async (req, res) => {
+router.delete("/assignments/:id", authenticate, financeWrite, async (req, res) => {
   const schoolId = getSchoolId(req);
   const assignment = await prisma.studentFeeAssignment.findUnique({ where: { id: req.params.id }, select: { studentId: true } });
   if (!assignment) throw new AppError("Assignment not found", 404);
@@ -602,7 +616,7 @@ router.get("/payments", authenticate, authorize("ADMIN", "ACCOUNTANT"), async (r
   res.json({ data: payments, total, page: pageNum, pages: Math.ceil(total / pageSize) });
 });
 
-router.post("/payments/bulk", authenticate, authorize("ADMIN", "ACCOUNTANT"), async (req, res) => {
+router.post("/payments/bulk", authenticate, financeWrite, async (req, res) => {
   const schema = z.object({
     studentId: z.string().min(1),
     academicYearId: z.string().min(1),
@@ -694,7 +708,7 @@ router.post("/payments/bulk", authenticate, authorize("ADMIN", "ACCOUNTANT"), as
 });
 
 // ─── SOFT DELETE PAYMENT ──────────────────────────────────────────────────────
-router.delete("/payments/:id", authenticate, authorize("ADMIN"), async (req, res) => {
+router.delete("/payments/:id", authenticate, financeWrite, async (req, res) => {
   const schoolId = getSchoolId(req);
   const payment = await prisma.feePayment.findUnique({ where: { id: req.params.id } });
   if (!payment) throw new AppError("Payment not found", 404);
@@ -823,7 +837,10 @@ router.get("/student-ledger/:studentId", authenticate, authorize("ADMIN", "ACCOU
       where: { id: studentId },
       include: { section: { include: { grade: true } } },
     }),
-    prisma.studentFeeOverride.findMany({ where: { studentId, academicYearId: String(academicYearId) } }),
+    prisma.studentFeeOverride.findMany({
+      where: { studentId, academicYearId: String(academicYearId) },
+      include: { feeCategory: { select: { id: true, name: true } } },
+    }),
     prisma.feePayment.findMany({
       where: { studentId, academicYearId: String(academicYearId), deletedAt: null },
       orderBy: { createdAt: "desc" },
@@ -850,6 +867,19 @@ router.get("/student-ledger/:studentId", authenticate, authorize("ADMIN", "ACCOU
   const examFeeStructures = orderedExamFees(gradeStructures);
   const overridesByCategory = new Map(overrides.map(entry => [entry.feeCategoryId, entry]));
   const allocatePayment = createFeePaymentAllocator(payments);
+  const billedCategories = new Map([...gradeStructures, ...individualAssignments]
+    .map(({ feeCategory }) => [feeCategory.id, { id: feeCategory.id, name: feeCategory.name }]));
+  const scholarshipCategories = [...billedCategories.values()].sort((a, b) => a.name.localeCompare(b.name));
+  const unappliedScholarships = overrides
+    .filter(entry => !billedCategories.has(entry.feeCategoryId))
+    .map(entry => entry.feeCategory);
+
+  function ledgerAmounts(fee: { amount: number; feeCategoryId: string }) {
+    return {
+      originalAmount: Math.round(fee.amount),
+      amount: Math.round(applyDiscount(fee.amount, overridesByCategory.get(fee.feeCategoryId))),
+    };
+  }
 
   const monthGrid = nepaliMonths.map((month, idx) => {
     const monthNum = idx + 1;
@@ -857,15 +887,16 @@ router.get("/student-ledger/:studentId", authenticate, authorize("ADMIN", "ACCOU
       categoryId: string;
       categoryName: string;
       amount: number;
+      originalAmount: number;
       paid: number;
       isExamFee?: boolean;
     }[] = [];
 
     // Monthly fees
     for (const s of monthlyFees) {
-      const amount = Math.round(applyDiscount(s.amount, overridesByCategory.get(s.feeCategoryId)));
+      const { amount, originalAmount } = ledgerAmounts(s);
       const paid = allocatePayment(s.feeCategoryId, month, amount);
-      categories.push({ categoryId: s.feeCategoryId, categoryName: s.feeCategory.name, amount, paid });
+      categories.push({ categoryId: s.feeCategoryId, categoryName: s.feeCategory.name, amount, originalAmount, paid });
     }
 
     // Exam fees — only in the month the exam occurs
@@ -873,12 +904,13 @@ router.get("/student-ledger/:studentId", authenticate, authorize("ADMIN", "ACCOU
       if (!s.examTypeId) continue;
       if (examMonthMap[s.examTypeId] !== monthNum) continue;
 
-      const amount = Math.round(applyDiscount(s.amount, overridesByCategory.get(s.feeCategoryId)));
+      const { amount, originalAmount } = ledgerAmounts(s);
       const paid = allocatePayment(s.feeCategoryId, month, amount);
       categories.push({
         categoryId: s.feeCategoryId,
         categoryName: `${s.feeCategory.name} (${s.examType?.name})`,
         amount,
+        originalAmount,
         paid,
         isExamFee: true,
       });
@@ -886,9 +918,9 @@ router.get("/student-ledger/:studentId", authenticate, authorize("ADMIN", "ACCOU
 
     // Individual monthly assignments (hostel, food, etc.)
     for (const a of individualAssignments.filter(a => a.frequency === "MONTHLY")) {
-      const amount = Math.round(applyDiscount(a.amount, overridesByCategory.get(a.feeCategoryId)));
+      const { amount, originalAmount } = ledgerAmounts(a);
       const paid = allocatePayment(a.feeCategoryId, month, amount);
-      categories.push({ categoryId: a.feeCategoryId, categoryName: a.feeCategory.name, amount, paid });
+      categories.push({ categoryId: a.feeCategoryId, categoryName: a.feeCategory.name, amount, originalAmount, paid });
     }
 
     const totalPaid = categories.reduce((s, c) => s + c.paid, 0);
@@ -907,8 +939,7 @@ router.get("/student-ledger/:studentId", authenticate, authorize("ADMIN", "ACCOU
   const fixedFees = gradeStructures
     .filter(s => s.frequency === "ANNUAL" || s.frequency === "ONE_TIME")
     .map(s => {
-      const ov = overrides.find(o => o.feeCategoryId === s.feeCategoryId);
-      const amount = applyDiscount(s.amount, ov as any);
+      const { amount, originalAmount } = ledgerAmounts(s);
       // Fixed fees have no paidMonth
       const paid = payments
         .filter(p => p.feeCategoryId === s.feeCategoryId && !p.paidMonth)
@@ -917,7 +948,8 @@ router.get("/student-ledger/:studentId", authenticate, authorize("ADMIN", "ACCOU
         categoryId: s.feeCategoryId,
         categoryName: s.feeCategory.name,
         frequency: s.frequency,
-        amount: Math.round(amount),
+        amount,
+        originalAmount,
         paid: Math.round(paid),
         status: paid >= amount ? "PAID" : paid > 0 ? "PARTIAL" : "UNPAID",
       };
@@ -925,7 +957,7 @@ router.get("/student-ledger/:studentId", authenticate, authorize("ADMIN", "ACCOU
 
   // Individual annual/one-time assignments
   for (const a of individualAssignments.filter(a => a.frequency === "ANNUAL" || a.frequency === "ONE_TIME")) {
-    const amount = applyDiscount(a.amount, overridesByCategory.get(a.feeCategoryId));
+    const { amount, originalAmount } = ledgerAmounts(a);
     const paid = payments
       .filter(p => p.feeCategoryId === a.feeCategoryId && !p.paidMonth)
       .reduce((sum, p) => sum + p.amount, 0);
@@ -933,7 +965,8 @@ router.get("/student-ledger/:studentId", authenticate, authorize("ADMIN", "ACCOU
       categoryId: a.feeCategoryId,
       categoryName: a.feeCategory.name,
       frequency: a.frequency,
-      amount: Math.round(amount),
+      amount,
+      originalAmount,
       paid: Math.round(paid),
       status: paid >= amount ? "PAID" : paid > 0 ? "PARTIAL" : "UNPAID",
     });
@@ -963,6 +996,8 @@ router.get("/student-ledger/:studentId", authenticate, authorize("ADMIN", "ACCOU
       },
       monthGrid,
       fixedFees,
+      scholarshipCategories,
+      unappliedScholarships,
       recentPayments,
     },
   });

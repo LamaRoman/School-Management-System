@@ -22,6 +22,7 @@ import {
 // ─── Shared state ───────────────────────────────────────
 let ctx: Awaited<ReturnType<typeof seedSchoolContext>>;
 let adminToken: string;
+let financeToken: string;
 
 beforeAll(async () => {
   await cleanDatabase();
@@ -37,6 +38,8 @@ beforeAll(async () => {
   });
   const loginResult = await loginAs("admin@feetest.com");
   adminToken = loginResult.token;
+  await createTestUser(ctx.school.id, "ACCOUNTANT", { email: "finance@feetest.com" });
+  financeToken = (await loginAs("finance@feetest.com")).token;
 });
 
 afterAll(async () => {
@@ -52,7 +55,7 @@ describe("Fee Categories CRUD", () => {
   it("should create a fee category", async () => {
     const res = await request(app)
       .post("/fees/categories")
-      .set("Authorization", authHeader(adminToken))
+      .set("Authorization", authHeader(financeToken))
       .send({ name: "Monthly Tuition", description: "Monthly school fees" })
       .expect(201);
 
@@ -64,7 +67,7 @@ describe("Fee Categories CRUD", () => {
   it("should list fee categories for the school", async () => {
     const res = await request(app)
       .get("/fees/categories")
-      .set("Authorization", authHeader(adminToken))
+      .set("Authorization", authHeader(financeToken))
       .expect(200);
 
     expect(Array.isArray(res.body.data)).toBe(true);
@@ -75,7 +78,7 @@ describe("Fee Categories CRUD", () => {
   it("should update a fee category", async () => {
     const res = await request(app)
       .put(`/fees/categories/${categoryId}`)
-      .set("Authorization", authHeader(adminToken))
+      .set("Authorization", authHeader(financeToken))
       .send({ name: "Monthly Tuition Fee" })
       .expect(200);
 
@@ -85,7 +88,7 @@ describe("Fee Categories CRUD", () => {
   it("should soft-delete (deactivate) a fee category", async () => {
     const res = await request(app)
       .delete(`/fees/categories/${categoryId}`)
-      .set("Authorization", authHeader(adminToken))
+      .set("Authorization", authHeader(financeToken))
       .expect(200);
 
     expect(res.body.data.message).toMatch(/deactivated/i);
@@ -93,7 +96,7 @@ describe("Fee Categories CRUD", () => {
     // Category should no longer appear in active list
     const listRes = await request(app)
       .get("/fees/categories")
-      .set("Authorization", authHeader(adminToken))
+      .set("Authorization", authHeader(financeToken))
       .expect(200);
 
     expect(listRes.body.data.some((c: any) => c.id === categoryId)).toBe(false);
@@ -102,7 +105,7 @@ describe("Fee Categories CRUD", () => {
   it("should reject category creation with empty name", async () => {
     await request(app)
       .post("/fees/categories")
-      .set("Authorization", authHeader(adminToken))
+      .set("Authorization", authHeader(financeToken))
       .send({ name: "" })
       .expect(400);
   });
@@ -121,7 +124,7 @@ describe("Fee Structure", () => {
   it("should create fee structures via bulk endpoint", async () => {
     const res = await request(app)
       .post("/fees/structure/bulk")
-      .set("Authorization", authHeader(adminToken))
+      .set("Authorization", authHeader(financeToken))
       .send({
         academicYearId: ctx.year.id,
         gradeId: ctx.grade.id,
@@ -142,7 +145,7 @@ describe("Fee Structure", () => {
     const res = await request(app)
       .get("/fees/structure")
       .query({ academicYearId: ctx.year.id })
-      .set("Authorization", authHeader(adminToken))
+      .set("Authorization", authHeader(financeToken))
       .expect(200);
 
     expect(Array.isArray(res.body.data)).toBe(true);
@@ -154,7 +157,7 @@ describe("Fee Structure", () => {
 
     await request(app)
       .post("/fees/structure/bulk")
-      .set("Authorization", authHeader(adminToken))
+      .set("Authorization", authHeader(financeToken))
       .send({
         academicYearId: ctx.year.id,
         gradeId: ctx.grade.id,
@@ -183,7 +186,7 @@ describe("Bulk Payments + Receipts", () => {
   it("should create bulk payments and generate a receipt number", async () => {
     const res = await request(app)
       .post("/fees/payments/bulk")
-      .set("Authorization", authHeader(adminToken))
+      .set("Authorization", authHeader(financeToken))
       .send({
         studentId: ctx.student.id,
         academicYearId: ctx.year.id,
@@ -202,7 +205,7 @@ describe("Bulk Payments + Receipts", () => {
   it("should generate unique receipt numbers for each payment", async () => {
     const res1 = await request(app)
       .post("/fees/payments/bulk")
-      .set("Authorization", authHeader(adminToken))
+      .set("Authorization", authHeader(financeToken))
       .send({
         studentId: ctx.student.id,
         academicYearId: ctx.year.id,
@@ -213,7 +216,7 @@ describe("Bulk Payments + Receipts", () => {
 
     const res2 = await request(app)
       .post("/fees/payments/bulk")
-      .set("Authorization", authHeader(adminToken))
+      .set("Authorization", authHeader(financeToken))
       .send({
         studentId: ctx.student.id,
         academicYearId: ctx.year.id,
@@ -230,7 +233,7 @@ describe("Bulk Payments + Receipts", () => {
 
     const res = await request(app)
       .post("/fees/payments/bulk")
-      .set("Authorization", authHeader(adminToken))
+      .set("Authorization", authHeader(financeToken))
       .send({
         studentId: ctx.student.id,
         academicYearId: ctx.year.id,
@@ -249,7 +252,7 @@ describe("Bulk Payments + Receipts", () => {
   it("should reject empty items array", async () => {
     await request(app)
       .post("/fees/payments/bulk")
-      .set("Authorization", authHeader(adminToken))
+      .set("Authorization", authHeader(financeToken))
       .send({
         studentId: ctx.student.id,
         academicYearId: ctx.year.id,
@@ -268,7 +271,7 @@ describe("Bulk Payments + Receipts", () => {
 
     await request(app)
       .post("/fees/payments/bulk")
-      .set("Authorization", authHeader(adminToken))
+      .set("Authorization", authHeader(financeToken))
       .send({
         studentId: ctx.student.id,
         academicYearId: ctx.year.id,
@@ -281,7 +284,7 @@ describe("Bulk Payments + Receipts", () => {
   it("should reject payment amount exceeding 500,000", async () => {
     await request(app)
       .post("/fees/payments/bulk")
-      .set("Authorization", authHeader(adminToken))
+      .set("Authorization", authHeader(financeToken))
       .send({
         studentId: ctx.student.id,
         academicYearId: ctx.year.id,
@@ -301,7 +304,7 @@ describe("Payment listing and soft delete", () => {
     const res = await request(app)
       .get("/fees/payments")
       .query({ studentId: ctx.student.id, academicYearId: ctx.year.id })
-      .set("Authorization", authHeader(adminToken))
+      .set("Authorization", authHeader(financeToken))
       .expect(200);
 
     expect(Array.isArray(res.body.data)).toBe(true);
@@ -318,7 +321,7 @@ describe("Payment listing and soft delete", () => {
 
     const res = await request(app)
       .delete(`/fees/payments/${payments[0].id}`)
-      .set("Authorization", authHeader(adminToken))
+      .set("Authorization", authHeader(financeToken))
       .expect(200);
 
     expect(res.body.data.message).toMatch(/soft-deleted/i);
@@ -332,28 +335,28 @@ describe("Payment listing and soft delete", () => {
 // ─── MULTI-TENANCY ISOLATION ────────────────────────────────────────────────────
 
 describe("Multi-tenancy isolation", () => {
-  let otherSchoolAdminToken: string;
+  let otherSchoolAccountantToken: string;
   let otherSchoolCategoryId: string;
 
   beforeAll(async () => {
     // Create a completely separate school
     const otherSchool = await createTestSchool({ name: "Other School", code: "OTH" });
-    await createTestUser(otherSchool.id, "ADMIN", {
-      email: "admin@otherschool.com",
+    await createTestUser(otherSchool.id, "ACCOUNTANT", {
+      email: "accountant@otherschool.com",
       password: "Test@123",
     });
     // Create a category in the other school
     const otherCat = await createTestFeeCategory(otherSchool.id, { name: "Other School Fee" });
     otherSchoolCategoryId = otherCat.id;
 
-    const loginResult = await loginAs("admin@otherschool.com");
-    otherSchoolAdminToken = loginResult.token;
+    const loginResult = await loginAs("accountant@otherschool.com");
+    otherSchoolAccountantToken = loginResult.token;
   });
 
   it("should not see other school's fee categories", async () => {
     const res = await request(app)
       .get("/fees/categories")
-      .set("Authorization", authHeader(adminToken))
+      .set("Authorization", authHeader(financeToken))
       .expect(200);
 
     // Should not contain the other school's category
@@ -362,7 +365,7 @@ describe("Multi-tenancy isolation", () => {
   });
 
   it("should not be able to modify other school's category", async () => {
-    // Try to update the first school's category using other school's admin token
+    // Try to update the first school's category using other school's accountant token
     const firstSchoolCategories = await prisma.feeCategory.findMany({
       where: { schoolId: ctx.school.id },
     });
@@ -370,7 +373,7 @@ describe("Multi-tenancy isolation", () => {
     if (firstSchoolCategories.length > 0) {
       await request(app)
         .put(`/fees/categories/${firstSchoolCategories[0].id}`)
-        .set("Authorization", authHeader(otherSchoolAdminToken))
+        .set("Authorization", authHeader(otherSchoolAccountantToken))
         .send({ name: "Hacked Category" })
         .expect(404); // findFirstOrThrow with wrong schoolId → 404
     }
@@ -381,10 +384,10 @@ describe("Multi-tenancy isolation", () => {
       where: { schoolId: ctx.school.id },
     });
 
-    // Other school admin tries to pay for first school's student
+    // Other school accountant tries to pay for first school's student
     await request(app)
       .post("/fees/payments/bulk")
-      .set("Authorization", authHeader(otherSchoolAdminToken))
+      .set("Authorization", authHeader(otherSchoolAccountantToken))
       .send({
         studentId: ctx.student.id,
         academicYearId: ctx.year.id,
@@ -421,12 +424,23 @@ describe("Fee role authorization", () => {
       .expect(200);
   });
 
-  it("should deny ACCOUNTANT from creating fee categories", async () => {
-    await request(app)
-      .post("/fees/categories")
-      .set("Authorization", authHeader(accountantToken))
-      .send({ name: "Accountant Category" })
-      .expect(403);
+  it("allows School Admin to review fees and blocks all fee writes", async () => {
+    const admin = authHeader(adminToken);
+    await request(app).get("/fees/categories").set("Authorization", admin).expect(200);
+    await request(app).get(`/fees/student-ledger/${ctx.student.id}`).set("Authorization", admin)
+      .query({ academicYearId: ctx.year.id }).expect(200);
+    await request(app).get("/accountant-reports/defaulters").set("Authorization", admin)
+      .query({ academicYearId: ctx.year.id }).expect(200);
+    const writes = [
+      ["post", "/fees/categories"], ["put", "/fees/categories/example"], ["delete", "/fees/categories/example"],
+      ["post", "/fees/structure"], ["post", "/fees/structure/bulk"], ["delete", "/fees/structure/example"],
+      ["post", "/fees/assignments"], ["delete", "/fees/assignments/example"],
+      ["post", "/fees/overrides"], ["delete", "/fees/overrides/example"],
+      ["post", "/fees/payments/bulk"], ["delete", "/fees/payments/example"],
+    ] as const;
+    for (const [method, url] of writes) {
+      await request(app)[method](url).set("Authorization", admin).expect(403);
+    }
   });
 
   it("should allow ACCOUNTANT to create payments", async () => {
@@ -460,7 +474,7 @@ describe("GET /fees/months", () => {
   it("should return list of Nepali months", async () => {
     const res = await request(app)
       .get("/fees/months")
-      .set("Authorization", authHeader(adminToken))
+      .set("Authorization", authHeader(financeToken))
       .expect(200);
 
     expect(Array.isArray(res.body.data)).toBe(true);
@@ -478,7 +492,8 @@ describe("Accountant fee audit regressions", () => {
 
   beforeAll(async () => {
     audit = await seedSchoolContext({ schoolCode: "FRA", adminEmail: "admin@fee-audit.test" });
-    auth = authHeader((await loginAs("admin@fee-audit.test")).token);
+    await createTestUser(audit.school.id, "ACCOUNTANT", { email: "accountant@fee-audit.test" });
+    auth = authHeader((await loginAs("accountant@fee-audit.test")).token);
     tuition = (await createTestFeeCategory(audit.school.id, { name: "Audit Tuition" })).id;
     individual = (await createTestFeeCategory(audit.school.id, { name: "Audit Individual Fee" })).id;
   });
@@ -539,7 +554,8 @@ describe("Accountant fee audit regressions", () => {
 
 it("applies individual scholarships and credits each exam in its scheduled month", async () => {
   const school = await seedSchoolContext({ schoolCode: "FEX", adminEmail: "admin@fee-exam.test" });
-  const auth = authHeader((await loginAs("admin@fee-exam.test")).token);
+  await createTestUser(school.school.id, "ACCOUNTANT", { email: "accountant@fee-exam.test" });
+  const auth = authHeader((await loginAs("accountant@fee-exam.test")).token);
   const academicYearId = school.year.id;
   const studentId = school.student.id;
   const gradeId = school.grade.id;
@@ -572,12 +588,23 @@ it("applies individual scholarships and credits each exam in its scheduled month
     academicYearId, studentId, feeCategoryId: food.id, discountType: "FLAT", overrideAmount: 120,
   }).expect(200);
 
+  const unused = await createTestFeeCategory(school.school.id, { name: "Scholarship" });
+  await request(app).post("/fees/overrides").set("Authorization", auth).send({
+    academicYearId, studentId, feeCategoryId: unused.id, discountType: "FLAT", overrideAmount: 1000,
+  }).expect(400);
+  // Older versions could save this record even though the student was never billed under this category.
+  await prisma.studentFeeOverride.create({
+    data: { academicYearId, studentId, feeCategoryId: unused.id, discountType: "FLAT", overrideAmount: 1000 },
+  });
   const ledger = await request(app).get(`/fees/student-ledger/${studentId}`).set("Authorization", auth)
     .query({ academicYearId }).expect(200);
   const jestha = ledger.body.data.monthGrid[1];
+  expect(ledger.body.data.scholarshipCategories.map(({ name }: { name: string }) => name))
+    .toEqual(["Exam", "Food", "Transportation", "Tuition"]);
+  expect(ledger.body.data.unappliedScholarships).toEqual([{ id: unused.id, name: "Scholarship" }]);
   expect(jestha.totalDue).toBe(1420);
   expect(jestha.categories).toEqual(expect.arrayContaining([
-    expect.objectContaining({ categoryId: food.id, amount: 120 }),
+    expect.objectContaining({ categoryId: food.id, originalAmount: 150, amount: 120 }),
     expect.objectContaining({ categoryId: transport.id, amount: 200 }),
   ]));
 

@@ -3,6 +3,7 @@ import { useState, useEffect } from "react";
 import Link from "next/link";
 import useSWR from "swr";
 import { Search, User } from "lucide-react";
+import { useAuth } from "@/hooks/useAuth";
 import { useGrades } from "@/hooks/useReferenceData";
 
 interface Student {
@@ -13,6 +14,7 @@ interface Student {
 }
 
 export default function AccountantStudentSearchPage() {
+  const { user } = useAuth();
   const { grades, loading } = useGrades();
   const [selectedGrade, setSelectedGrade] = useState("");
   const [selectedSection, setSelectedSection] = useState("");
@@ -112,7 +114,7 @@ export default function AccountantStudentSearchPage() {
             </div>
             <div className="flex flex-wrap items-center justify-end gap-2">
               {selectedStudent.status === "ACTIVE" && (
-                <Link href={`/accountant/fees?student=${encodeURIComponent(selectedStudent.id)}`} className="btn-primary text-xs">Collect Fee</Link>
+                <Link href={`/accountant/fees?student=${encodeURIComponent(selectedStudent.id)}`} className="btn-primary text-xs">{user?.role === "ACCOUNTANT" ? "Collect Fee" : "View Fee Ledger"}</Link>
               )}
               <button onClick={() => setSelectedStudent(null)} className="btn-ghost text-xs">Close</button>
             </div>

@@ -6,16 +6,21 @@ import {
 } from "../helpers";
 
 let accountant: string;
+let admin: string;
+let otherAccountant: string;
 let otherAdmin: string;
 let teacher: string;
 
 beforeAll(async () => {
   await cleanDatabase();
   const school = await seedSchoolContext({ schoolCode: "ACC", adminEmail: "admin@accounting.test" });
-  await seedSchoolContext({ schoolCode: "OTH", adminEmail: "other@accounting.test" });
+  const other = await seedSchoolContext({ schoolCode: "OTH", adminEmail: "other@accounting.test" });
+  await createTestUser(other.school.id, "ACCOUNTANT", { email: "other-accountant@accounting.test" });
   await createTestUser(school.school.id, "ACCOUNTANT", { email: "accountant@accounting.test" });
   await createTestUser(school.school.id, "TEACHER", { email: "teacher@accounting.test" });
   accountant = authHeader((await loginAs("accountant@accounting.test")).token);
+  admin = authHeader((await loginAs("admin@accounting.test")).token);
+  otherAccountant = authHeader((await loginAs("other-accountant@accounting.test")).token);
   otherAdmin = authHeader((await loginAs("other@accounting.test")).token);
   teacher = authHeader((await loginAs("teacher@accounting.test")).token);
 });
@@ -89,7 +94,7 @@ it("posts an opening journal, an internet payment voucher and a petty cash contr
 
 it("rejects invalid journals and keeps accounting data scoped to the school", async () => {
   await starter(accountant);
-  await starter(otherAdmin);
+  await starter(otherAccountant);
   const own = await chart(accountant);
   const other = await chart(otherAdmin);
   const fromLedgerId = own.Bank.id;
@@ -152,4 +157,14 @@ it("shows the selected date's opening, running and closing bank balances", async
     .query({ date: "2083/08/24", ledgerId: bank.id }).expect(200);
   expect(statement.body.data).toMatchObject({ openingBalance: "1000.25", debit: "299.75", credit: "0.00", closingBalance: "1300.00" });
   expect(statement.body.data.entries.map(({ balance }) => balance)).toEqual(["1200.35", "1300.00"]);
+});
+
+it("gives the School Admin accounting and stock oversight without financial write access", async () => {
+  for (const path of ["/accounting/ledgers", "/accounting/journals", "/inventory/catalog", "/inventory/documents"]) {
+    await request(app).get(path).set("Authorization", admin).expect(200);
+  }
+  for (const path of ["/accounting/ledgers/starter", "/accounting/ledgers", "/accounting/journals",
+    "/inventory/groups", "/inventory/categories", "/inventory/items", "/inventory/documents"]) {
+    await request(app).post(path).set("Authorization", admin).expect(403);
+  }
 });
