@@ -70,7 +70,7 @@ describe("POST /students", () => {
     expect(res.body.data.gender).toBe("Female");
   });
 
-  it("should auto-create a user account for the student", async () => {
+  it("creates an enrollment record without a student login", async () => {
     const res = await request(app)
       .post("/students")
       .set("Authorization", authHeader(adminToken))
@@ -84,8 +84,10 @@ describe("POST /students", () => {
     const user = await prisma.user.findFirst({
       where: { studentId: res.body.data.id },
     });
-    expect(user).not.toBeNull();
-    expect(user!.role).toBe("STUDENT");
+    expect(user).toBeNull();
+    expect(await prisma.admission.findFirst({ where: {
+      studentName: res.body.data.name, academicYearId: ctx.year.id, status: "ENROLLED",
+    } })).not.toBeNull();
   });
 
   it("should reject student creation with empty name", async () => {
@@ -378,4 +380,25 @@ describe("Student role authorization", () => {
       .get("/students")
       .expect(401);
   });
+});
+
+
+it("enrolls an approved applicant exactly once when several requests arrive together", async () => {
+  const accountant = await createTestUser(ctx.school.id, "ACCOUNTANT");
+  const auth = authHeader((await loginAs(accountant.email)).token);
+  const studentName = "Concurrent Enrollment Applicant";
+  const admission = await request(app).post("/admissions").set("Authorization", auth).send({
+    studentName, appliedDate: "2081/01/05", academicYearId: ctx.year.id,
+    applyingForGradeId: ctx.grade.id, guardianName: "Enrollment Guardian",
+  }).expect(201);
+  const path = `/admissions/${admission.body.data.id}`;
+  await request(app).post(`${path}/approve`).set("Authorization", auth).send({ reviewedDate: "2081/01/06" }).expect(200);
+  const attempts = await Promise.all([1, 2, 3].map(() => request(app)
+    .post(`${path}/enroll`).set("Authorization", auth).send({ sectionId: ctx.section.id })));
+  expect(attempts.map(attempt => attempt.status).sort()).toEqual([200, 409, 409]);
+  const winner = attempts.find(attempt => attempt.status === 200)!;
+  expect(winner.body.data).not.toHaveProperty("accountCreated");
+  expect(await prisma.user.count({ where: { studentId: winner.body.data.studentId } })).toBe(0);
+  const students = await prisma.student.findMany({ where: { name: studentName, sectionId: ctx.section.id } });
+  expect(students).toMatchObject([{ id: winner.body.data.studentId, guardianName: "Enrollment Guardian" }]);
 });

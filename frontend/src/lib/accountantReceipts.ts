@@ -10,10 +10,13 @@ export interface Payment {
   paymentDate: string;
   paymentMethod: string;
   createdAt: string;
+  corrected?: boolean;
 }
 
 interface ReceiptGroup extends Payment {
   particulars: string[];
+  correctedLines: number;
+  lineCount: number;
 }
 
 export function groupReceipts(payments: Payment[]): ReceiptGroup[] {
@@ -24,9 +27,11 @@ export function groupReceipts(payments: Payment[]): ReceiptGroup[] {
     const existing = groups.get(key);
     if (existing) {
       existing.amount += payment.amount;
+      existing.lineCount++;
+      if (payment.corrected) existing.correctedLines++;
       if (!existing.particulars.includes(particulars)) existing.particulars.push(particulars);
     } else {
-      groups.set(key, { ...payment, particulars: [particulars] });
+      groups.set(key, { ...payment, particulars: [particulars], correctedLines: payment.corrected ? 1 : 0, lineCount: 1 });
     }
   }
   return [...groups.values()];

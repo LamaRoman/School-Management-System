@@ -1,14 +1,17 @@
-import { applyDiscount, buildExamMonthMap, nepaliMonths, feeObligations, summarizeObligations, createFeePaymentAllocator } from "../services/feeObligations.service";
-import { normalizeReceiptDate } from "../services/feeReceiptDate.service";
-import type { Prisma } from "@prisma/client";
+import { applyDiscount, buildExamMonthMap, nepaliMonths, feeObligations, summarizeObligations, createFeePaymentAllocator, feeAllocationKey } from "../services/feeObligations.service";
+import { createHash, randomUUID } from "node:crypto";
+import { assertPostingDate, createJournal, lockBooks } from "../services/accounting.service";
+import { postFeeReceipt } from "../services/feeAccounting.service";
+import { normalizeReceiptDate, todayInNepalBS } from "../services/feeReceiptDate.service";
+import { Prisma } from "@prisma/client";
 import { Router } from "express";
 import { z } from "zod";
 import prisma from "../utils/prisma";
 import { authenticate, authorize, getSchoolId } from "../middleware/auth";
 import { AppError } from "../middleware/errorHandler";
 import { verifyAcademicYear, verifyGrade, verifySection, verifyStudent, verifyFeeCategory, verifyExamType } from "../utils/schoolScope";
-import { logAudit } from "../utils/audit";
 import logger from "../utils/logger";
+import { receiptSchoolSelect, receiptStudentSelect, receiptStudentDetails, snapshotReceiptStudent } from "../services/feeReceiptSnapshot.service";
 import { sanitizeSchool } from "../utils/sanitizeSchool";
 
 const router = Router();
@@ -41,6 +44,7 @@ type InvoiceResult = {
   otherItems: FeeItem[];
   monthlyRates: { feeCategoryId: string; category: string; amount: number }[];
   advanceMonths: string[];
+  advanceItemsByMonth: Record<string, FeeItem[]>;
   totalArrears: number;
   totalCurrent: number;
   totalOther: number;
@@ -89,153 +93,36 @@ async function buildInvoice(
   const effectiveAmount = ({ amount, feeCategoryId }: { amount: number; feeCategoryId: string }): number =>
     applyDiscount(amount, overridesByCategory.get(feeCategoryId));
 
-  const paidForCategory = (feeCategoryId: string, paidMonth: string | null): number =>
-    payments
-      .filter(p =>
-        p.feeCategoryId === feeCategoryId &&
-        (p.paidMonth || null) === paidMonth,
-      )
-      .reduce((sum, p) => sum + p.amount, 0);
-
-  // ── 1. Arrear items — unpaid monthly fees for months BEFORE selected ────────
-
+  const allocate = createFeePaymentAllocator(payments);
+  const monthlyFees = [...structures, ...individualAssignments].filter(fee => fee.frequency === "MONTHLY");
+  const fixedFees = [...structures, ...individualAssignments].filter(fee => fee.frequency === "ANNUAL" || fee.frequency === "ONE_TIME");
+  const examFees = orderedExamFees(structures);
   const arrearItems: FeeItem[] = [];
-  let totalArrears = 0;
-
-  for (const s of structures.filter(s => s.frequency === "MONTHLY")) {
-    const amount = effectiveAmount(s);
-    for (let m = 0; m < monthIndex; m++) {
-      const mName = nepaliMonths[m];
-      const paid = paidForCategory(s.feeCategoryId, mName);
-      if (paid < amount) {
-        const remaining = Math.round(amount - paid);
-        arrearItems.push({ feeCategoryId: s.feeCategoryId, category: s.feeCategory.name, amount: remaining, paidMonth: mName });
-        totalArrears += remaining;
-      }
-    }
-  }
-
-  // Individual monthly assignments — arrears
-  for (const a of individualAssignments.filter(a => a.frequency === "MONTHLY")) {
-    const amount = effectiveAmount(a);
-    for (let m = 0; m < monthIndex; m++) {
-      const mName = nepaliMonths[m];
-      const paid = paidForCategory(a.feeCategoryId, mName);
-      if (paid < amount) {
-        const remaining = Math.round(amount - paid);
-        arrearItems.push({ feeCategoryId: a.feeCategoryId, category: a.feeCategory.name, amount: remaining, paidMonth: mName });
-        totalArrears += remaining;
-      }
-    }
-  }
-
-  // ── 2. Current month items ──────────────────────────────────────────────────
-
   const currentItems: FeeItem[] = [];
-  let totalCurrent = 0;
-
-  for (const s of structures.filter(s => s.frequency === "MONTHLY")) {
-    const amount = effectiveAmount(s);
-    const paid = paidForCategory(s.feeCategoryId, month);
-    if (paid < amount) {
-      const remaining = Math.round(amount - paid);
-      currentItems.push({ feeCategoryId: s.feeCategoryId, category: s.feeCategory.name, amount: remaining, paidMonth: month });
-      totalCurrent += remaining;
-    }
-  }
-
-  // Individual monthly assignments — current month
-  for (const a of individualAssignments.filter(a => a.frequency === "MONTHLY")) {
-    const amount = effectiveAmount(a);
-    const paid = paidForCategory(a.feeCategoryId, month);
-    if (paid < amount) {
-      const remaining = Math.round(amount - paid);
-      currentItems.push({ feeCategoryId: a.feeCategoryId, category: a.feeCategory.name, amount: remaining, paidMonth: month });
-      totalCurrent += remaining;
-    }
-  }
-
-  // ── 3. Other items — annual, one-time, and exam fees ───────────────────────
-
   const otherItems: FeeItem[] = [];
-  let totalOther = 0;
+  const advanceItemsByMonth: Record<string, FeeItem[]> = {};
 
-  for (const s of structures.filter(s => s.frequency === "ANNUAL" || s.frequency === "ONE_TIME")) {
-    const amount = effectiveAmount(s);
-    const paid = paidForCategory(s.feeCategoryId, null);
-    if (paid < amount) {
-      const remaining = Math.round(amount - paid);
-      otherItems.push({ feeCategoryId: s.feeCategoryId, category: s.feeCategory.name, amount: remaining });
-      totalOther += remaining;
+  function unpaidItem(fee: typeof monthlyFees[number], paidMonth: string | null, category = fee.feeCategory.name): FeeItem[] {
+    const due = Math.round(effectiveAmount(fee));
+    const amount = Math.round((due - allocate(fee.feeCategoryId, paidMonth, due)) * 100) / 100;
+    return amount > 0 ? [{ feeCategoryId: fee.feeCategoryId, category, amount, ...(paidMonth ? { paidMonth } : {}) }] : [];
+  }
+
+  for (const [index, monthName] of nepaliMonths.entries()) {
+    const recurring = monthlyFees.flatMap(fee => unpaidItem(fee, monthName));
+    if (index > monthIndex) {
+      if (recurring.length) advanceItemsByMonth[monthName] = recurring;
+      continue;
+    }
+    (index < monthIndex ? arrearItems : currentItems).push(...recurring);
+    for (const fee of examFees.filter(entry => examMonthMap[entry.examTypeId!] === index + 1)) {
+      otherItems.push(...unpaidItem(fee, monthName, `${fee.feeCategory.name} (${fee.examType?.name})`));
     }
   }
-
-  const allocatePayment = createFeePaymentAllocator(payments);
-  for (const recurring of structures.filter(fee => fee.frequency === "MONTHLY")) {
-    for (const dueMonth of nepaliMonths.slice(0, monthIndex + 1)) {
-      allocatePayment(recurring.feeCategoryId, dueMonth, Math.round(effectiveAmount(recurring)));
-    }
-  }
-  for (const s of orderedExamFees(structures)) {
-    const examMonth = examMonthMap[s.examTypeId!];
-    if (!examMonth || examMonth > monthIndex + 1) continue;
-    const paidMonth = nepaliMonths[examMonth - 1];
-    const amount = Math.round(effectiveAmount(s));
-    const remaining = amount - allocatePayment(s.feeCategoryId, paidMonth, amount);
-    if (remaining > 0) {
-      otherItems.push({
-        feeCategoryId: s.feeCategoryId,
-        category: `${s.feeCategory.name} (${s.examType?.name})`,
-        amount: remaining,
-        paidMonth,
-      });
-      totalOther += remaining;
-    }
-  }
-
-  // Individual annual/one-time assignments
-  for (const a of individualAssignments.filter(a => a.frequency === "ANNUAL" || a.frequency === "ONE_TIME")) {
-    const amount = effectiveAmount(a);
-    const paid = paidForCategory(a.feeCategoryId, null);
-    if (paid < amount) {
-      const remaining = Math.round(amount - paid);
-      otherItems.push({ feeCategoryId: a.feeCategoryId, category: a.feeCategory.name, amount: remaining });
-      totalOther += remaining;
-    }
-  }
-
-  // ── 4. Monthly rates — for advance calculation on the client ───────────────
-
-  const monthlyRates = structures
-    .filter(s => s.frequency === "MONTHLY")
-    .map(s => ({
-      feeCategoryId: s.feeCategoryId,
-      category: s.feeCategory.name,
-      amount: Math.round(effectiveAmount(s)),
-    }));
-
-  // Include individual monthly assignments in rates
-  for (const a of individualAssignments.filter(a => a.frequency === "MONTHLY")) {
-    monthlyRates.push({
-      feeCategoryId: a.feeCategoryId,
-      category: a.feeCategory.name,
-      amount: Math.round(effectiveAmount(a)),
-    });
-  }
-
-  // ── 5. Advance months — upcoming unpaid months remaining in the year ────────
-
-  const advanceMonths: string[] = [];
-  for (let m = monthIndex + 1; m < nepaliMonths.length; m++) {
-    const mName = nepaliMonths[m];
-    const gradeFullyPaid = structures
-      .filter(s => s.frequency === "MONTHLY")
-      .every(s => paidForCategory(s.feeCategoryId, mName) >= effectiveAmount(s));
-    const individualFullyPaid = individualAssignments
-      .filter(a => a.frequency === "MONTHLY")
-      .every(a => paidForCategory(a.feeCategoryId, mName) >= effectiveAmount(a));
-    if (!gradeFullyPaid || !individualFullyPaid) advanceMonths.push(mName);
-  }
+  otherItems.push(...fixedFees.flatMap(fee => unpaidItem(fee, null)));
+  const totalArrears = arrearItems.reduce((sum, fee) => sum + fee.amount, 0);
+  const totalCurrent = currentItems.reduce((sum, fee) => sum + fee.amount, 0);
+  const totalOther = otherItems.reduce((sum, fee) => sum + fee.amount, 0);
 
   return {
     student: {
@@ -250,13 +137,15 @@ async function buildInvoice(
     arrearItems,
     currentItems,
     otherItems,
-    monthlyRates,
-    advanceMonths,
+    monthlyRates: monthlyFees.map(fee => ({
+      feeCategoryId: fee.feeCategoryId, category: fee.feeCategory.name, amount: Math.round(effectiveAmount(fee)),
+    })),
+    advanceMonths: Object.keys(advanceItemsByMonth),
+    advanceItemsByMonth,
     totalArrears,
     totalCurrent,
     totalOther,
     grandTotal: totalArrears + totalCurrent + totalOther,
-    // Note: advance is calculated on the client from monthlyRates + advanceMonths
   };
 }
 
@@ -589,7 +478,7 @@ router.delete("/assignments/:id", authenticate, financeWrite, async (req, res) =
 router.get("/payments", authenticate, authorize("ADMIN", "ACCOUNTANT"), async (req, res) => {
   const schoolId = getSchoolId(req);
   const { studentId, academicYearId, page = "1", limit = "100" } = req.query;
-  const where: any = { deletedAt: null };
+  const where: Prisma.FeePaymentWhereInput = { deletedAt: null, academicYear: { schoolId } };
   if (studentId) {
     await verifyStudent(String(studentId), schoolId);
     where.studentId = String(studentId);
@@ -621,88 +510,128 @@ router.post("/payments/bulk", authenticate, financeWrite, async (req, res) => {
     studentId: z.string().min(1),
     academicYearId: z.string().min(1),
     paymentDate: z.string().min(1).max(20),
-    paymentMethod: z.string().max(30).optional(),
+    paymentMethod: z.string().trim().max(30).optional(),
     remarks: z.string().max(500).optional(),
+    requestKey: z.string().regex(/^[A-Za-z0-9_-]{16,100}$/).optional(),
     items: z.array(z.object({
       feeCategoryId: z.string().min(1),
-      amount: z.number().min(0).max(500_000),
-      paidMonth: z.string().max(30).optional(),
+      amount: z.number().positive().max(500_000)
+        .refine(value => new Prisma.Decimal(value).decimalPlaces() <= 2, "Use at most two decimal places for fees"),
+      paidMonth: z.string().refine(month => nepaliMonths.includes(month), "Choose a valid fee month").optional(),
     })).min(1).max(50),
   });
-  const { studentId, academicYearId, paymentDate, paymentMethod, remarks, items } = schema.parse(req.body);
-
-  if (items.length === 0) throw new AppError("At least one payment item required");
+  const { studentId, academicYearId, paymentDate, paymentMethod, remarks, requestKey, items } = schema.parse(req.body);
+  const date = normalizeReceiptDate(paymentDate);
+  assertPostingDate(date);
+  const amount = items.reduce((sum, item) => sum.plus(item.amount), new Prisma.Decimal(0));
+  if (!amount.greaterThan(0)) throw new AppError("The receipt total must be positive.");
 
   const schoolId = getSchoolId(req);
-  await Promise.all([
-    verifyStudent(studentId, schoolId),
-    verifyAcademicYear(academicYearId, schoolId),
-  ]);
+  const createdById = req.user!.userId;
+  const paymentData = { studentId, academicYearId, paymentDate: date, paymentMethod: paymentMethod || null, remarks: remarks ?? null };
+  // Prefix the key so a manually entered voucher cannot collide with a fee request.
+  const postingKey = `school-fee:${requestKey ?? randomUUID()}`;
+  const requestHash = createHash("sha256").update(JSON.stringify({ ...paymentData, items })).digest("hex");
+  const result = await prisma.$transaction(async tx => {
+    await lockBooks(tx, schoolId);
 
-  // Atomic per-school receipt generation.
-  // Uses the school's short code (e.g. "GHS") as the receipt prefix.
-  // Falls back to last 6 chars of schoolId if no code is set yet.
-  // Receipt format: RCP-GHS-000001
-  const school = await prisma.school.findUnique({ where: { id: schoolId }, select: { code: true } });
-  const schoolPrefix = school?.code ?? schoolId.slice(-6).toUpperCase();
+    const prior = await tx.accountingJournal.findUnique({
+      where: { schoolId_requestKey: { schoolId, requestKey: postingKey } },
+      select: { requestHash: true, feeReceiptNumber: true },
+    });
+    if (prior) {
+      if (prior.requestHash !== requestHash || !prior.feeReceiptNumber) {
+        throw new AppError("This payment request was already used with different details.", 409);
+      }
+      return { receiptNumber: prior.feeReceiptNumber, createdCount: 0 };
+    }
 
-  const { created, receiptNumber } = await prisma.$transaction(async (tx) => {
-    // Upsert ensures the counter row exists even for brand-new schools
-    await tx.$executeRaw`
+    const categoryIds = [...new Set(items.map(item => item.feeCategoryId))];
+    const [student, academicYear, school, categories, overrides, assignments, payments] = await Promise.all([
+      tx.student.findFirst({
+        where: { id: studentId, section: { grade: { academicYear: { schoolId } } } },
+        select: receiptStudentSelect,
+      }),
+      tx.academicYear.findFirst({ where: { id: academicYearId, schoolId }, select: { id: true } }),
+      tx.school.findUniqueOrThrow({ where: { id: schoolId }, select: { ...receiptSchoolSelect, code: true } }),
+      tx.feeCategory.findMany({ where: { id: { in: categoryIds }, schoolId }, select: { id: true, name: true } }),
+      tx.studentFeeOverride.findMany({ where: { studentId, academicYearId } }),
+      tx.studentFeeAssignment.findMany({ where: { studentId, academicYearId } }),
+      tx.feePayment.findMany({
+        where: { studentId, academicYearId, deletedAt: null, feeCategoryId: { in: categoryIds } },
+        select: { feeCategoryId: true, paidMonth: true, amount: true },
+      }),
+    ]);
+    if (!student || !academicYear || categories.length !== categoryIds.length) {
+      throw new AppError("Student, academic year, or fee category not found in this school.", 404);
+    }
+
+    const gradeId = student.section.grade.id;
+    const [structures, routines] = await Promise.all([
+      tx.feeStructure.findMany({ where: { gradeId, academicYearId } }),
+      tx.examRoutine.findMany({ where: { gradeId }, select: { examDate: true, examTypeId: true } }),
+    ]);
+    const obligations = feeObligations(
+      structures, assignments, new Map(overrides.map(entry => [entry.feeCategoryId, entry])), buildExamMonthMap(routines),
+    );
+    const balances = new Map<string, Prisma.Decimal>();
+    for (const fee of obligations) {
+      const key = feeAllocationKey(fee.feeCategoryId, fee.paidMonth);
+      balances.set(key, (balances.get(key) ?? new Prisma.Decimal(0)).plus(fee.amount));
+    }
+    for (const payment of payments) {
+      const key = feeAllocationKey(payment.feeCategoryId, payment.paidMonth);
+      balances.set(key, (balances.get(key) ?? new Prisma.Decimal(0)).minus(payment.amount));
+    }
+
+    const categoryNames = new Map(categories.map(category => [category.id, category.name]));
+    for (const item of items) {
+      const key = feeAllocationKey(item.feeCategoryId, item.paidMonth ?? null);
+      const balance = balances.get(key) ?? new Prisma.Decimal(0);
+      if (balance.lessThan(item.amount)) {
+        const feeName = categoryNames.get(item.feeCategoryId);
+        const period = item.paidMonth ? ` for ${item.paidMonth}` : "";
+        throw new AppError(`${feeName}${period} has only Rs ${Prisma.Decimal.max(0, balance).toFixed(2)} due. Refresh the fee ledger before collecting.`, 409);
+      }
+      balances.set(key, balance.minus(item.amount));
+    }
+
+    const { code, ...receiptSchool } = school;
+    const receiptStudent = snapshotReceiptStudent(student);
+    const prefix = code ?? schoolId.slice(-6).toUpperCase();
+    const [counter] = await tx.$queryRaw<{ last_value: bigint }[]>`
       INSERT INTO receipt_counters (school_id, last_value)
-      VALUES (${schoolId}, 0)
-      ON CONFLICT (school_id) DO NOTHING
-    `;
-    // Lock the row and increment atomically
-    const rows = await tx.$queryRaw<{ last_value: bigint | number }[]>`
-      UPDATE receipt_counters
-      SET last_value = last_value + 1
-      WHERE school_id = ${schoolId}
+      VALUES (${schoolId}, 1)
+      ON CONFLICT (school_id) DO UPDATE
+      SET last_value = receipt_counters.last_value + 1
       RETURNING last_value
     `;
-    if (!rows || rows.length === 0) {
-      throw new AppError("Failed to generate receipt number — receipt counter row missing", 500);
-    }
-    const lastValue = Number(rows[0].last_value);
-    const receipt = `RCP-${schoolPrefix}-${String(lastValue).padStart(6, "0")}`;
-
-    const results = [];
-    for (const item of items) {
-      const p = await tx.feePayment.create({
-        data: {
-          studentId,
-          feeCategoryId: item.feeCategoryId,
-          academicYearId,
-          amount: item.amount,
-          paidMonth: item.paidMonth ?? null,
-          receiptNumber: receipt,
-          paymentDate: normalizeReceiptDate(paymentDate),
-          paymentMethod: paymentMethod ?? null,
-          remarks: remarks ?? null,
-        },
-      });
-      results.push(p);
-    }
-
-    return { created: results, receiptNumber: receipt };
-  });
-
-  const userId = req.user!.userId;
-  for (const p of created) {
-    await logAudit({
-      userId,
-      action: "PAYMENT_CREATED",
-      entity: "FeePayment",
-      entityId: p.id,
-      detail: { receiptNumber, amount: p.amount, paidMonth: p.paidMonth },
-      ipAddress: req.ip,
+    const receiptNumber = `RCP-${prefix}-${String(counter.last_value).padStart(6, "0")}`;
+    const journal = await postFeeReceipt(tx, {
+      ...paymentData, schoolId, createdById, receiptNumber,
+      requestKey: postingKey, requestHash, amount,
     });
-  }
-  res.status(201).json({
+    const created = await Promise.all(items.map(item => tx.feePayment.create({
+      data: {
+        ...paymentData, feeCategoryId: item.feeCategoryId, amount: item.amount, paidMonth: item.paidMonth ?? null, receiptNumber,
+        receiptCategoryName: categoryNames.get(item.feeCategoryId), receiptStudent, receiptSchool,
+      },
+    })));
+    await tx.auditLog.createMany({
+      data: created.map(payment => ({
+        userId: createdById, action: "PAYMENT_CREATED", entity: "FeePayment", entityId: payment.id,
+        detail: { receiptNumber, voucherNumber: journal.number, amount: payment.amount, paidMonth: payment.paidMonth },
+        ipAddress: req.ip ?? null,
+      })),
+    });
+    return { receiptNumber, createdCount: created.length };
+  }, { timeout: 15000 });
+
+  res.status(result.createdCount ? 201 : 200).json({
     data: {
-      message: `${created.length} payments recorded`,
-      receiptNumber,
-      totalAmount: items.reduce((s, i) => s + i.amount, 0),
+      message: result.createdCount ? `${result.createdCount} payments recorded` : "Payment already recorded",
+      receiptNumber: result.receiptNumber,
+      totalAmount: amount.toNumber(),
     },
   });
 });
@@ -710,29 +639,46 @@ router.post("/payments/bulk", authenticate, financeWrite, async (req, res) => {
 // ─── SOFT DELETE PAYMENT ──────────────────────────────────────────────────────
 router.delete("/payments/:id", authenticate, financeWrite, async (req, res) => {
   const schoolId = getSchoolId(req);
-  const payment = await prisma.feePayment.findUnique({ where: { id: req.params.id } });
-  if (!payment) throw new AppError("Payment not found", 404);
-  if (payment.deletedAt) throw new AppError("Payment already deleted", 400);
-  await verifyStudent(payment.studentId, schoolId);
-  await prisma.feePayment.update({
-    where: { id: req.params.id },
-    data: { deletedAt: new Date() },
+  const userId = req.user!.userId;
+  const result = await prisma.$transaction(async tx => {
+    await lockBooks(tx, schoolId);
+    const payment = await tx.feePayment.findFirst({
+      where: { id: req.params.id, academicYear: { schoolId } },
+    });
+    if (!payment) throw new AppError("Payment not found", 404);
+    if (payment.deletedAt) throw new AppError("Payment already deleted", 400);
+
+    const original = payment.receiptNumber ? await tx.accountingJournal.findUnique({
+      where: { schoolId_feeReceiptNumber: { schoolId, feeReceiptNumber: payment.receiptNumber } },
+      select: { lines: { select: { ledgerId: true, debit: true } } },
+    }) : null;
+    const correctionDate = todayInNepalBS();
+    let reversalVoucherNumber: number | undefined;
+    if (original && payment.amount > 0) {
+      const amount = new Prisma.Decimal(payment.amount);
+      const zero = new Prisma.Decimal(0);
+      const reversal = await createJournal(tx, {
+        schoolId, kind: "JOURNAL", postingDate: correctionDate, createdById: userId,
+        narration: `Fee correction · ${payment.receiptNumber}`,
+        requestKey: `school-fee-reversal:${payment.id}`,
+        requestHash: createHash("sha256").update(payment.id).digest("hex"),
+        lines: original.lines.map(line => line.debit.greaterThan(0)
+          ? { ledgerId: line.ledgerId, debit: zero, credit: amount }
+          : { ledgerId: line.ledgerId, debit: amount, credit: zero }),
+      });
+      reversalVoucherNumber = reversal.number;
+    }
+    await tx.feePayment.update({ where: { id: payment.id }, data: { deletedAt: new Date(), correctionDate } });
+    await tx.auditLog.create({
+      data: {
+        userId, action: "PAYMENT_DELETED", entity: "FeePayment", entityId: payment.id,
+        detail: { receiptNumber: payment.receiptNumber, amount: payment.amount, ...(reversalVoucherNumber ? { reversalVoucherNumber } : {}) },
+        ipAddress: req.ip ?? null,
+      },
+    });
+    return { paymentId: payment.id, receiptNumber: payment.receiptNumber, reversalVoucherNumber };
   });
-  await logAudit({
-    userId: req.user!.userId,
-    action: "PAYMENT_DELETED",
-    entity: "FeePayment",
-    entityId: req.params.id,
-    detail: { receiptNumber: payment.receiptNumber, amount: payment.amount },
-    ipAddress: req.ip,
-  });
-  res.json({
-    data: {
-      message: "Payment soft-deleted. Record preserved for audit trail.",
-      paymentId: req.params.id,
-      receiptNumber: payment.receiptNumber,
-    },
-  });
+  res.json({ data: { message: "Payment corrected. The original receipt is preserved.", ...result } });
 });
 
 // ─── SECTION OVERVIEW ─────────────────────────────────────────────────────────
@@ -899,6 +845,13 @@ router.get("/student-ledger/:studentId", authenticate, authorize("ADMIN", "ACCOU
       categories.push({ categoryId: s.feeCategoryId, categoryName: s.feeCategory.name, amount, originalAmount, paid });
     }
 
+    // Individual monthly assignments (hostel, food, etc.)
+    for (const a of individualAssignments.filter(a => a.frequency === "MONTHLY")) {
+      const { amount, originalAmount } = ledgerAmounts(a);
+      const paid = allocatePayment(a.feeCategoryId, month, amount);
+      categories.push({ categoryId: a.feeCategoryId, categoryName: a.feeCategory.name, amount, originalAmount, paid });
+    }
+
     // Exam fees — only in the month the exam occurs
     for (const s of examFeeStructures) {
       if (!s.examTypeId) continue;
@@ -916,13 +869,6 @@ router.get("/student-ledger/:studentId", authenticate, authorize("ADMIN", "ACCOU
       });
     }
 
-    // Individual monthly assignments (hostel, food, etc.)
-    for (const a of individualAssignments.filter(a => a.frequency === "MONTHLY")) {
-      const { amount, originalAmount } = ledgerAmounts(a);
-      const paid = allocatePayment(a.feeCategoryId, month, amount);
-      categories.push({ categoryId: a.feeCategoryId, categoryName: a.feeCategory.name, amount, originalAmount, paid });
-    }
-
     const totalPaid = categories.reduce((s, c) => s + c.paid, 0);
     const totalDue = categories.reduce((sum, entry) => sum + entry.amount, 0);
     return {
@@ -935,42 +881,16 @@ router.get("/student-ledger/:studentId", authenticate, authorize("ADMIN", "ACCOU
     };
   });
 
-  // Annual / one-time fees
-  const fixedFees = gradeStructures
-    .filter(s => s.frequency === "ANNUAL" || s.frequency === "ONE_TIME")
-    .map(s => {
-      const { amount, originalAmount } = ledgerAmounts(s);
-      // Fixed fees have no paidMonth
-      const paid = payments
-        .filter(p => p.feeCategoryId === s.feeCategoryId && !p.paidMonth)
-        .reduce((sum, p) => sum + p.amount, 0);
+  const fixedFees = [...gradeStructures, ...individualAssignments]
+    .filter(fee => fee.frequency === "ANNUAL" || fee.frequency === "ONE_TIME")
+    .map(fee => {
+      const { amount, originalAmount } = ledgerAmounts(fee);
+      const paid = allocatePayment(fee.feeCategoryId, null, amount);
       return {
-        categoryId: s.feeCategoryId,
-        categoryName: s.feeCategory.name,
-        frequency: s.frequency,
-        amount,
-        originalAmount,
-        paid: Math.round(paid),
-        status: paid >= amount ? "PAID" : paid > 0 ? "PARTIAL" : "UNPAID",
+        categoryId: fee.feeCategoryId, categoryName: fee.feeCategory.name, frequency: fee.frequency,
+        amount, originalAmount, paid, status: paid >= amount ? "PAID" : paid > 0 ? "PARTIAL" : "UNPAID",
       };
     });
-
-  // Individual annual/one-time assignments
-  for (const a of individualAssignments.filter(a => a.frequency === "ANNUAL" || a.frequency === "ONE_TIME")) {
-    const { amount, originalAmount } = ledgerAmounts(a);
-    const paid = payments
-      .filter(p => p.feeCategoryId === a.feeCategoryId && !p.paidMonth)
-      .reduce((sum, p) => sum + p.amount, 0);
-    fixedFees.push({
-      categoryId: a.feeCategoryId,
-      categoryName: a.feeCategory.name,
-      frequency: a.frequency,
-      amount,
-      originalAmount,
-      paid: Math.round(paid),
-      status: paid >= amount ? "PAID" : paid > 0 ? "PARTIAL" : "UNPAID",
-    });
-  }
 
   // Recent payments (20 most recent)
   const recentPayments = payments.slice(0, 20).map(p => ({
@@ -1007,45 +927,28 @@ router.get("/student-ledger/:studentId", authenticate, authorize("ADMIN", "ACCOU
 
 router.get("/receipt/:receiptNumber", authenticate, authorize("ADMIN", "ACCOUNTANT"), async (req, res) => {
   const schoolId = getSchoolId(req);
-  // Scope the lookup by schoolId upfront so we never fetch another school's
-  // receipt. With the global sequence this cannot happen anyway, but this
-  // is defence-in-depth and makes the access-denied branch unreachable.
-  const [payments, school] = await Promise.all([
-    prisma.feePayment.findMany({
-      where: {
-        receiptNumber: req.params.receiptNumber,
-        deletedAt: null,
-        student: { section: { grade: { academicYear: { schoolId } } } },
-      },
-      include: {
-        student: { include: { section: { include: { grade: { include: { academicYear: { select: { schoolId: true } } } } } } } },
-        feeCategory: true,
-      },
-    }),
-    prisma.school.findFirst({ where: { id: schoolId } }),
-  ]);
-
-  if (payments.length === 0) throw new AppError("Receipt not found", 404);
-  // Verify the receipt belongs to the requesting user's school
-  const ownerSchoolId = payments[0].student.section.grade.academicYear.schoolId;
-  if (ownerSchoolId !== schoolId) throw new AppError("Receipt not found or access denied", 404);
+  const payments = await prisma.feePayment.findMany({
+    where: { receiptNumber: req.params.receiptNumber, academicYear: { schoolId } },
+    include: {
+      student: { select: receiptStudentSelect },
+      feeCategory: { select: { name: true } },
+    },
+    orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+  });
+  if (!payments.length) throw new AppError("Receipt not found", 404);
 
   const first = payments[0];
+  const school = first.receiptSchool ?? await prisma.school.findUnique({ where: { id: schoolId }, select: receiptSchoolSelect });
+  const items = payments.map(p => ({ category: p.receiptCategoryName ?? p.feeCategory.name, amount: p.amount, paidMonth: p.paidMonth }));
+  const corrections = payments.flatMap((payment, index) => payment.deletedAt ? [{
+    ...items[index], date: payment.correctionDate,
+  }] : []);
+  const totalAmount = payments.reduce((sum, p) => sum.plus(p.amount), new Prisma.Decimal(0)).toNumber();
   res.json({
     data: {
-      receiptNumber: req.params.receiptNumber,
-      school: school ? sanitizeSchool(school) : {},
-      student: {
-        name: first.student.name,
-        className: first.student.section.grade.name,
-        section: first.student.section.name,
-        rollNo: first.student.rollNo,
-      },
-      paymentDate: first.paymentDate,
-      paymentMethod: first.paymentMethod,
-      remarks: first.remarks,
-      items: payments.map(p => ({ category: p.feeCategory.name, amount: p.amount, paidMonth: p.paidMonth })),
-      totalAmount: payments.reduce((s, p) => s + p.amount, 0),
+      receiptNumber: req.params.receiptNumber, school: school ?? {}, student: receiptStudentDetails(first),
+      paymentDate: first.paymentDate, paymentMethod: first.paymentMethod, remarks: first.remarks,
+      items, totalAmount, corrections,
     },
   });
 });

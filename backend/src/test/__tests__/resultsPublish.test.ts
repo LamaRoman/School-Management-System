@@ -4,7 +4,7 @@
  * The failure this exists to prevent is specific: a parent opens the portal on
  * day one of marks entry and sees a GPA computed from one
  * subject, with nothing distinguishing it from a finished result. So the tests
- * that matter most are the ones asserting what a PARENT and a STUDENT can see
+ * that matter most are the ones asserting what a PARENT can see
  * at each stage — including through the PDF route, which would otherwise be a
  * one-URL bypass of the whole thing.
  */
@@ -29,7 +29,6 @@ import * as pdfService from "../../services/pdf.service";
 let adminToken: string;
 let classTeacherToken: string;
 let otherTeacherToken: string;
-let studentToken: string;
 let parentToken: string;
 
 let yearId: string;
@@ -134,13 +133,6 @@ beforeAll(async () => {
   });
   otherTeacherToken = (await loginAs("other@publish.test")).token;
 
-  await createTestUser(school.id, "STUDENT", {
-    email: "student@publish.test",
-    password: "Test@123",
-    studentId,
-  });
-  studentToken = (await loginAs("student@publish.test")).token;
-
   const parent = await createTestUser(school.id, "PARENT", {
     email: "parent@publish.test",
     password: "Test@123",
@@ -172,26 +164,10 @@ describe("what a family sees before results are published (W1e)", () => {
     expect(res.body.data.subjects).toBeUndefined();
   });
 
-  it("gives a student the same pending state", async () => {
-    const res = await termReport(studentToken).expect(200);
-    expect(res.body.data.pending).toBe(true);
-  });
-
-  it("refuses the PDF too, so the portal gate is not one URL away from useless", async () => {
-    for (const token of [studentToken, parentToken]) {
-      await request(app)
-        .get(`/pdf/term/${studentId}/${firstTermId}`)
-        .set("Authorization", authHeader(token))
-        .expect(403);
-    }
-  });
-
-  it("refuses the on-screen preview (?format=html) as well", async () => {
-    for (const token of [studentToken, parentToken]) {
-      await request(app)
-        .get(`/pdf/term/${studentId}/${firstTermId}?format=html`)
-        .set("Authorization", authHeader(token))
-        .expect(403);
+  it("keeps the PDF and its on-screen preview pending until publication", async () => {
+    for (const query of ["", "?format=html"]) {
+      await request(app).get(`/pdf/term/${studentId}/${firstTermId}${query}`)
+        .set("Authorization", authHeader(parentToken)).expect(403);
     }
   });
 
@@ -229,15 +205,12 @@ describe("what a family sees before results are published (W1e)", () => {
 });
 
 describe("what a family sees once published", () => {
-  it("returns the real report to a parent and a student", async () => {
+  it("returns the published report to a linked parent", async () => {
     await publishFirstTerm();
-
-    for (const token of [parentToken, studentToken]) {
-      const res = await termReport(token).expect(200);
-      expect(res.body.data.pending).toBeUndefined();
-      expect(res.body.data.subjects.length).toBe(2);
-      expect(res.body.data.overallGpa).toBeGreaterThan(0);
-    }
+    const res = await termReport(parentToken).expect(200);
+    expect(res.body.data.pending).toBeUndefined();
+    expect(res.body.data.subjects.length).toBe(2);
+    expect(res.body.data.overallGpa).toBeGreaterThan(0);
   });
 
   it("publishes one section without publishing another", async () => {
@@ -327,7 +300,7 @@ describe("who may download the report card PDF (X5)", () => {
   const termPdf = (token: string, sid = studentId) =>
     request(app).get(`/pdf/term/${sid}/${firstTermId}`).set("Authorization", authHeader(token));
 
-  it("gives a linked parent the same PDF their child can download", async () => {
+  it("gives a linked parent their child’s published PDF", async () => {
     await publishFirstTerm();
 
     const res = await termPdf(parentToken).expect(200);
@@ -363,8 +336,8 @@ describe("who may mark a section's results complete (W1a)", () => {
     await setStatus({ sectionId, examTypeId: firstTermId }, "ready", otherTeacherToken).expect(403);
   });
 
-  it("refuses a student outright", async () => {
-    await setStatus({ sectionId, examTypeId: firstTermId }, "ready", studentToken).expect(403);
+  it("refuses a parent outright", async () => {
+    await setStatus({ sectionId, examTypeId: firstTermId }, "ready", parentToken).expect(403);
   });
 
   it("refuses to publish as a teacher — that is the admin's act (W1d)", async () => {

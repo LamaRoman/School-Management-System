@@ -6,7 +6,7 @@ import useSWR, { useSWRConfig } from "swr";
 import BSDatePicker from "@/components/ui/BSDatePicker";
 import { api } from "@/lib/api";
 import { formatBSDateLong, getTodayBS } from "@/lib/bsDate";
-import { stockVoucherTypes as documentTypes, voucherNumber } from "./presentation";
+import { stockVoucherTypes as documentTypes, voucherReference } from "./presentation";
 
 type Kind = "PURCHASE" | "SALE" | "DEBIT_NOTE" | "CREDIT_NOTE";
 type Workspace = "stock" | "purchases" | "sales";
@@ -33,7 +33,7 @@ interface Document {
 }
 interface DocumentPage { documents: Document[]; nextBefore: number | null }
 
-const voucherName = (kind: Kind, number: number) => voucherNumber({ kind, number });
+const voucherName = (kind: Kind, number: number) => voucherReference({ kind, number });
 
 function minorUnits(value: string, decimals: number) {
   const [whole, fraction = ""] = value.split(".");

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import {
   View,
   Text,
@@ -33,12 +33,6 @@ interface FeeItem {
   paidMonth?: string;
 }
 
-interface MonthlyRate {
-  feeCategoryId: string;
-  category: string;
-  amount: number;
-}
-
 interface Invoice {
   student: { name: string; className: string; section: string; rollNo?: number };
   month: string;
@@ -46,7 +40,7 @@ interface Invoice {
   arrearItems: FeeItem[];
   currentItems: FeeItem[];
   otherItems: FeeItem[];
-  monthlyRates: MonthlyRate[];
+  advanceItemsByMonth?: Record<string, FeeItem[]>;
   advanceMonths: string[];
   totalArrears: number;
   totalCurrent: number;
@@ -136,6 +130,8 @@ export default function FeeCollectionScreen() {
   const [studentsLoading, setStudentsLoading] = useState(false);
   const [invoiceLoading, setInvoiceLoading] = useState(false);
   const [paying, setPaying] = useState(false);
+  const paymentPending = useRef(false);
+  const paymentRequest = useRef<{ signature: string; key: string } | null>(null);
   const [initError, setInitError] = useState('');
 
   // ── Boot ──────────────────────────────────────────────────────────────────
@@ -238,7 +234,7 @@ export default function FeeCollectionScreen() {
         month: selectedMonth,
         academicYearId: activeYear.id,
       });
-      setInvoice(data ?? null);
+      setInvoice(data ? { ...data, advanceMonths: data.advanceItemsByMonth ? data.advanceMonths : [] } : null);
     } catch (err) {
       Alert.alert('Error', getErrorMessage(err));
       setSelectedStudent(null);
@@ -249,16 +245,9 @@ export default function FeeCollectionScreen() {
 
   // ── Advance calculation ───────────────────────────────────────────────────
 
-  const advanceItems = useMemo((): FeeItem[] => {
-    if (!invoice || advanceCount === 0) return [];
-    const items: FeeItem[] = [];
-    for (let i = 0; i < advanceCount; i++) {
-      const monthName = invoice.advanceMonths[i];
-      for (const rate of invoice.monthlyRates) {
-        items.push({ feeCategoryId: rate.feeCategoryId, category: rate.category, amount: rate.amount, paidMonth: monthName });
-      }
-    }
-    return items;
+  const advanceItems = useMemo(() => {
+    if (!invoice?.advanceItemsByMonth) return [];
+    return invoice.advanceMonths.slice(0, advanceCount).flatMap(month => invoice.advanceItemsByMonth?.[month] ?? []);
   }, [invoice, advanceCount]);
 
   const advanceTotal = useMemo(() => advanceItems.reduce((sum, i) => sum + i.amount, 0), [advanceItems]);
@@ -267,7 +256,7 @@ export default function FeeCollectionScreen() {
   // ── Collect ───────────────────────────────────────────────────────────────
 
   const handleCollect = useCallback(async () => {
-    if (!canCollect || !invoice || !selectedStudent || !activeYear) return;
+    if (!canCollect || !invoice || !selectedStudent || !activeYear || paymentPending.current) return;
 
     if (!/^\d{4}\/\d{2}\/\d{2}$/.test(paidDateBS.trim())) {
       Alert.alert('Error', 'Enter a valid payment date in YYYY/MM/DD format.');
@@ -297,25 +286,31 @@ export default function FeeCollectionScreen() {
       })),
     };
 
+    const signature = JSON.stringify(payload);
+    if (paymentRequest.current?.signature !== signature) {
+      const key = `mobile-${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}-${Math.random().toString(36).slice(2)}`;
+      paymentRequest.current = { signature, key };
+    }
+    paymentPending.current = true;
     setPaying(true);
     try {
-      await api.post('/fees/payments/bulk', payload);
+      const { receiptNumber } = await api.post<{ receiptNumber: string }>(
+        '/fees/payments/bulk', { ...payload, requestKey: paymentRequest.current.key },
+      );
+      setInvoice(null);
+      setSelectedStudent(null);
+      setAdvanceCount(0);
+      setPaidDateBS(getTodayBS());
+      setSearchText('');
+      paymentRequest.current = null;
       Alert.alert(
         'Success',
-        `Rs ${grandTotal.toLocaleString()} collected for ${selectedStudent.name}`,
-        [{
-          text: 'OK', onPress: () => {
-            setInvoice(null);
-            setSelectedStudent(null);
-            setAdvanceCount(0);
-            setPaidDateBS(getTodayBS());
-            setSearchText('');
-          },
-        }],
+        `Rs ${grandTotal.toLocaleString()} collected for ${selectedStudent.name} · Receipt ${receiptNumber}`,
       );
     } catch (err) {
       Alert.alert('Error', getErrorMessage(err));
     } finally {
+      paymentPending.current = false;
       setPaying(false);
     }
   }, [canCollect, invoice, selectedStudent, activeYear, paidDateBS, advanceItems, grandTotal]);

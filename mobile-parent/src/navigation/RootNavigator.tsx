@@ -10,9 +10,6 @@ import LoginScreen from '../screens/auth/LoginScreen';
 import ParentDashboard from '../screens/parent/DashboardScreen';
 import ParentReportScreen from '../screens/parent/ReportCardScreen';
 import ParentFeesScreen from '../screens/parent/FeesScreen';
-import StudentDashboard from '../screens/student/DashboardScreen';
-import StudentReportScreen from '../screens/student/ReportCardScreen';
-import StudentHomeworkScreen from '../screens/student/HomeworkScreen';
 import NoticesScreen from '../screens/shared/NoticesScreen';
 import CalendarScreen from '../screens/shared/CalendarScreen';
 import ProfileScreen from '../screens/shared/ProfileScreen';
@@ -40,18 +37,6 @@ function ParentTabs() {
   );
 }
 
-function StudentTabs() {
-  return (
-    <Tab.Navigator screenOptions={makeOptions({ Home: '🏠', Report: '📊', Homework: '📚', Notices: '📢', Profile: '👤' })}>
-      <Tab.Screen name="Home" component={StudentDashboard} options={{ title: 'Dashboard' }} />
-      <Tab.Screen name="Report" component={StudentReportScreen} options={{ title: 'Report Card' }} />
-      <Tab.Screen name="Homework" component={StudentHomeworkScreen} />
-      <Tab.Screen name="Notices" component={NoticesScreen} />
-      <Tab.Screen name="Profile" component={ProfileScreen} />
-    </Tab.Navigator>
-  );
-}
-
 // Calendar opens on top of the tabs from a dashboard tile, so it gets its own header.
 const calendarOptions = {
   headerShown: true, title: 'Calendar',
@@ -64,7 +49,7 @@ function WrongAppScreen() {
     <View style={s.wrongApp}>
       <Text style={s.icon}>👨‍👩‍👧</Text>
       <Text style={s.title}>Wrong App</Text>
-      <Text style={s.msg}>This app is for parents and students only.{'\n\n'}Teachers and accountants should use the <Text style={s.bold}>Zentara Staff</Text> app.</Text>
+      <Text style={s.msg}>This app is for parents and guardians.{'\n\n'}Teachers and accountants should use the <Text style={s.bold}>Zentara Staff</Text> app.</Text>
       <TouchableOpacity style={s.btn} onPress={logout}><Text style={s.btnText}>Log out</Text></TouchableOpacity>
     </View>
   );
@@ -80,12 +65,6 @@ export default function RootNavigator() {
           : user.role === 'PARENT' ? (
             <>
               <Stack.Screen name="Parent" component={ParentTabs} />
-              <Stack.Screen name="Calendar" component={CalendarScreen} options={calendarOptions} />
-            </>
-          )
-          : user.role === 'STUDENT' ? (
-            <>
-              <Stack.Screen name="Student" component={StudentTabs} />
               <Stack.Screen name="Calendar" component={CalendarScreen} options={calendarOptions} />
             </>
           )

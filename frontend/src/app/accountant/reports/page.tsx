@@ -3,6 +3,7 @@ import { Suspense, useState, useEffect } from "react";
 import { useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { api } from "@/lib/api";
+import { escapePrintText } from "@/lib/feePrintUtils";
 import { getTodayBS, formatBSDateLong, BS_MONTH_NAMES, getCurrentBSMonthName, getPreviousDayBS, getNextDayBS, isFutureBS, isTodayBS } from "@/lib/bsDate";
 import { ChevronLeft, ChevronRight, Printer, Search, AlertTriangle, BookOpen, FileBarChart, Users, Calendar, Receipt } from "lucide-react";
 import { useActiveYear, useGrades } from "@/hooks/useReferenceData";
@@ -69,6 +70,11 @@ function ReportMenu({ onSelect }: { onSelect: (v: ReportView) => void }) {
 
 // ─── DAILY CASH BOOK ────────────────────────────────────
 
+interface CashBookCorrection {
+  id: string; receiptNumber: string; studentName: string; category: string;
+  paidMonth: string | null; paymentMethod: string | null; amount: number;
+}
+
 function DailyCashBook({ onBack }: { onBack: () => void }) {
   const [date, setDate] = useState(getTodayBS);
   const [data, setData] = useState<any>(null);
@@ -83,6 +89,8 @@ function DailyCashBook({ onBack }: { onBack: () => void }) {
   };
 
   useEffect(() => { fetchData(date); }, [date]);
+
+  const corrections: CashBookCorrection[] = data?.corrections ?? [];
 
   const handlePrint = () => {
     const win = window.open("", "_blank");
@@ -99,10 +107,14 @@ function DailyCashBook({ onBack }: { onBack: () => void }) {
     <h1>${data?.school || "School"}</h1><h2>Daily Cash Book</h2>
     <div class="date">${formatBSDateLong(date)}</div>
     <table><thead><tr><th>SN</th><th>Receipt</th><th>Student</th><th>Class</th><th>Method</th><th class="text-right">Amount</th></tr></thead>
-    <tbody>${data?.receipts?.map((r: any, i: number) => `<tr><td>${i + 1}</td><td>${r.receiptNumber}</td><td>${r.studentName}</td><td>${r.className} ${r.section}</td><td>${r.paymentMethod || "Cash"}</td><td class="text-right">Rs ${r.total.toLocaleString()}</td></tr>`).join("") || ""}</tbody>
-    <tfoot><tr class="bold"><td colspan="5" class="text-right">Grand Total</td><td class="text-right">Rs ${data?.grandTotal?.toLocaleString() || 0}</td></tr></tfoot></table>
+    <tbody>${data?.receipts?.map((r: any, i: number) => `<tr><td>${i + 1}</td><td>${escapePrintText(r.receiptNumber)}</td><td>${escapePrintText(r.studentName)}</td><td>${escapePrintText(r.className)} ${escapePrintText(r.section)}</td><td>${escapePrintText(r.paymentMethod || "Cash")}</td><td class="text-right">Rs ${r.total.toLocaleString()}</td></tr>`).join("") || ""}</tbody>
+    <tfoot><tr class="bold"><td colspan="5" class="text-right">${corrections.length ? "Receipts total" : "Grand Total"}</td><td class="text-right">Rs ${(corrections.length ? data.grossTotal : data.grandTotal).toLocaleString()}</td></tr></tfoot></table>
+    ${corrections.length ? `<p class="bold">Corrections</p>
+    <table><thead><tr><th>Receipt</th><th>Student</th><th>Fee</th><th>Method</th><th class="text-right">Amount reversed</th></tr></thead>
+    <tbody>${corrections.map(c => `<tr><td>${escapePrintText(c.receiptNumber)}</td><td>${escapePrintText(c.studentName)}</td><td>${escapePrintText(c.category)} ${escapePrintText(c.paidMonth)}</td><td>${escapePrintText(c.paymentMethod || "Cash")}</td><td class="text-right">Rs ${c.amount.toLocaleString()}</td></tr>`).join("")}</tbody>
+    <tfoot><tr class="bold"><td colspan="4" class="text-right">Net collected</td><td class="text-right">Rs ${data.grandTotal.toLocaleString()}</td></tr></tfoot></table>` : ""}
     <p class="bold">Summary by Category:</p>
-    <table><tbody>${data?.categorySummary?.map((c: any) => `<tr><td>${c.name}</td><td class="text-right">Rs ${c.amount.toLocaleString()}</td></tr>`).join("") || ""}</tbody></table>
+    <table><tbody>${data?.categorySummary?.map((c: any) => `<tr><td>${escapePrintText(c.name)}</td><td class="text-right">Rs ${c.amount.toLocaleString()}</td></tr>`).join("") || ""}</tbody></table>
     <div class="summary"><div class="sig"><div class="sig-line">Prepared By</div></div><div class="sig"><div class="sig-line">Accountant</div></div><div class="sig"><div class="sig-line">Principal</div></div></div>
     </body></html>`);
     win.document.close();
@@ -117,7 +129,7 @@ function DailyCashBook({ onBack }: { onBack: () => void }) {
         <button onClick={onBack} className="text-sm text-primary hover:underline">← Back to Fee Reports</button>
         <div className="flex flex-wrap gap-2">
           <Link href="/accountant/receipts" className="btn-outline text-xs">Receipts</Link>
-          {data && data.receipts?.length > 0 && <button onClick={handlePrint} className="btn-outline text-xs"><Printer size={14} /> Print Cash Book</button>}
+          {data && (data.receipts?.length > 0 || corrections.length > 0) && <button onClick={handlePrint} className="btn-outline text-xs"><Printer size={14} /> Print Cash Book</button>}
         </div>
       </div>
       <h1 className="text-2xl font-display font-bold text-primary mb-4">Daily Cash Book</h1>
@@ -140,7 +152,7 @@ function DailyCashBook({ onBack }: { onBack: () => void }) {
       {!loading && data && (
         <>
           <div className="flex gap-4 mb-4">
-            <div className="card p-3 flex-1 text-center"><p className="text-2xl font-bold text-emerald-600">Rs {data.grandTotal?.toLocaleString()}</p><p className="text-xs text-gray-500">Total Collected</p></div>
+            <div className="card p-3 flex-1 text-center"><p className="text-2xl font-bold text-emerald-600">Rs {data.grandTotal?.toLocaleString()}</p><p className="text-xs text-gray-500">{corrections.length ? "Net Collected" : "Total Collected"}</p></div>
             <div className="card p-3 flex-1 text-center"><p className="text-2xl font-bold text-primary">{data.totalReceipts}</p><p className="text-xs text-gray-500">Receipts</p></div>
           </div>
 
@@ -161,7 +173,19 @@ function DailyCashBook({ onBack }: { onBack: () => void }) {
               </table>
             </div>
           ) : (
-            <div className="card p-8 text-center text-gray-400">No collections on this date.</div>
+            <div className="card p-8 text-center text-gray-400">No receipts issued on this date.</div>
+          )}
+
+          {corrections.length > 0 && (
+            <div className="card p-4 mb-4">
+              <h3 className="text-sm font-semibold text-primary mb-2">Corrections</h3>
+              <ul className="divide-y divide-gray-100 text-sm">
+                {corrections.map(c => <li key={c.id} className="flex justify-between gap-3 py-2">
+                  <span>{c.receiptNumber} · {c.studentName} · {c.category}{c.paidMonth && ` (${c.paidMonth})`}</span>
+                  <span className="whitespace-nowrap font-semibold text-red-700">−Rs {c.amount.toLocaleString()}</span>
+                </li>)}
+              </ul>
+            </div>
           )}
 
           {data.categorySummary?.length > 0 && (
@@ -391,6 +415,12 @@ function MonthlySummary({ activeYear, onBack }: { activeYear: any; onBack: () =>
     api.get<any>(`/accountant-reports/monthly-summary?academicYearId=${activeYear.id}`).then(setData).catch(() => {}).finally(() => setLoading(false));
   }, []);
 
+  const fixedFees = data?.fixedFees;
+  const feeRows = [
+    ...(data?.months ?? []),
+    ...(fixedFees && (fixedFees.expected > 0 || fixedFees.collected > 0) ? [{ ...fixedFees, month: "Annual / One-time Fees" }] : []),
+  ];
+
   const handlePrint = () => {
     if (!data) return;
     const win = window.open("", "_blank");
@@ -406,7 +436,7 @@ function MonthlySummary({ activeYear, onBack }: { activeYear: any; onBack: () =>
     <h1>Monthly Financial Summary</h1>
     <h2>Academic Year ${activeYear.yearNp || ""} · ${data.studentCount || 0} Active Students</h2>
     <table><thead><tr><th>Month</th><th class="text-right">Expected</th><th class="text-right">Collected</th><th class="text-right">Receipts</th><th class="text-right">Collection %</th></tr></thead>
-    <tbody>${data.months?.map((m: any) => {
+    <tbody>${feeRows.map((m: any) => {
       const expected = m.expected || 0;
       const pct = expected > 0 ? Math.round((m.collected / expected) * 100) : 0;
       return `<tr><td>${m.month}</td><td class="text-right">Rs ${expected.toLocaleString()}</td><td class="text-right">${m.collected > 0 ? `Rs ${m.collected.toLocaleString()}` : "—"}</td><td class="text-right">${m.receiptCount || "—"}</td><td class="text-right">${m.collected > 0 ? `${pct}%` : "—"}</td></tr>`;
@@ -438,7 +468,7 @@ function MonthlySummary({ activeYear, onBack }: { activeYear: any; onBack: () =>
         <div className="card overflow-hidden mb-4">
           <table className="w-full text-sm">
             <thead><tr className="table-header"><th className="text-left px-4 py-2">Month</th><th className="text-right px-4 py-2">Expected</th><th className="text-right px-4 py-2">Collected</th><th className="text-right px-4 py-2">Receipts</th><th className="text-right px-4 py-2">%</th></tr></thead>
-            <tbody>{data.months.map((m: any) => {
+            <tbody>{feeRows.map((m: any) => {
               const expected = m.expected || 0;
               const pct = expected > 0 ? Math.round((m.collected / expected) * 100) : 0;
               return (

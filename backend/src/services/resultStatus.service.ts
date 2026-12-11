@@ -3,7 +3,7 @@
  *
  * Marks are entered subject by subject over days, so "partially entered" is
  * the normal state of every exam for as long as entry takes — not an edge
- * case. Before this existed, the parent/student portal returned a computed
+ * case. Before this existed, the parent portal returned a computed
  * percentage, GPA and rank the instant one mark was saved, with nothing on
  * screen to distinguish it from a finished result. A printed report card is at
  * least a deliberate act by someone who would notice a blank subject; the
@@ -11,7 +11,7 @@
  *
  * The unit of progress is one (exam type × section), which is what a class
  * teacher owns. It moves DRAFT → READY → PUBLISHED, and only PUBLISHED is
- * visible to PARENT and STUDENT. Teachers and admins are unaffected (W1g).
+ * visible to PARENT. Teachers and admins are unaffected (W1g).
  */
 
 import prisma from "../utils/prisma";
@@ -60,9 +60,9 @@ export async function pendingTermsForAnnual(
     .map((p) => p.examType.name);
 }
 
-/** Only PARENT and STUDENT are gated — see W1g. */
+/** Only PARENT is gated — see W1g. */
 export function isGatedRole(role: string): boolean {
-  return role === "PARENT" || role === "STUDENT";
+  return role === "PARENT";
 }
 
 export type Completeness = {

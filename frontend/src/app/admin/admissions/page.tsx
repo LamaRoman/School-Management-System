@@ -138,20 +138,10 @@ export default function AdmissionPage() {
       return;
     }
     try {
-      const result = await api.post<any>(`/admissions/${enrollingId}/enroll`, {
+      const result = await api.post<{ studentId: string; message: string }>(`/admissions/${enrollingId}/enroll`, {
         sectionId: enrollSectionId,
       });
-      if (result.accountCreated === false) {
-        // The student IS enrolled — this is not a failed enrollment. But it needs
-        // to be noticed and acted on, so it gets a long-lived toast rather than the
-        // 3s success one, which is easy to miss and reads as "all fine".
-        toast.error(
-          `${result.message}${result.accountError ? ` ${result.accountError}` : ""}`,
-          { duration: 12000 }
-        );
-      } else {
-        toast.success(result.message);
-      }
+      toast.success(result.message);
       setEnrollingId(null);
       setEnrollSectionId("");
       reloadAdmissions();

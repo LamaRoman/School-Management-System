@@ -34,7 +34,6 @@ async function isAssignedToSection(teacherId: string, sectionId: string, subject
 
 // GET /api/homework?sectionId=xxx&subjectId=xxx&academicYearId=xxx
 // Teachers see homework they assigned + homework in their sections
-// Students see homework for their section
 // Admin sees all
 router.get("/", authenticate, async (req, res) => {
   const user = req.user!;
@@ -46,18 +45,7 @@ router.get("/", authenticate, async (req, res) => {
   if (subjectId) where.subjectId = String(subjectId);
   if (academicYearId) where.academicYearId = String(academicYearId);
 
-  if (user.role === "STUDENT") {
-    // Students only see homework for their section
-    const userRecord = await prisma.user.findUnique({
-      where: { id: user.userId },
-      include: { student: { select: { sectionId: true } } },
-    });
-    if (userRecord?.student?.sectionId) {
-      where.sectionId = userRecord.student.sectionId;
-    } else {
-      return res.json({ data: [] });
-    }
-  } else if (user.role === "TEACHER") {
+  if (user.role === "TEACHER") {
     // Teachers see homework they created
     where.assignedById = user.userId;
   }

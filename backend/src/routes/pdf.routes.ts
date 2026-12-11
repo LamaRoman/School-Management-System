@@ -113,7 +113,7 @@ async function getObservationsBatch(
 // POST /api/pdf/link { path: "/pdf/term/<student>/<exam>?mode=color" } -> { url, expiresInSeconds }
 // The caller must already be allowed to read that PDF; we check the same school/ownership
 // rules up front so a refusal reaches the app as a normal error instead of a browser page.
-router.post("/link", authenticate, authorize("ADMIN", "TEACHER", "STUDENT", "PARENT"), async (req, res) => {
+router.post("/link", authenticate, authorize("ADMIN", "TEACHER", "PARENT"), async (req, res) => {
   const schoolId = getSchoolId(req);
   const { route, mode } = parsePdfPath(req.body?.path);
   const [, kind, id1] = route.match(/^\/(term|final|class\/term|class\/final)\/([^/]+)\//)!;
@@ -140,7 +140,7 @@ router.get("/dl/:token", async (req, res, next) => {
     where: { id: userId },
     select: { id: true, email: true, role: true, schoolId: true, isActive: true },
   });
-  if (!user || !user.isActive) throw new AppError("This download link is no longer valid.", 401);
+  if (!user || !user.isActive || user.role === "STUDENT") throw new AppError("This download link is no longer valid.", 401);
 
   delete (req as any).cookies?.zs_access_token; // the link's user, not whoever else is signed in in this browser
   req.headers.authorization = `Bearer ${mintShortAccessToken(user)}`;
@@ -161,7 +161,7 @@ function sendPreview(res: import("express").Response, html: string, paperSize: s
 }
 
 // GET /api/pdf/term/:studentId/:examTypeId?mode=color|bw[&format=html]
-router.get("/term/:studentId/:examTypeId", authenticate, authorize("ADMIN", "TEACHER", "STUDENT", "PARENT"), async (req, res) => {
+router.get("/term/:studentId/:examTypeId", authenticate, authorize("ADMIN", "TEACHER", "PARENT"), async (req, res) => {
   const schoolId = getSchoolId(req);
   const { studentId, examTypeId } = req.params;
   await Promise.all([
@@ -206,7 +206,7 @@ router.get("/term/:studentId/:examTypeId", authenticate, authorize("ADMIN", "TEA
 });
 
 // GET /api/pdf/final/:studentId/:academicYearId?mode=color|bw[&format=html]
-router.get("/final/:studentId/:academicYearId", authenticate, authorize("ADMIN", "TEACHER", "STUDENT", "PARENT"), async (req, res) => {
+router.get("/final/:studentId/:academicYearId", authenticate, authorize("ADMIN", "TEACHER", "PARENT"), async (req, res) => {
   const schoolId = getSchoolId(req);
   const { studentId, academicYearId } = req.params;
   await Promise.all([

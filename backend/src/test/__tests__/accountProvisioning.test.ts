@@ -1,19 +1,6 @@
-/**
- * Account Provisioning Regression Tests
- *
- * Covers the two ways a person could end up existing in the system with no
- * usable login — both of which surfaced only as "Invalid email or password":
- *
- *   1. Repeated deactivation stacked a second `deleted_<id>_` marker onto the
- *      login email. Reactivation stripped one, leaving the account "Active" in
- *      the admin UI holding an address nobody could sign in with.
- *   2. A student's user row was created outside the student's transaction with
- *      the error swallowed, so a duplicate login email produced a saved student
- *      with no account and a 201 response.
- */
+/** Account lifecycle and student registration integration tests. */
 
 import request from "supertest";
-import { AppError } from "../../middleware/errorHandler";
 import {
   app,
   prisma,
@@ -252,7 +239,7 @@ describe("Deactivation is atomic", () => {
     expect(login.status).toBe(401);
   });
 
-  it("leaves student and login consistent", async () => {
+  it("deactivates a student record without creating a login", async () => {
     const created = await request(app)
       .post("/students")
       .set("Authorization", authHeader(adminToken))
@@ -263,9 +250,8 @@ describe("Deactivation is atomic", () => {
       .set("Authorization", authHeader(adminToken));
 
     const student = await prisma.student.findUniqueOrThrow({ where: { id: created.body.data.id } });
-    const user = await prisma.user.findFirstOrThrow({ where: { studentId: created.body.data.id } });
     expect(student.isActive).toBe(false);
-    expect(user.isActive).toBe(false);
+    expect(await prisma.user.count({ where: { studentId: created.body.data.id } })).toBe(0);
   });
 });
 
@@ -423,232 +409,38 @@ describe("Reset password provisions a missing account", () => {
   });
 });
 
-// ─── Student reactivation restores the login ────────────
+describe("Student registration without sign-in accounts", () => {
+  const auth = () => authHeader(adminToken);
 
-describe("Student deactivate/reactivate cycles", () => {
-  let studentId: string;
-  let loginEmail: string;
-
-  beforeAll(async () => {
-    const res = await request(app)
-      .post("/students")
-      .set("Authorization", authHeader(adminToken))
-      .send({ name: "Cycle Student", sectionId: ctx.section.id });
-    studentId = res.body.data.id;
-    const user = await prisma.user.findFirstOrThrow({ where: { studentId } });
-    loginEmail = user.email;
-  });
-
-  it("frees the login email on deactivation", async () => {
-    await request(app).delete(`/students/${studentId}`).set("Authorization", authHeader(adminToken));
-
-    const user = await prisma.user.findFirstOrThrow({ where: { studentId } });
-    expect(user.isActive).toBe(false);
-    expect(user.email).toBe(`deleted_${user.id}_${loginEmail}`);
-  });
-
-  it("does not stack the marker on a repeated deactivation", async () => {
-    await request(app).delete(`/students/${studentId}`).set("Authorization", authHeader(adminToken));
-
-    const user = await prisma.user.findFirstOrThrow({ where: { studentId } });
-    expect(user.email.match(/deleted_/g)).toHaveLength(1);
-  });
-
-  it("restores the original login email on reactivation", async () => {
-    const res = await request(app)
-      .put(`/students/${studentId}`)
-      .set("Authorization", authHeader(adminToken))
-      .send({ isActive: true });
-    expect(res.status).toBe(200);
-
-    const user = await prisma.user.findFirstOrThrow({ where: { studentId } });
-    expect(user.email).toBe(loginEmail);
-    expect(user.isActive).toBe(true);
-  });
-
-  it("disables the login when deactivated through PUT", async () => {
-    await request(app)
-      .put(`/students/${studentId}`)
-      .set("Authorization", authHeader(adminToken))
-      .send({ isActive: false });
-
-    const user = await prisma.user.findFirstOrThrow({ where: { studentId } });
-    expect(user.isActive).toBe(false);
-  });
-});
-
-// ─── #3: a student is never saved without its login ─────
-
-describe("Student login account provisioning", () => {
-  it("creates student and user atomically", async () => {
-    const res = await request(app)
-      .post("/students")
-      .set("Authorization", authHeader(adminToken))
-      .send({ name: "Atomic Student", sectionId: ctx.section.id });
-    expect(res.status).toBe(201);
-
-    const user = await prisma.user.findFirst({ where: { studentId: res.body.data.id } });
-    expect(user).not.toBeNull();
-    expect(user!.role).toBe("STUDENT");
-  });
-
-  it("rolls the student back when the login row cannot be written", async () => {
-    // The generated address embeds a cuid suffix, so a collision can't be
-    // arranged from outside the route. Drive the same transaction shape
-    // directly instead: a student insert followed by a user insert that
-    // violates the unique email index must leave no student behind.
-    const taken = await prisma.user.findFirstOrThrow({ where: { role: "ADMIN" } });
-    const before = await prisma.student.count();
-
-    await expect(
-      prisma.$transaction(async (tx) => {
-        const student = await tx.student.create({
-          data: { name: "Rollback Student", section: { connect: { id: ctx.section.id } } },
-        });
-        await tx.user.create({
-          data: {
-            email: taken.email, // already in use → P2002
-            password: "x",
-            role: "STUDENT",
-            studentId: student.id,
-            schoolId: ctx.school.id,
-            isActive: true,
-          },
-        });
-        return student;
-      })
-    ).rejects.toThrow();
-
-    expect(await prisma.student.count()).toBe(before);
-    expect(await prisma.student.findFirst({ where: { name: "Rollback Student" } })).toBeNull();
-  });
-
-  it("keeps a bulk import all-or-nothing across students and logins", async () => {
-    const res = await request(app)
-      .post("/students/bulk")
-      .set("Authorization", authHeader(adminToken))
-      .send({
-        sectionId: ctx.section.id,
-        students: [{ name: "Bulk One" }, { name: "Bulk Two" }, { name: "Bulk Three" }],
-      });
-    expect(res.status).toBe(201);
-    expect(res.body.data).toHaveLength(3);
-
-    for (const student of res.body.data) {
-      const user = await prisma.user.findFirst({ where: { studentId: student.id } });
-      expect(user).not.toBeNull();
-    }
-  });
-
-  it("leaves no student without a login account", async () => {
-    const orphans = await prisma.$queryRaw<Array<{ count: bigint }>>`
-      SELECT count(*) FROM students s
-      WHERE NOT EXISTS (SELECT 1 FROM users u WHERE u.student_id = s.id)
-    `;
-    // The seeded context student is created directly via Prisma, not the route.
-    expect(Number(orphans[0].count)).toBeLessThanOrEqual(1);
-  });
-});
-
-/**
- * X7 — enrollment used to report plain success even when the student's login
- * account was never created. The student record is deliberately still kept in
- * that case (rolling it back over a login problem is the worse outcome), but the
- * admin who enrolled them has to be told, or the divergence is only discovered
- * when a parent reports that the login does not work. That is exactly how a
- * production deployment ended up with 80 accountless students.
- */
-describe("Enrollment reports whether the login account was created", () => {
-  async function createApprovedAdmission(studentName: string) {
-    return prisma.admission.create({
-      data: {
-        studentName,
-        applyingForGradeId: ctx.grade.id,
-        academicYearId: ctx.year.id,
-        status: "APPROVED",
-        appliedDate: "2081/01/01",
-      },
+  it("allows staff to deactivate and restore a student record without creating or restoring a login", async () => {
+    const response = await request(app).post("/students").set("Authorization", auth())
+      .send({ name: "Cycle Student", sectionId: ctx.section.id }).expect(201);
+    const studentId = response.body.data.id;
+    const user = await prisma.user.create({
+      data: { role: "STUDENT", email: "retired.student@provisioning.test", password: "unused", isActive: false,
+        studentId, schoolId: ctx.school.id },
     });
-  }
-
-  afterEach(() => {
-    jest.restoreAllMocks();
+    await request(app).delete(`/students/${studentId}`).set("Authorization", auth()).expect(200);
+    const restored = await request(app).put(`/students/${studentId}`).set("Authorization", auth())
+      .send({ isActive: true }).expect(200);
+    expect(restored.body.data.isActive).toBe(true);
+    expect(await prisma.user.findUnique({ where: { id: user.id } })).toMatchObject({
+      email: user.email, isActive: false,
+    });
   });
 
-  it("reports accountCreated true and provisions a working login", async () => {
-    const admission = await createApprovedAdmission("Enrolled With Login");
-
-    const res = await request(app)
-      .post(`/admissions/${admission.id}/enroll`)
-      .set("Authorization", authHeader(adminToken))
-      .send({ sectionId: ctx.section.id });
-
-    expect(res.status).toBe(200);
-    expect(res.body.data.accountCreated).toBe(true);
-    expect(res.body.data.message).not.toMatch(/no login account/i);
-
-    const user = await prisma.user.findFirst({ where: { studentId: res.body.data.studentId } });
-    expect(user).not.toBeNull();
-    expect(user!.role).toBe("STUDENT");
+  it("imports student records without creating users", async () => {
+    const response = await request(app).post("/students/bulk").set("Authorization", auth())
+      .send({ sectionId: ctx.section.id, students: [{ name: "Bulk One" }, { name: "Bulk Two" }] }).expect(201);
+    expect(response.body.data).toHaveLength(2);
+    expect(await prisma.user.count({ where: { studentId: { in: response.body.data.map(student => student.id) } } })).toBe(0);
   });
 
-  it("reports accountCreated false instead of plain success when provisioning fails", async () => {
-    // The generated address embeds a cuid suffix, so a collision cannot be
-    // arranged from outside the route. Force the same failure the production
-    // incident hit: getStudentDefaultPassword() refusing to hand out a weak
-    // fallback password.
-    const studentPassword = require("../../utils/studentPassword");
-    jest
-      .spyOn(studentPassword, "getStudentDefaultPassword")
-      .mockImplementation(() => {
-        throw new AppError(
-          "Cannot create student login account: DEFAULT_STUDENT_PASSWORD is not configured.",
-          500
-        );
-      });
-
-    const admission = await createApprovedAdmission("Enrolled Without Login");
-
-    const res = await request(app)
-      .post(`/admissions/${admission.id}/enroll`)
-      .set("Authorization", authHeader(adminToken))
-      .send({ sectionId: ctx.section.id });
-
-    // The enrollment itself still succeeds — that is deliberate.
-    expect(res.status).toBe(200);
-    expect(res.body.data.studentId).toBeTruthy();
-    const student = await prisma.student.findUnique({ where: { id: res.body.data.studentId } });
-    expect(student).not.toBeNull();
-    expect((await prisma.admission.findUniqueOrThrow({ where: { id: admission.id } })).status)
-      .toBe("ENROLLED");
-
-    // ...but it is no longer reported as unqualified success.
-    expect(res.body.data.accountCreated).toBe(false);
-    expect(res.body.data.message).toMatch(/no login account/i);
-    expect(res.body.data.accountError).toBeTruthy();
-
-    // And the account genuinely is absent, so the message is not merely cosmetic.
-    expect(await prisma.user.findFirst({ where: { studentId: res.body.data.studentId } })).toBeNull();
-  });
-
-  it("does not leak the underlying driver error to the caller", async () => {
-    const studentPassword = require("../../utils/studentPassword");
-    jest
-      .spyOn(studentPassword, "getStudentDefaultPassword")
-      .mockImplementation(() => {
-        throw new Error("connect ECONNREFUSED postgresql://postgres:hunter2@db:5432/app");
-      });
-
-    const admission = await createApprovedAdmission("Enrolled Opaque Error");
-
-    const res = await request(app)
-      .post(`/admissions/${admission.id}/enroll`)
-      .set("Authorization", authHeader(adminToken))
-      .send({ sectionId: ctx.section.id });
-
-    expect(res.body.data.accountCreated).toBe(false);
-    const body = JSON.stringify(res.body);
-    expect(body).not.toMatch(/hunter2/);
-    expect(body).not.toMatch(/ECONNREFUSED/);
+  it("rolls back the full batch when two imported students have the same roll number", async () => {
+    await request(app).post("/students/bulk").set("Authorization", auth())
+      .send({ sectionId: ctx.section.id, students: [
+        { name: "First Atomic Import", rollNo: 45 }, { name: "Second Atomic Import", rollNo: 45 },
+      ] }).expect(409);
+    expect(await prisma.student.count({ where: { sectionId: ctx.section.id, rollNo: 45 } })).toBe(0);
   });
 });

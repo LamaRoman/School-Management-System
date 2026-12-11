@@ -119,17 +119,18 @@ function PaymentBreakdown({ methods }: { methods: Methods }) {
   }
 
   const total = sumMethods(methods);
+  const showRatio = total > 0 && [...totals.values()].every(amount => amount >= 0);
   let offset = 0;
   const parts = [...methodStyles, { name: "Other", color: "#64748b" }]
     .filter(({ name }) => totals.has(name))
     .map(({ name, color }) => {
       const amount = totals.get(name) ?? 0;
-      const percent = total ? amount / total * 100 : 0;
+      const percent = showRatio ? amount / total * 100 : 0;
       const start = offset;
       offset += percent;
       return { name, color, amount, percent, start, end: offset };
     });
-  const gradient = total > 0
+  const gradient = showRatio
     ? `conic-gradient(${parts.filter(({ amount }) => amount > 0).map(({ color, start, end }) => `${color} ${start}% ${end}%`).join(", ")})`
     : "#e2e8f0";
 
@@ -145,7 +146,7 @@ function PaymentBreakdown({ methods }: { methods: Methods }) {
         {parts.map(({ name, color, amount, percent }) => (
           <li key={name} className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 py-1.5">
             <span className="flex items-center gap-2"><span className="size-3 rounded-sm" style={{ background: color }} />{name}</span>
-            <span className="tabular-nums">{money(amount)} ({Math.round(percent)}%)</span>
+            <span className="tabular-nums">{money(amount)}{showRatio && ` (${Math.round(percent)}%)`}</span>
           </li>
         ))}
       </ul>
@@ -155,20 +156,25 @@ function PaymentBreakdown({ methods }: { methods: Methods }) {
 
 function Trend({ values }: { values: Collections["trend"] }) {
   const highest = Math.max(0, ...values.map(({ amount }) => amount));
-  const tickUnit = highest > 0 ? 10 ** Math.floor(Math.log10(highest / 4)) : 1;
-  const top = Math.ceil(highest / (4 * tickUnit)) * 4 * tickUnit;
-  const x = (index: number) => 16 + index * 72;
-  const points = values.map(({ amount }, index) => ({ x: x(index), y: 116 - (top ? 104 * amount / top : 0) }));
+  const lowest = Math.min(0, ...values.map(({ amount }) => amount));
+  const span = highest - lowest;
+  const range = span > 0 ? 10 ** Math.floor(Math.log10(span / 4)) : 1;
+  const top = Math.ceil(highest / range) * range;
+  const bottom = Math.floor(lowest / range) * range;
+  const y = (amount: number) => top > bottom ? 116 - 104 * (amount - bottom) / (top - bottom) : 116;
+  const zero = y(0);
+  const ticks = top > bottom ? [top, top * .75 + bottom * .25, (top + bottom) / 2, top * .25 + bottom * .75, bottom] : [0];
+  const points = values.map(({ amount }, index) => ({ x: 16 + index * 72, y: y(amount) }));
   const line = points.map(({ x, y }) => `${x},${y}`).join(" ");
   return (
     <figure>
       <div className="flex items-stretch gap-2">
         <div aria-hidden className="flex w-10 shrink-0 flex-col justify-between py-1 text-right text-[10px] tabular-nums text-slate-500">
-          {(top ? [top, top * .75, top * .5, top * .25, 0] : [0]).map((value) => <span key={value}>{amountFormat.format(value)}</span>)}
+          {ticks.map((value) => <span key={value}>{amountFormat.format(value)}</span>)}
         </div>
         <svg className="h-32 w-full min-w-0 overflow-visible" viewBox="0 0 464 128" preserveAspectRatio="none" role="img" aria-label="Daily fee collection in Nepalese rupees">
           {[12, 38, 64, 90, 116].map((y) => <line key={y} x1="0" x2="464" y1={y} y2={y} stroke="#e2e8f0" />)}
-          <polygon points={`16,116 ${line} 448,116`} fill="#d1fae5" />
+          <polygon points={`16,${zero} ${line} 448,${zero}`} fill="#d1fae5" />
           <polyline points={line} fill="none" stroke="#079855" strokeWidth="2" vectorEffect="non-scaling-stroke" />
           {points.map(({ x, y }, index) => <circle key={values[index].date} cx={x} cy={y} r="4" fill="#079855"><title>{formatBSDateLong(values[index].date)} · {money(values[index].amount)}</title></circle>)}
         </svg>

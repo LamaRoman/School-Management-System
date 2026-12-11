@@ -284,15 +284,12 @@ describe("schools never see or touch each other's calendars (multi-tenancy)", ()
 
 describe("families can read the calendar, but only the public part, only their school's", () => {
   let parentAToken: string;
-  let studentAToken: string;
   let parentBToken: string;
 
   beforeAll(async () => {
     await createTestUser(schoolA.id, "PARENT", { email: "parent@rga.test", password: "Test@123" });
-    await createTestUser(schoolA.id, "STUDENT", { email: "student@rga.test", password: "Test@123" });
     await createTestUser(schoolB.id, "PARENT", { email: "parent@rgb.test", password: "Test@123" });
     parentAToken = (await loginAs("parent@rga.test")).token;
-    studentAToken = (await loginAs("student@rga.test")).token;
     parentBToken = (await loginAs("parent@rgb.test")).token;
     // School A already has an EXAM range ("Terminal exams", 2083/07/02..06) from earlier tests;
     // add a staff MEETING and a plain EVENT so every type is represented.
@@ -305,15 +302,13 @@ describe("families can read the calendar, but only the public part, only their s
   const view = (token: string) =>
     request(app).get("/calendar-events/view?year=2083").set("Authorization", authHeader(token)).expect(200);
 
-  it("a parent and a student get events and holidays, with the weekly days off and ranges", async () => {
-    for (const token of [parentAToken, studentAToken]) {
-      const { weeklyOffDays, events } = (await view(token)).body.data;
-      expect(weeklyOffDays).toEqual([6]);
-      const titles = events.map((e: any) => e.title);
-      expect(titles).toContain("Sports Day");
-      expect(events.find((e: any) => /Summer Holiday/.test(e.title))).toMatchObject({ type: "HOLIDAY", endDate: expect.any(String) });
-      expect(Object.keys(events[0]).sort()).toEqual(["date", "description", "endDate", "id", "isMaster", "title", "type"]);
-    }
+  it("parents get events and holidays, with the weekly days off and ranges", async () => {
+    const { weeklyOffDays, events } = (await view(parentAToken)).body.data;
+    expect(weeklyOffDays).toEqual([6]);
+    const titles = events.map((e: any) => e.title);
+    expect(titles).toContain("Sports Day");
+    expect(events.find((e: any) => /Summer Holiday/.test(e.title))).toMatchObject({ type: "HOLIDAY", endDate: expect.any(String) });
+    expect(Object.keys(events[0]).sort()).toEqual(["date", "description", "endDate", "id", "isMaster", "title", "type"]);
   });
 
   it("staff-only types (MEETING, EXAM) are not shown to families, but staff still see them", async () => {

@@ -13,11 +13,6 @@ export async function verifyStudentAccess(userId: string, role: string, studentI
     if (!student) throw new AppError("Student not found", 404);
     return verifySectionTeacherAccess(userId, student.sectionId);
   }
-  if (role === "STUDENT") {
-    const user = await prisma.user.findUnique({ where: { id: userId }, select: { studentId: true } });
-    if (user?.studentId !== studentId) throw new AppError("You can only view your own report", 403);
-    return;
-  }
   if (role === "PARENT") {
     const link = await prisma.parentStudent.findFirst({ where: { parentId: userId, studentId } });
     if (!link) throw new AppError("You can only view your linked children's reports", 403);

@@ -17,6 +17,7 @@ const starterLedgers = [
   { code: "1100", name: "Bank", group: LedgerGroup.BANK_ACCOUNTS },
   { code: "3000", name: "Opening Balance Equity", group: LedgerGroup.CAPITAL_ACCOUNT },
   { code: "6100", name: "Internet Expense", group: LedgerGroup.INDIRECT_EXPENSES },
+  { code: "6150", name: "Printing & Stationery", group: LedgerGroup.INDIRECT_EXPENSES },
 ];
 
 const ledgerInput = z.object({
@@ -47,17 +48,20 @@ const manualJournal = header.extend({
 });
 const posting = z.union([voucher, manualJournal]);
 const liquidGroups: ReadonlySet<LedgerGroup> = new Set([LedgerGroup.CASH_IN_HAND, LedgerGroup.BANK_ACCOUNTS]);
+const reportingDate = z.string().regex(/^\d{4}\/\d{2}\/\d{2}$/);
 
 router.get("/ledgers", async (req, res) => {
   const schoolId = getSchoolId(req);
-  const [ledgers, totals] = await Promise.all([
-    prisma.accountingLedger.findMany({ where: { schoolId }, orderBy: { code: "asc" } }),
-    prisma.accountingLine.groupBy({
+  const { asOf } = z.object({ asOf: reportingDate.optional() }).parse(req.query);
+  if (asOf) assertPostingDate(asOf);
+  const [ledgers, totals] = await prisma.$transaction(tx => Promise.all([
+    tx.accountingLedger.findMany({ where: { schoolId }, orderBy: { code: "asc" } }),
+    tx.accountingLine.groupBy({
       by: ["ledgerId"],
-      where: { schoolId },
+      where: { schoolId, ...(asOf ? { journal: { postingDate: { lte: asOf } } } : {}) },
       _sum: { debit: true, credit: true },
     }),
-  ]);
+  ]), { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
   const totalsByLedger = new Map(totals.map(row => [row.ledgerId, row._sum]));
   res.json({ data: ledgers.map(({ id, code, name, group, inventoryRole }) => {
     const total = totalsByLedger.get(id);
@@ -69,18 +73,25 @@ router.get("/ledgers", async (req, res) => {
 
 router.post("/ledgers/starter", financeWrite, async (req, res) => {
   const schoolId = getSchoolId(req);
-  const result = await prisma.accountingLedger.createMany({
-    data: starterLedgers.map(ledger => ({ ...ledger, schoolId })),
-    skipDuplicates: true,
+  const result = await prisma.$transaction(async tx => {
+    await lockBooks(tx, schoolId);
+    return tx.accountingLedger.createMany({
+      data: starterLedgers.map(ledger => ({ ...ledger, schoolId })),
+      skipDuplicates: true,
+    });
   });
   res.status(201).json({ data: { created: result.count } });
 });
 
 router.post("/ledgers", financeWrite, async (req, res) => {
   const { code, name, group } = ledgerInput.parse(req.body);
-  const ledger = await prisma.accountingLedger.create({
-    data: { code, name, group, schoolId: getSchoolId(req) },
-    select: { id: true, code: true, name: true, group: true },
+  const schoolId = getSchoolId(req);
+  const ledger = await prisma.$transaction(async tx => {
+    await lockBooks(tx, schoolId);
+    return tx.accountingLedger.create({
+      data: { code, name, group, schoolId },
+      select: { id: true, code: true, name: true, group: true },
+    });
   });
   res.status(201).json({ data: ledger });
 });
@@ -98,8 +109,6 @@ router.get("/journals", async (req, res) => {
   const page = journals.slice(0, limit);
   res.json({ data: { journals: page, nextBefore: journals.length > limit ? page[limit - 1].number : null } });
 });
-
-const reportingDate = z.string().regex(/^\d{4}\/\d{2}\/\d{2}$/);
 
 router.get("/day-book", async (req, res) => {
   const { date } = z.object({ date: reportingDate }).parse(req.query);
@@ -175,7 +184,7 @@ router.get("/ledger-statement", async (req, res) => {
         orderBy: [{ journal: { number: "asc" } }, { position: "asc" }],
         select: {
           debit: true, credit: true,
-          journal: { select: { id: true, kind: true, number: true, narration: true } },
+          journal: { select: { id: true, kind: true, number: true, feeReceiptNumber: true, narration: true } },
         },
       }),
     ]);

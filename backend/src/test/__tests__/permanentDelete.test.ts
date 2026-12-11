@@ -2,9 +2,9 @@
  * Deactivated lists and permanent delete (students and teachers)
  *
  * Permanent delete is irreversible, so it is pinned tightly: only an admin, only a
- * deactivated record, only with the typed phrase. A student takes everything attached with
- * them — including fee payments, by the owner's decision — plus their login and the login of
- * a parent left with no children. A teacher's login is kept (disabled), because homework and
+ * deactivated record, only with the typed phrase. Students with posted fees stay deactivated
+ * with their receipts preserved. Otherwise the student's login and the login of a parent left
+ * with no children are removed. A teacher's login is kept (disabled), because homework and
  * notices they posted belong to it.
  */
 
@@ -44,6 +44,7 @@ afterAll(async () => {
 describe("students", () => {
   let gone: { id: string };
   let sibling: { id: string };
+  let paidStudent: { id: string };
   let soleParentId: string;
   let sharedParentId: string;
   let studentLoginId: string;
@@ -62,9 +63,13 @@ describe("students", () => {
         { parentId: sharedParentId, studentId: sibling.id },
       ],
     });
+    paidStudent = await createTestStudent(ctx.section.id, { name: "Student with Fee History", rollNo: 4 });
     const category = await createTestFeeCategory(ctx.school.id);
     await prisma.feePayment.create({
-      data: { studentId: gone.id, feeCategoryId: category.id, academicYearId: ctx.year.id, amount: 1500, paymentDate: "2081/01/05" },
+      data: {
+        studentId: paidStudent.id, feeCategoryId: category.id, academicYearId: ctx.year.id,
+        amount: 1500, paymentDate: "2081/01/05", receiptNumber: "RCP-DTS-000001",
+      },
     });
   });
 
@@ -78,9 +83,9 @@ describe("students", () => {
     await request(app).get("/students?status=deactivated").set("Authorization", authHeader(teacherToken)).expect(403);
   });
 
-  it("reports what would be erased", async () => {
-    const res = await request(app).get(`/students/${gone.id}/delete-impact`).set("Authorization", authHeader(adminToken)).expect(200);
-    expect(res.body.data).toMatchObject({ feePayments: 1, feeAmount: 1500, parentLoginsRemoved: 1 });
+  it("reports existing fee history in the deletion impact", async () => {
+    const res = await request(app).get(`/students/${paidStudent.id}/delete-impact`).set("Authorization", authHeader(adminToken)).expect(200);
+    expect(res.body.data).toMatchObject({ feePayments: 1, feeAmount: 1500, parentLoginsRemoved: 0 });
   });
 
   it("refuses without the typed phrase, and refuses an active student", async () => {
@@ -88,6 +93,15 @@ describe("students", () => {
     await del(`/students/${gone.id}/permanent`, "delete").expect(400);
     await del(`/students/${sibling.id}/permanent`, "delete permanently").expect(400);
     expect(await prisma.student.findUnique({ where: { id: sibling.id } })).not.toBeNull();
+  });
+
+  it("protects the receipt and student records after deactivation and attempted permanent deletion", async () => {
+    await del(`/students/${paidStudent.id}`).expect(200);
+    await del(`/students/${paidStudent.id}/permanent`, "delete permanently").expect(409);
+    const receipt = await request(app).get("/fees/receipt/RCP-DTS-000001")
+      .set("Authorization", authHeader(adminToken)).expect(200);
+    expect(receipt.body.data.totalAmount).toBe(1500);
+    expect(await prisma.feePayment.count({ where: { studentId: paidStudent.id } })).toBe(1);
   });
 
   it("deletes the student, everything attached, their login and a parent left with no children", async () => {

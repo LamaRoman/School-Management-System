@@ -81,6 +81,7 @@ export function ReportsMenuScreen({ navigation }: any) {
 
 interface CashBook {
   date: string; grandTotal: number; totalReceipts: number;
+  corrections?: { id: string; receiptNumber: string; studentName: string; category: string; amount: number }[];
   receipts: { receiptNumber: string; studentName: string; className: string; section: string; paymentMethod: string | null; total: number; items: { category: string; amount: number }[] }[];
   categorySummary: { name: string; amount: number }[];
   methodSummary: { method: string; amount: number }[];
@@ -135,12 +136,24 @@ function CashBook({ yearId }: { yearId: string }) {
       {data && (
         <>
           <View style={st.statRow}>
-            <Stat label="Total collected" value={formatRs(data.grandTotal)} color={Colors.success} />
+            <Stat label={data.corrections?.length ? "Net collected" : "Total collected"} value={formatRs(data.grandTotal)} color={Colors.success} />
             <Stat label="Receipts" value={String(data.totalReceipts)} />
           </View>
 
+          {!!data.corrections?.length && (
+            <Card style={st.block}>
+              <Text style={st.blockTitle}>Corrections</Text>
+              {data.corrections.map(entry => (
+                <View key={entry.id} style={st.kv}>
+                  <Text style={st.k}>{entry.receiptNumber} · {entry.studentName} · {entry.category}</Text>
+                  <Text style={st.v}>{formatRs(-entry.amount)}</Text>
+                </View>
+              ))}
+            </Card>
+          )}
+
           {data.receipts.length === 0 ? (
-            <Text style={st.muted}>No payments were recorded on this day.</Text>
+            <Text style={st.muted}>No receipts were issued on this day.</Text>
           ) : (
             <>
               {data.methodSummary.length > 0 && (
@@ -351,6 +364,7 @@ function PaymentHistory({ yearId }: { yearId: string }) {
 // ─── Monthly summary ─────────────────────────────────────────────────────────
 
 interface MonthlyData {
+  fixedFees?: { expected: number; collected: number; receiptCount: number };
   months: { month: string; collected: number; receiptCount: number; expected: number }[];
   byCategory: { name: string; amount: number }[];
   totalCollected: number; totalExpected: number; studentCount: number;
@@ -394,7 +408,8 @@ function Monthly({ yearId }: { yearId: string }) {
 
           <Card style={st.block}>
             <Text style={st.blockTitle}>Month by month</Text>
-            {data.months.map(m => (
+            {[...data.months, ...(data.fixedFees && (data.fixedFees.expected > 0 || data.fixedFees.collected > 0)
+              ? [{ ...data.fixedFees, month: "Annual / One-time Fees" }] : [])].map(m => (
               <View key={m.month} style={st.monthRow}>
                 <View style={st.monthHead}>
                   <Text style={st.k}>{m.month}</Text>

@@ -209,12 +209,6 @@ async function main() {
     },
   });
 
-  await prisma.user.upsert({
-    where: { email: "subani.devkota@demo.local" },
-    update: { password: await pw("demo1234"), role: "STUDENT", studentId: student.id, schoolId: school.id, isActive: true },
-    create: { email: "subani.devkota@demo.local", password: await pw("demo1234"), role: "STUDENT", studentId: student.id, schoolId: school.id, isActive: true },
-  });
-
   // ── Parent, linked to the student ──
   const parentUser = await prisma.user.upsert({
     where: { email: "ram.devkota@demo.local" },
@@ -278,7 +272,6 @@ async function main() {
   console.log(`Exam:          ${examType.name}\n`);
   console.log("Logins (all password: demo1234):");
   console.log(`  Teacher: sunita.gurung@demo.local`);
-  console.log(`  Student: subani.devkota@demo.local`);
   console.log(`  Parent:  ram.devkota@demo.local\n`);
   console.log("Direct PDF test URL:");
   console.log(`  GET /api/pdf/term/${student.id}/${examType.id}\n`);

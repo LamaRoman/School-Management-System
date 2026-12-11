@@ -100,7 +100,7 @@ export default function ResultsScreen() {
       contentContainerStyle={styles.content}
       refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); loadStatus(); }} />}
     >
-      <Text style={styles.intro}>Mark an exam complete when marks entry is done. An admin publishes it to parents and students.</Text>
+      <Text style={styles.intro}>Mark an exam complete when marks entry is done. An admin publishes it to parents and guardians.</Text>
 
       {sections.length > 1 && (
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.pillRow} style={styles.pills}>

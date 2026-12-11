@@ -5,8 +5,7 @@ import { api } from '../api/client';
 interface User {
   id: string;
   email: string;
-  role: 'ADMIN' | 'TEACHER' | 'STUDENT' | 'PARENT' | 'ACCOUNTANT';
-  student?: { id: string; name: string } | null;
+  role: 'ADMIN' | 'TEACHER' | 'PARENT' | 'ACCOUNTANT';
   teacher?: { id: string; name: string } | null;
 }
 

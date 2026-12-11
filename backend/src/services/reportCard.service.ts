@@ -18,7 +18,7 @@ import { termAttendance, yearAttendance, cardAttendance, type Days } from "./exa
 
 /**
  * The school fields the card prints. Selected explicitly because this data also goes to
- * parents and students as JSON (`/reports/...`): the full row carries internal fields such as
+ * parents and guardians as JSON (`/reports/...`): the full row carries internal fields such as
  * the website revalidation secret.
  */
 const CARD_SCHOOL_FIELDS = { name: true, nameNp: true, address: true, logo: true } as const;

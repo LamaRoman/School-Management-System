@@ -8,6 +8,7 @@ export const journalSelect = {
   number: true,
   postingDate: true,
   narration: true,
+  feeReceiptNumber: true,
   createdAt: true,
   createdBy: { select: { email: true } },
   lines: {
@@ -46,6 +47,7 @@ interface Posting {
   createdById: string;
   requestKey: string;
   requestHash: string;
+  feeReceiptNumber?: string;
   lines: PostingLine[];
 }
 

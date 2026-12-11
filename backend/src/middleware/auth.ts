@@ -121,6 +121,8 @@ export async function authenticate(req: Request, _res: Response, next: NextFunct
       algorithms: ["HS256"],
     }) as AuthPayload;
 
+    if (payload.role === "STUDENT") throw new AppError("Account has been deactivated", 401);
+
     // Check if this token has been revoked (user logged out)
     if (payload.jti) {
       const blocked = await isTokenBlocked(payload.jti);

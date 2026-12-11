@@ -6,6 +6,7 @@ import { AppError } from "../middleware/errorHandler";
 import { Prisma } from "@prisma/client";
 
 const router = Router();
+const noticeAudiences = z.enum(["ALL", "TEACHERS", "PARENTS"]);
 
 // Schema reference:
 //   Notice { id, title, content, type, priority, targetAudience, gradeId?, publishDate, expiryDate?, isPublished, isPinned, createdById, createdAt, updatedAt }
@@ -21,31 +22,9 @@ router.get("/", authenticate, async (req, res) => {
 
   const where: any = { createdBy: { schoolId } };
 
-  if (user.role === "STUDENT" || user.role === "PARENT") {
-    // Students/parents only see published notices targeted at them
+  if (user.role === "PARENT") {
     where.isPublished = true;
-    where.OR = [
-      { targetAudience: "ALL" },
-      { targetAudience: user.role === "STUDENT" ? "STUDENTS" : "PARENTS" },
-    ];
-
-    // If student, also filter by their grade
-    if (user.role === "STUDENT") {
-      // Get student's grade
-      const userRecord = await prisma.user.findUnique({
-        where: { id: user.userId },
-        include: { student: { include: { section: true } } },
-      });
-      if (userRecord?.student?.section?.gradeId) {
-        where.OR.push({ gradeId: userRecord.student.section.gradeId });
-        // Also include notices with no specific grade (school-wide)
-      }
-      where.AND = [
-        { OR: where.OR },
-        { OR: [{ gradeId: null }, ...(userRecord?.student?.section?.gradeId ? [{ gradeId: userRecord.student.section.gradeId }] : [])] },
-      ];
-      delete where.OR;
-    }
+    where.targetAudience = { in: ["ALL", "PARENTS"] };
   } else if (user.role === "TEACHER" || user.role === "ACCOUNTANT") {
     // Teachers and accountants see ALL + TEACHERS targeted notices, plus ones they created
     where.OR = [
@@ -104,7 +83,7 @@ router.post("/", authenticate, async (req, res) => {
     content: z.string().min(1).max(10_000),
     type: z.enum(["GENERAL", "EXAM", "EVENT", "HOLIDAY", "FEE"]).default("GENERAL"),
     priority: z.enum(["NORMAL", "IMPORTANT", "URGENT"]).default("NORMAL"),
-    targetAudience: z.enum(["ALL", "TEACHERS", "STUDENTS", "PARENTS"]).default("ALL"),
+    targetAudience: noticeAudiences.default("ALL"),
     gradeId: z.string().optional(),
     publishDate: z.string().min(1).max(20),
     expiryDate: z.string().max(20).optional(),
@@ -114,7 +93,7 @@ router.post("/", authenticate, async (req, res) => {
 
   const data = schema.parse(req.body);
 
-  // Teachers and accountants can only create notices for ALL or STUDENTS
+  // Teachers and accountants cannot post staff-only notices.
   if ((user.role === "TEACHER" || user.role === "ACCOUNTANT") && data.targetAudience === "TEACHERS") {
     throw new AppError("You cannot create notices targeted only at teachers", 403);
   }
@@ -159,7 +138,7 @@ router.put("/:id", authenticate, async (req, res) => {
     content: z.string().min(1).max(10_000).optional(),
     type: z.enum(["GENERAL", "EXAM", "EVENT", "HOLIDAY", "FEE"]).optional(),
     priority: z.enum(["NORMAL", "IMPORTANT", "URGENT"]).optional(),
-    targetAudience: z.enum(["ALL", "TEACHERS", "STUDENTS", "PARENTS"]).optional(),
+    targetAudience: noticeAudiences.optional(),
     gradeId: z.string().nullable().optional(),
     publishDate: z.string().max(20).optional(),
     expiryDate: z.string().max(20).nullable().optional(),

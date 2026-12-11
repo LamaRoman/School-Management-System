@@ -101,7 +101,7 @@ export default function TeacherResultsPage() {
     <div className="max-w-5xl mx-auto p-4 sm:p-6">
       <h1 className="text-2xl font-display font-bold text-primary mb-1">Results</h1>
       <p className="text-sm text-gray-500 mb-6">
-        Mark an exam complete when marks entry is done. An admin publishes it to parents and students.
+        Mark an exam complete when marks entry is done. An admin publishes it to parents and guardians.
       </p>
 
       <div className="flex flex-wrap gap-2 mb-4">
@@ -140,7 +140,7 @@ export default function TeacherResultsPage() {
                 </div>
                 <p className="text-xs text-gray-500">
                   {data.status === "PUBLISHED"
-                    ? "Parents and students can see these results."
+                    ? "Parents and guardians can see these results."
                     : data.status === "READY"
                       ? `Marked complete${data.markedReadyBy ? ` by ${data.markedReadyBy}` : ""}. Waiting for an admin to publish — families cannot see these yet.`
                       : "Families see a “not published yet” message until an admin publishes."}

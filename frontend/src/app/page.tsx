@@ -22,7 +22,7 @@ export default function Home() {
     } else if (user.role === "PARENT") {
       router.replace("/parent");
     } else {
-      router.replace("/student/report");
+      router.replace("/login");
     }
   }, [user, loading, router]);
 

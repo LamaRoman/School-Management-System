@@ -22,7 +22,7 @@ const EVENT_TYPES = ["EVENT", "HOLIDAY", "MEETING", "EXAM", "OTHER"] as const;
 
 type EventWindow = { year?: string; from?: string } | undefined;
 
-// What parents and students may see: the same types the public website publishes. Internal
+// What parents and guardians may see: the same types the public website publishes. Internal
 // staff MEETINGs and EXAM schedules stay with staff.
 const FAMILY_VISIBLE_TYPES = ["EVENT", "HOLIDAY"] as const;
 
@@ -93,13 +93,13 @@ router.get("/", authenticate, authorize("ADMIN"), async (req, res) => {
 // ─── GET /api/calendar-events/view?year=YYYY — read-only calendar for staff ──
 // The same merged list (school events + national holidays) plus the school's weekly days
 // off, for the teacher and accountant app/screens — and, limited to events and holidays, for
-// parents and students. Created-by emails are left out: readers only need what is on the
+// parents and guardians. Created-by emails are left out: readers only need what is on the
 // calendar, not who entered it.
-router.get("/view", authenticate, authorize("ADMIN", "TEACHER", "ACCOUNTANT", "PARENT", "STUDENT"), async (req, res) => {
+router.get("/view", authenticate, authorize("ADMIN", "TEACHER", "ACCOUNTANT", "PARENT"), async (req, res) => {
   const schoolId = getSchoolId(req);
   const year = String(req.query.year ?? "");
   if (!/^\d{4}$/.test(year)) return res.status(400).json({ error: "year (BS, e.g. 2083) is required" });
-  const isFamily = req.user!.role === "PARENT" || req.user!.role === "STUDENT";
+  const isFamily = req.user!.role === "PARENT";
 
   const [events, school] = await Promise.all([
     loadMergedEvents(schoolId, { year }, isFamily ? FAMILY_VISIBLE_TYPES : undefined),

@@ -34,7 +34,7 @@ enum AttendanceStatus {
 // from ExamType.isFinal (which is about weighting in the annual result) and
 // from Notice.isPublished (which is about the announcement, not the data).
 //
-//   DRAFT     — marks entry in progress. Parents and students see "Pending".
+//   DRAFT     — marks entry in progress. Parents and guardians see "Pending".
 //   READY     — the section's class teacher says entry is done. Still not
 //               visible to families; this is a hand-off, not a publish.
 //   PUBLISHED — an admin has released it. Now visible in the portals.
@@ -764,15 +764,20 @@ model FeePayment {
   paymentMethod   String?  @map("payment_method")  // CASH, BANK, ONLINE
   remarks         String?
   createdAt       DateTime @default(now()) @map("created_at")
-  deletedAt       DateTime? @map("deleted_at")
+  deletedAt           DateTime? @map("deleted_at")
+  correctionDate      String?   @map("correction_date")
+  receiptCategoryName String?   @map("receipt_category_name")
+  receiptStudent      Json?     @map("receipt_student")
+  receiptSchool       Json?     @map("receipt_school")
 
-  student       Student      @relation(fields: [studentId], references: [id], onDelete: Cascade)
-  feeCategory   FeeCategory  @relation(fields: [feeCategoryId], references: [id], onDelete: Cascade)
-  academicYear  AcademicYear @relation(fields: [academicYearId], references: [id], onDelete: Cascade)
+  student       Student      @relation(fields: [studentId], references: [id], onDelete: Restrict)
+  feeCategory   FeeCategory  @relation(fields: [feeCategoryId], references: [id], onDelete: Restrict)
+  academicYear  AcademicYear @relation(fields: [academicYearId], references: [id], onDelete: Restrict)
 
   // fee_payments had no index at all beyond its primary key.
   @@index([studentId, academicYearId])
   @@index([academicYearId, paymentDate])
+  @@index([academicYearId, correctionDate])
   @@map("fee_payments")
 }
 
@@ -1031,6 +1036,13 @@ enum VoucherKind {
   CREDIT_NOTE
 }
 
+enum FeeLedgerRole {
+  CASH
+  BANK
+  DEPOSITS_IN_TRANSIT
+  RECEIPTS_CLEARING
+}
+
 model AccountingLedger {
   id        String      @id @default(cuid())
   schoolId  String      @map("school_id")
@@ -1038,6 +1050,7 @@ model AccountingLedger {
   name      String
   group     LedgerGroup
   inventoryRole InventoryLedgerRole? @map("inventory_role")
+  feeRole   FeeLedgerRole? @map("fee_role")
   createdAt DateTime    @default(now()) @map("created_at")
 
   school School           @relation(fields: [schoolId], references: [id], onDelete: Cascade)
@@ -1047,6 +1060,7 @@ model AccountingLedger {
   @@unique([schoolId, id])
   @@unique([schoolId, code])
   @@unique([schoolId, inventoryRole])
+  @@unique([schoolId, feeRole])
   @@map("accounting_ledgers")
 }
 
@@ -1059,6 +1073,7 @@ model AccountingJournal {
   narration   String
   requestKey  String      @map("request_key")
   requestHash String      @map("request_hash")
+  feeReceiptNumber String? @map("fee_receipt_number")
   createdById String      @map("created_by_id")
   createdAt   DateTime    @default(now()) @map("created_at")
 
@@ -1070,6 +1085,7 @@ model AccountingJournal {
   @@unique([schoolId, id])
   @@unique([schoolId, number])
   @@unique([schoolId, requestKey])
+  @@unique([schoolId, feeReceiptNumber])
   @@index([schoolId, postingDate, number])
   @@map("accounting_journals")
 }

@@ -10,7 +10,7 @@ import {
   CalEvent, buildMonthCells, toWeeks, monthEvents, shiftMonth, dayLabel, coversDate,
 } from '../../utils/calendarMonth';
 
-// Read-only school calendar for parents and students: the school's events and holidays plus
+// Read-only school calendar for parents and guardians: the school's events and holidays plus
 // the national holidays, with the weekly days off shaded. (Internal staff meetings and exam
 // schedules are not sent to families by the server.)
 

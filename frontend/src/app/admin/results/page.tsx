@@ -91,7 +91,7 @@ export default function AdminResultsPage() {
     <div className="max-w-5xl mx-auto p-6">
       <h1 className="text-2xl font-display font-bold text-primary mb-1">Publish Results</h1>
       <p className="text-sm text-gray-500 mb-6">
-        Class teachers mark their section complete; publishing is what makes results visible to parents and students.
+        Class teachers mark their section complete; publishing is what makes results visible to parents and guardians.
       </p>
 
       <div className="flex flex-wrap gap-2 mb-6">

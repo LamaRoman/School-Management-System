@@ -11,7 +11,6 @@ import { Ionicons } from '@expo/vector-icons';
 
 const ROLE_LABELS: Record<string, string> = {
   TEACHER: 'Teacher',
-  STUDENT: 'Student',
   PARENT: 'Parent',
   ACCOUNTANT: 'Accountant',
   ADMIN: 'Administrator',
@@ -19,7 +18,6 @@ const ROLE_LABELS: Record<string, string> = {
 
 const ROLE_COLORS: Record<string, string> = {
   TEACHER: Colors.info,
-  STUDENT: Colors.success,
   PARENT: Colors.warning,
   ACCOUNTANT: Colors.accent,
   ADMIN: Colors.primary,
@@ -38,7 +36,7 @@ export default function ProfileScreen() {
 
   const roleLabel = ROLE_LABELS[user?.role || ''] || user?.role || '';
   const roleColor = ROLE_COLORS[user?.role || ''] || Colors.primary;
-  const displayName = user?.teacher?.name || user?.student?.name || user?.email || '';
+  const displayName = user?.teacher?.name || user?.email || '';
   const initials = displayName
     .split(' ')
     .map((w: string) => w[0])

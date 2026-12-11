@@ -12,7 +12,7 @@ export interface StatusInfo { title: string; detail: string; tone: 'muted' | 'in
 
 export function statusInfo(status: ResultStatus, markedReadyBy: string | null): StatusInfo {
   if (status === 'PUBLISHED') {
-    return { title: 'Published', detail: 'Parents and students can see these results.', tone: 'success' };
+    return { title: 'Published', detail: 'Parents and guardians can see these results.', tone: 'success' };
   }
   if (status === 'READY') {
     return {

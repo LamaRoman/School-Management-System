@@ -5,13 +5,14 @@ import { ChevronLeft, ChevronRight } from "lucide-react";
 import useSWR from "swr";
 import BSDatePicker from "@/components/ui/BSDatePicker";
 import { formatBSDateLong, getNextDayBS, getPreviousDayBS, getTodayBS } from "@/lib/bsDate";
-import { formatBalance, formatMoney, signedMoney, voucherNumber, voucherTypes, type VoucherKind } from "./presentation";
+import { formatBalance, formatMoney, signedMoney, voucherReference, voucherTypes, type VoucherKind } from "./presentation";
 
 interface LedgerOption { id: string; code: string; name: string }
 interface BookVoucher {
   id: string;
   kind: VoucherKind;
   number: number;
+  feeReceiptNumber: string | null;
   narration: string;
   amount: string;
   party: string | null;
@@ -27,7 +28,7 @@ interface StatementData {
   closingBalance: string;
   debit: string;
   credit: string;
-  entries: { id: string; kind: VoucherKind; number: number; narration: string; debit: string; credit: string; balance: string }[];
+  entries: { id: string; kind: VoucherKind; number: number; feeReceiptNumber: string | null; narration: string; debit: string; credit: string; balance: string }[];
 }
 
 function ReportError({ onRetry, report }: { onRetry: () => void; report: string }) {
@@ -64,9 +65,9 @@ function DayBook({ date }: { date: string }) {
             {result.data.vouchers.map(voucher => (
               <details key={voucher.id} className="rounded-lg border border-slate-200 px-3 py-2.5 text-sm">
                 <summary className="cursor-pointer font-semibold text-primary">
-                  {voucherNumber(voucher)} · {voucherTypes[voucher.kind].label} · {formatMoney(voucher.amount)}
+                  {voucherReference(voucher)} · {voucherTypes[voucher.kind].label} · {formatMoney(voucher.amount)}
                 </summary>
-                <p className="mt-2 text-slate-600">{voucher.party && `${voucher.party} · `}{voucher.narration}</p>
+                <p className="mt-2 text-slate-600">{voucher.party && `${voucher.party} · `}{voucher.feeReceiptNumber ? "School fees" : voucher.narration}</p>
                 {voucher.items.length > 0 ? (
                   <div className="mt-2 overflow-x-auto">
                     <table className="w-full text-sm">
@@ -141,7 +142,7 @@ function LedgerStatement({ date, ledgers, ledgerId, onLedgerChange }: {
                 <tbody className="divide-y divide-slate-100">
                   {data.entries.map(entry => (
                     <tr key={entry.id}>
-                      <td className="whitespace-nowrap px-3 py-2 font-semibold text-primary">{voucherNumber(entry)}</td><td className="px-3 py-2">{entry.narration}</td>
+                      <td className="whitespace-nowrap px-3 py-2 font-semibold text-primary">{voucherReference(entry)}</td><td className="px-3 py-2">{entry.feeReceiptNumber ? "School fees" : entry.narration}</td>
                       <td className="whitespace-nowrap px-3 py-2 tabular-nums">{formatMoney(entry.debit)}</td><td className="whitespace-nowrap px-3 py-2 tabular-nums">{formatMoney(entry.credit)}</td>
                       <td className="whitespace-nowrap px-3 py-2 font-semibold tabular-nums">{formatBalance(entry.balance)}</td>
                     </tr>

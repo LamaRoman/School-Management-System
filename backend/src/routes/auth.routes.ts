@@ -167,7 +167,7 @@ router.post("/login", async (req, res) => {
   }
 
   const user = await findUserForLogin(email);
-  if (!user || !user.isActive) {
+  if (!user || !user.isActive || user.role === "STUDENT") {
     // Dummy compare so this path takes ~the same time as a real password check.
     await bcrypt.compare(password, DUMMY_PASSWORD_HASH);
     // Unknown emails are counted towards the lockout exactly like real ones, on
@@ -261,7 +261,7 @@ router.post("/refresh", async (req, res) => {
     where: { id: stored.userId },
     select: { id: true, email: true, role: true, schoolId: true, isActive: true },
   });
-  if (!user || !user.isActive) {
+  if (!user || !user.isActive || user.role === "STUDENT") {
     await prisma.refreshToken.deleteMany({ where: { userId: stored.userId } });
     clearAccessCookie(res);
     clearRefreshCookie(res);
@@ -301,7 +301,6 @@ router.get("/me", authenticate, async (req, res) => {
       email: true,
       role: true,
       schoolId: true,
-      student: { select: { id: true, name: true } },
       teacher: { select: { id: true, name: true } },
     },
   });

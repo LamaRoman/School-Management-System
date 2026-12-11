@@ -453,7 +453,13 @@ function CollectionTab({ activeYear, grades, initialStudentId, readOnly }: { act
   const [paymentDate, setPaymentDate] = useState("");
   const [paymentMethod, setPaymentMethod] = useState("CASH");
   const [saving, setSaving] = useState(false);
-  const [receipt, setReceipt] = useState<any>(null);
+  const [receipt, setReceipt] = useState<{ receiptNumber: string; totalAmount: number; studentName: string; paymentDate: string } | null>(null);
+  const paymentRequest = useRef<{ signature: string; key: string } | null>(null);
+  const paymentPending = useRef(false);
+  const { mutate } = useSWRConfig();
+  const { data: printableReceipt, error: printError, mutate: retryReceipt } = useSWR(
+    receipt ? `/fees/receipt/${encodeURIComponent(receipt.receiptNumber)}` : null,
+  );
   const [openStudentId, setOpenStudentId] = useState(initialStudentId);
 
   // Sections come from the grade list already in hand — no fetch needed.
@@ -523,14 +529,12 @@ function CollectionTab({ activeYear, grades, initialStudentId, readOnly }: { act
       month,
       inAdvance: monthIndex > calendarMonthIndex,
       items: categories.filter(({ amount, paid }) => amount > paid)
-        .map(({ categoryId, amount, paid }) => ({ feeCategoryId: categoryId, amount: amount - paid, paidMonth: month })),
+        .map(({ categoryId, amount, paid }) => ({ feeCategoryId: categoryId, amount: Math.round((amount - paid) * 100) / 100, paidMonth: month })),
     }))
     .filter(({ items }) => items.length > 0);
-  const selectedFixed = payFixed.flatMap(({ categoryId }) => {
-    const fee = ledger?.fixedFees.find((item) => item.categoryId === categoryId);
-    const amount = fee ? fee.amount - fee.paid : 0;
-    return fee && amount > 0 ? [{ label: fee.categoryName, feeCategoryId: categoryId, amount }] : [];
-  });
+  const selectedFixed = payFixed.flatMap(({ categoryId }) => (ledger?.fixedFees ?? [])
+    .filter(fee => fee.categoryId === categoryId && fee.amount > fee.paid)
+    .map(fee => ({ label: fee.categoryName, feeCategoryId: categoryId, amount: Math.round((fee.amount - fee.paid) * 100) / 100 })));
   const items = [
     ...selectedMonths.flatMap((month) => month.items),
     ...selectedFixed.map(({ feeCategoryId, amount }) => ({ feeCategoryId, amount })),
@@ -538,21 +542,35 @@ function CollectionTab({ activeYear, grades, initialStudentId, readOnly }: { act
   const paymentTotal = items.reduce((sum, item) => sum + item.amount, 0);
 
   const handleCollect = async () => {
-    if (readOnly || !ledger || !paymentDate || loadingLedger || saving) return;
+    if (readOnly || !ledger || !paymentDate || loadingLedger || paymentPending.current) return;
     if (items.length === 0) { toast.error("Select months or fees to collect"); return; }
 
+    const payload = { studentId: ledger.student.id, academicYearId: activeYear.id, paymentDate, paymentMethod, items };
+    const signature = JSON.stringify(payload);
+    if (paymentRequest.current?.signature !== signature) {
+      paymentRequest.current = { signature, key: crypto.randomUUID() };
+    }
+    paymentPending.current = true;
     setSaving(true);
     try {
-      const result = await api.post<any>("/fees/payments/bulk", { studentId: ledger.student.id, academicYearId: activeYear.id, paymentDate, paymentMethod, items });
-      toast.success(`Receipt: ${result.receiptNumber}`);
-      const receiptData = await api.get<any>(`/fees/receipt/${result.receiptNumber}`);
-      setReceipt(receiptData);
-      // Refresh the ledger and the section overview. Both are keyed, so a refresh
-      // can only ever land on the row it belongs to.
+      const result = await api.post<{ receiptNumber: string; totalAmount: number }>(
+        "/fees/payments/bulk", { ...payload, requestKey: paymentRequest.current.key },
+      );
+      setReceipt({ ...result, studentName: ledger.student.name, paymentDate });
       setPayMonths([]); setPayFixed([]);
-      await reloadLedger();
-      await reloadOverview();
-    } catch (e: any) { toast.error(e.message); } finally { setSaving(false); }
+      paymentRequest.current = null;
+      await Promise.allSettled([
+        reloadLedger(),
+        reloadOverview(),
+        mutate(key => typeof key === "string" && (key.startsWith("/accounting/") || key.startsWith("/accountant-reports/"))),
+      ]);
+    } catch (e: any) {
+      toast.error(e.message);
+      await Promise.allSettled([reloadLedger(), reloadOverview()]);
+    } finally {
+      paymentPending.current = false;
+      setSaving(false);
+    }
   };
 
   const totalCollected = overview.reduce((s, o) => s + o.totalPaid, 0);
@@ -568,11 +586,15 @@ function CollectionTab({ activeYear, grades, initialStudentId, readOnly }: { act
               <Receipt size={20} className="text-emerald-600" />
               <div>
                 <p className="font-semibold text-emerald-800">Payment Recorded — {receipt.receiptNumber}</p>
-                <p className="text-xs text-emerald-600">{receipt.student.name} • Rs {receipt.totalAmount.toLocaleString()} • {receipt.paymentDate}</p>
+                <p className="text-xs text-emerald-600">{receipt.studentName} • Rs {receipt.totalAmount.toLocaleString()} • {receipt.paymentDate}</p>
               </div>
             </div>
             <div className="flex gap-2">
-              <button onClick={() => import("@/lib/feePrintUtils").then(({ printReceipt }) => printReceipt(receipt))} className="btn-primary text-xs"><Printer size={14} /> Print Receipt</button>
+              {printError ? (
+                <button onClick={() => void retryReceipt()} className="btn-outline text-xs">Retry loading print copy</button>
+              ) : (
+                <button disabled={!printableReceipt} onClick={() => import("@/lib/feePrintUtils").then(({ printReceipt }) => printReceipt(printableReceipt))} className="btn-primary text-xs"><Printer size={14} /> Print Receipt</button>
+              )}
               <button onClick={() => setReceipt(null)} className="btn-ghost text-xs"><X size={14} /></button>
             </div>
           </div>

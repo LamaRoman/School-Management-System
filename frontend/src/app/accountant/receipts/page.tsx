@@ -17,6 +17,7 @@ interface ReceiptDetail {
   paymentMethod: string | null;
   items: { category: string; paidMonth: string | null; amount: number }[];
   totalAmount: number;
+  corrections?: { category: string; paidMonth: string | null; amount: number; date: string | null }[];
 }
 
 const money = (amount: number) => `Rs ${amount.toLocaleString("en-NP", { maximumFractionDigits: 2 })}`;
@@ -39,6 +40,16 @@ function ReceiptContents({ receipt }: { receipt: ReceiptDetail }) {
         ))}
       </dl>
       <p className="mt-3 text-right font-bold text-primary">Total {money(receipt.totalAmount)}</p>
+      {!!receipt.corrections?.length && (
+        <div className="mt-4 border-t border-slate-200 pt-3 text-sm">
+          <p className="font-semibold">{receipt.corrections.length === receipt.items.length ? "Voided receipt" : "Partially corrected receipt"}</p>
+          <ul className="mt-1 space-y-1">
+            {receipt.corrections.map((entry, index) => (
+              <li key={index}>{entry.category}{entry.paidMonth && ` (${entry.paidMonth})`} · {money(entry.amount)} reversed{entry.date && ` on ${displayDate(entry.date)}`}</li>
+            ))}
+          </ul>
+        </div>
+      )}
     </>
   );
 }
@@ -79,7 +90,10 @@ function ReceiptPreview({ number, onClose }: { number: string; onClose: () => vo
       </div>
       {error && <p role="alert" className="text-sm text-red-700">Could not load this receipt. <button type="button" className="underline" onClick={() => void mutate()}>Retry</button></p>}
       {!data && !error && <p role="status" className="text-sm text-slate-500">Loading receipt…</p>}
-      {data && <><ReceiptContents receipt={data} /><PrintCopy receipt={data} /></>}
+      {data && <>
+        <ReceiptContents receipt={data} />
+        <PrintCopy receipt={data} />
+      </>}
     </section>
   );
 }
@@ -146,7 +160,10 @@ export default function AccountantReceiptsPage() {
               <tbody className="divide-y divide-slate-100">
                 {receipts.map((receipt) => (
                   <tr key={receipt.id} className="hover:bg-slate-50">
-                    <td className="whitespace-nowrap px-4 py-3 font-semibold text-primary">{receipt.receiptNumber}</td>
+                    <td className="whitespace-nowrap px-4 py-3 font-semibold text-primary">
+                      {receipt.receiptNumber}
+                      {receipt.correctedLines > 0 && <span className="block text-xs font-medium text-amber-800">{receipt.correctedLines === receipt.lineCount ? "Voided" : "Partially corrected"}</span>}
+                    </td>
                     <td className="whitespace-nowrap px-4 py-3">{receipt.studentName}</td>
                     <td className="whitespace-nowrap px-4 py-3">{receipt.className} {receipt.section}</td>
                     <td className="whitespace-nowrap px-4 py-3">{displayDate(receipt.paymentDate)}</td>

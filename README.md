@@ -32,7 +32,7 @@ School-Management-System/
 │       └── lib/
 ├── mobile-staff/     ← Expo app for teachers and accountants
 │   └── src/
-└── mobile-parent/    ← Expo app for parents and students
+└── mobile-parent/    ← Expo app for parents and guardians
     └── src/
 ```
 

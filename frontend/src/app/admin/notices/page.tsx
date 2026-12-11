@@ -27,7 +27,7 @@ interface Notice {
 
 const noticeTypes = ["GENERAL", "EXAM", "EVENT", "HOLIDAY", "FEE"];
 const priorities = ["NORMAL", "IMPORTANT", "URGENT"];
-const audiences = ["ALL", "TEACHERS", "STUDENTS", "PARENTS"];
+const audiences = ["ALL", "TEACHERS", "PARENTS"];
 
 const typeColors: Record<string, string> = {
   GENERAL: "bg-blue-50 text-blue-700",
@@ -97,7 +97,7 @@ export default function NoticeBoardPage() {
         content: form.content.trim(),
         type: form.type,
         priority: form.priority,
-        targetAudience: form.targetAudience,
+        targetAudience: form.targetAudience === "STUDENTS" ? undefined : form.targetAudience,
         gradeId: form.gradeId || undefined,
         publishDate: form.publishDate,
         expiryDate: form.expiryDate || undefined,
@@ -192,6 +192,7 @@ export default function NoticeBoardPage() {
               <div>
                 <label className="label">Target Audience</label>
                 <select className="input" value={form.targetAudience} onChange={(e) => setForm({ ...form, targetAudience: e.target.value })}>
+                  {form.targetAudience === "STUDENTS" && <option value="STUDENTS" disabled>Student portal (archived)</option>}
                   {audiences.map((a) => (<option key={a} value={a}>{a}</option>))}
                 </select>
               </div>
