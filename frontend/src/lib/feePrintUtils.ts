@@ -1,3 +1,4 @@
+import { formatFeeAmount, sumFeeAmounts } from "./feeAmounts";
 // Fee Print Utilities
 // Uses @page CSS for paper control, percentage-based layouts, no fixed dimensions on content.
 // Browser print dialog handles paper size selection.
@@ -47,12 +48,12 @@ function buildInvoiceSlipHtml(inv: any): string {
       ? `<table>
           <colgroup><col style="width:70%"><col style="width:30%"></colgroup>
           <thead><tr><th>Description</th><th class="text-right">Amount</th></tr></thead>
-          <tbody>${items.map((item: any) => `<tr><td>${item.category}</td><td class="text-right">Rs ${item.amount.toLocaleString()}</td></tr>`).join("")}</tbody>
+          <tbody>${items.map((item: any) => `<tr><td>${item.category}</td><td class="text-right">Rs ${formatFeeAmount(item.amount)}</td></tr>`).join("")}</tbody>
         </table>`
       : `<div style="text-align:center;color:#15803d;font-weight:600;font-size:11px;padding:8px 0;">All dues cleared for this month.</div>`;
 
   const totalAmount = items.length > 0
-    ? items.reduce((s: number, i: any) => s + (i.amount || 0), 0)
+    ? sumFeeAmounts(items, (item: { amount: number }) => item.amount || 0)
     : 0;
 
   return `
@@ -68,7 +69,7 @@ function buildInvoiceSlipHtml(inv: any): string {
     </div>
     ${tableHtml}
     <div class="cell-spacer"></div>
-    ${totalAmount > 0 ? `<div class="cell-total">Total Due: Rs ${totalAmount.toLocaleString()}</div>` : ""}
+    ${totalAmount > 0 ? `<div class="cell-total">Total Due: Rs ${formatFeeAmount(totalAmount)}</div>` : ""}
     <div class="cell-note">Please pay the above amount at the school office. Thank you.</div>
   `;
 }

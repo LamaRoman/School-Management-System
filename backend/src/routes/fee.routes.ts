@@ -1,4 +1,4 @@
-import { applyDiscount, buildExamMonthMap, nepaliMonths, feeObligations, summarizeObligations, createFeePaymentAllocator, feeAllocationKey } from "../services/feeObligations.service";
+import { applyDiscount, buildExamMonthMap, nepaliMonths, feeObligations, summarizeObligations, createFeePaymentAllocator, feeAllocationKey, feeMinorUnits, feeRupees, individualFeesOutsideGrade, sumFeeAmounts } from "../services/feeObligations.service";
 import { createHash, randomUUID } from "node:crypto";
 import { assertPostingDate, createJournal, lockBooks } from "../services/accounting.service";
 import { postFeeReceipt } from "../services/feeAccounting.service";
@@ -16,6 +16,8 @@ import { sanitizeSchool } from "../utils/sanitizeSchool";
 
 const router = Router();
 const financeWrite = authorize("ACCOUNTANT");
+const feeAmount = z.number().min(0).max(500_000)
+  .refine(amount => new Prisma.Decimal(amount).decimalPlaces() <= 2, "Use at most two decimal places for fees");
 
 function orderedExamFees<T extends { frequency: string; examType: { displayOrder: number; id: string } | null }>(structures: T[]): T[] {
   return structures.filter(fee => fee.frequency === "PER_EXAM" && fee.examType)
@@ -94,8 +96,9 @@ async function buildInvoice(
     applyDiscount(amount, overridesByCategory.get(feeCategoryId));
 
   const allocate = createFeePaymentAllocator(payments);
-  const monthlyFees = [...structures, ...individualAssignments].filter(fee => fee.frequency === "MONTHLY");
-  const fixedFees = [...structures, ...individualAssignments].filter(fee => fee.frequency === "ANNUAL" || fee.frequency === "ONE_TIME");
+  const billableFees = [...structures, ...individualFeesOutsideGrade(structures, individualAssignments)];
+  const monthlyFees = billableFees.filter(fee => fee.frequency === "MONTHLY");
+  const fixedFees = billableFees.filter(fee => fee.frequency === "ANNUAL" || fee.frequency === "ONE_TIME");
   const examFees = orderedExamFees(structures);
   const arrearItems: FeeItem[] = [];
   const currentItems: FeeItem[] = [];
@@ -103,8 +106,9 @@ async function buildInvoice(
   const advanceItemsByMonth: Record<string, FeeItem[]> = {};
 
   function unpaidItem(fee: typeof monthlyFees[number], paidMonth: string | null, category = fee.feeCategory.name): FeeItem[] {
-    const due = Math.round(effectiveAmount(fee));
-    const amount = Math.round((due - allocate(fee.feeCategoryId, paidMonth, due)) * 100) / 100;
+    const due = effectiveAmount(fee);
+    const paid = allocate(fee.feeCategoryId, paidMonth, due);
+    const amount = feeRupees(feeMinorUnits(due) - feeMinorUnits(paid));
     return amount > 0 ? [{ feeCategoryId: fee.feeCategoryId, category, amount, ...(paidMonth ? { paidMonth } : {}) }] : [];
   }
 
@@ -121,8 +125,8 @@ async function buildInvoice(
   }
   otherItems.push(...fixedFees.flatMap(fee => unpaidItem(fee, null)));
   const totalArrears = arrearItems.reduce((sum, fee) => sum + fee.amount, 0);
-  const totalCurrent = currentItems.reduce((sum, fee) => sum + fee.amount, 0);
-  const totalOther = otherItems.reduce((sum, fee) => sum + fee.amount, 0);
+  const totalCurrent = sumFeeAmounts(currentItems, fee => fee.amount);
+  const totalOther = sumFeeAmounts(otherItems, fee => fee.amount);
 
   return {
     student: {
@@ -138,14 +142,14 @@ async function buildInvoice(
     currentItems,
     otherItems,
     monthlyRates: monthlyFees.map(fee => ({
-      feeCategoryId: fee.feeCategoryId, category: fee.feeCategory.name, amount: Math.round(effectiveAmount(fee)),
+      feeCategoryId: fee.feeCategoryId, category: fee.feeCategory.name, amount: effectiveAmount(fee),
     })),
     advanceMonths: Object.keys(advanceItemsByMonth),
     advanceItemsByMonth,
     totalArrears,
     totalCurrent,
     totalOther,
-    grandTotal: totalArrears + totalCurrent + totalOther,
+    grandTotal: sumFeeAmounts([totalArrears, totalCurrent, totalOther], amount => amount),
   };
 }
 
@@ -220,7 +224,7 @@ router.get("/structure", authenticate, authorize("ADMIN", "ACCOUNTANT"), async (
 
 const structureEntry = z.object({
   feeCategoryId: z.string().min(1),
-  amount: z.number().min(0).max(500_000),
+  amount: feeAmount,
   frequency: z.enum(["MONTHLY", "ANNUAL", "ONE_TIME", "PER_EXAM"]),
   examTypeId: z.string().optional(),
 }).refine(entry => entry.frequency !== "PER_EXAM" || Boolean(entry.examTypeId), {
@@ -337,7 +341,7 @@ router.post("/overrides", authenticate, financeWrite, async (req, res) => {
     feeCategoryId: z.string().min(1),
     academicYearId: z.string().min(1),
     discountType: z.enum(["FLAT", "PERCENTAGE"]),
-    overrideAmount: z.number().min(0).max(500_000).optional(),
+    overrideAmount: feeAmount.optional(),
     discountPercent: z.number().min(0).max(100).optional(),
     reason: z.string().max(500).optional(),
   });
@@ -423,7 +427,7 @@ router.post("/assignments", authenticate, financeWrite, async (req, res) => {
     studentId: z.string().min(1),
     feeCategoryId: z.string().min(1),
     academicYearId: z.string().min(1),
-    amount: z.number().min(0).max(500_000),
+    amount: feeAmount,
     frequency: z.enum(["MONTHLY", "ANNUAL", "ONE_TIME"]),
   });
   const data = schema.parse(req.body);
@@ -574,26 +578,27 @@ router.post("/payments/bulk", authenticate, financeWrite, async (req, res) => {
     const obligations = feeObligations(
       structures, assignments, new Map(overrides.map(entry => [entry.feeCategoryId, entry])), buildExamMonthMap(routines),
     );
-    const balances = new Map<string, Prisma.Decimal>();
+    const balances = new Map<string, number>();
     for (const fee of obligations) {
       const key = feeAllocationKey(fee.feeCategoryId, fee.paidMonth);
-      balances.set(key, (balances.get(key) ?? new Prisma.Decimal(0)).plus(fee.amount));
+      balances.set(key, (balances.get(key) ?? 0) + feeMinorUnits(fee.amount));
     }
     for (const payment of payments) {
       const key = feeAllocationKey(payment.feeCategoryId, payment.paidMonth);
-      balances.set(key, (balances.get(key) ?? new Prisma.Decimal(0)).minus(payment.amount));
+      balances.set(key, (balances.get(key) ?? 0) - feeMinorUnits(payment.amount));
     }
 
     const categoryNames = new Map(categories.map(category => [category.id, category.name]));
     for (const item of items) {
       const key = feeAllocationKey(item.feeCategoryId, item.paidMonth ?? null);
-      const balance = balances.get(key) ?? new Prisma.Decimal(0);
-      if (balance.lessThan(item.amount)) {
+      const balance = balances.get(key) ?? 0;
+      const amount = feeMinorUnits(item.amount);
+      if (balance < amount) {
         const feeName = categoryNames.get(item.feeCategoryId);
         const period = item.paidMonth ? ` for ${item.paidMonth}` : "";
-        throw new AppError(`${feeName}${period} has only Rs ${Prisma.Decimal.max(0, balance).toFixed(2)} due. Refresh the fee ledger before collecting.`, 409);
+        throw new AppError(`${feeName}${period} has only Rs ${feeRupees(Math.max(0, balance)).toFixed(2)} due. Refresh the fee ledger before collecting.`, 409);
       }
-      balances.set(key, balance.minus(item.amount));
+      balances.set(key, balance - amount);
     }
 
     const { code, ...receiptSchool } = school;
@@ -733,7 +738,7 @@ router.get("/section-overview", authenticate, authorize("ADMIN", "ACCOUNTANT"), 
       structures, studentAssignments, new Map(studentOverrides.map(entry => [entry.feeCategoryId, entry])), examMonthMap,
     );
     const due = summarizeObligations(obligations, studentPayments, monthIndex);
-    const totalPaid = studentPayments.reduce((sum, payment) => sum + payment.amount, 0);
+    const totalPaid = sumFeeAmounts(studentPayments, payment => payment.amount);
 
     const yearBalance = summarizeObligations(obligations, studentPayments, nepaliMonths.length - 1);
     const scheduledMonths = new Set(obligations.filter(entry => entry.amount > 0).map(entry => entry.paidMonth));
@@ -748,7 +753,7 @@ router.get("/section-overview", authenticate, authorize("ADMIN", "ACCOUNTANT"), 
       name: student.name,
       rollNo: student.rollNo,
       totalDueUpToNow: due.expected,
-      totalPaid: Math.round(totalPaid),
+      totalPaid,
       balance: due.balance,
       paidAgainstDue: due.paid,
       paidUpTo,
@@ -809,6 +814,7 @@ router.get("/student-ledger/:studentId", authenticate, authorize("ADMIN", "ACCOU
   ]);
 
   const examMonthMap = buildExamMonthMap(gradeExamRoutines);
+  const billableAssignments = individualFeesOutsideGrade(gradeStructures, individualAssignments);
   const monthlyFees = gradeStructures.filter(s => s.frequency === "MONTHLY");
   const examFeeStructures = orderedExamFees(gradeStructures);
   const overridesByCategory = new Map(overrides.map(entry => [entry.feeCategoryId, entry]));
@@ -822,8 +828,8 @@ router.get("/student-ledger/:studentId", authenticate, authorize("ADMIN", "ACCOU
 
   function ledgerAmounts(fee: { amount: number; feeCategoryId: string }) {
     return {
-      originalAmount: Math.round(fee.amount),
-      amount: Math.round(applyDiscount(fee.amount, overridesByCategory.get(fee.feeCategoryId))),
+      originalAmount: feeRupees(feeMinorUnits(fee.amount)),
+      amount: applyDiscount(fee.amount, overridesByCategory.get(fee.feeCategoryId)),
     };
   }
 
@@ -846,7 +852,7 @@ router.get("/student-ledger/:studentId", authenticate, authorize("ADMIN", "ACCOU
     }
 
     // Individual monthly assignments (hostel, food, etc.)
-    for (const a of individualAssignments.filter(a => a.frequency === "MONTHLY")) {
+    for (const a of billableAssignments.filter(a => a.frequency === "MONTHLY")) {
       const { amount, originalAmount } = ledgerAmounts(a);
       const paid = allocatePayment(a.feeCategoryId, month, amount);
       categories.push({ categoryId: a.feeCategoryId, categoryName: a.feeCategory.name, amount, originalAmount, paid });
@@ -869,8 +875,8 @@ router.get("/student-ledger/:studentId", authenticate, authorize("ADMIN", "ACCOU
       });
     }
 
-    const totalPaid = categories.reduce((s, c) => s + c.paid, 0);
-    const totalDue = categories.reduce((sum, entry) => sum + entry.amount, 0);
+    const totalPaid = sumFeeAmounts(categories, entry => entry.paid);
+    const totalDue = sumFeeAmounts(categories, entry => entry.amount);
     return {
       month,
       monthIndex: monthNum,
@@ -881,7 +887,7 @@ router.get("/student-ledger/:studentId", authenticate, authorize("ADMIN", "ACCOU
     };
   });
 
-  const fixedFees = [...gradeStructures, ...individualAssignments]
+  const fixedFees = [...gradeStructures, ...billableAssignments]
     .filter(fee => fee.frequency === "ANNUAL" || fee.frequency === "ONE_TIME")
     .map(fee => {
       const { amount, originalAmount } = ledgerAmounts(fee);

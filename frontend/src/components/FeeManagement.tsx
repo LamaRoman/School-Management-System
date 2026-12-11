@@ -1,4 +1,5 @@
 "use client";
+import { formatFeeAmount, remainingFee, sumFeeAmounts } from "@/lib/feeAmounts";
 import { useState, useEffect, useRef } from "react";
 import useSWR, { useSWRConfig } from "swr";
 import { api } from "@/lib/api";
@@ -33,7 +34,7 @@ const studentLedgerPath = (studentId: string, yearId: string) =>
 function ScholarshipReduction({ fee }: { fee: FeeLedgerLine }) {
   if (fee.originalAmount === undefined || fee.originalAmount <= fee.amount) return null;
   return <span className="block text-xs font-medium text-emerald-700">
-    Scholarship −Rs {(fee.originalAmount - fee.amount).toLocaleString()} from Rs {fee.originalAmount.toLocaleString()}
+    Scholarship −Rs {formatFeeAmount(remainingFee(fee.originalAmount, fee.amount))} from Rs {formatFeeAmount(fee.originalAmount)}
   </span>;
 }
 
@@ -204,13 +205,13 @@ function StructureTab({ activeYear, categories, grades, examTypes, readOnly }: {
             <tbody>{entries.map((entry, i) => (
               <tr key={i} className="border-t border-gray-100">
                 <td className="px-4 py-2"><select disabled={readOnly} value={entry.feeCategoryId} onChange={(e) => handleEntryChange(i, "feeCategoryId", e.target.value)} className="w-full text-xs px-2 py-1.5 border border-gray-200 rounded"><option value="">Select</option>{categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select></td>
-                <td className="px-4 py-2"><input disabled={readOnly} type="number" min={0} value={entry.amount || ""} onChange={(e) => handleEntryChange(i, "amount", parseFloat(e.target.value) || 0)} className="w-full text-xs px-2 py-1.5 border border-gray-200 rounded" /></td>
+                <td className="px-4 py-2"><input disabled={readOnly} type="number" min={0} step="0.01" value={entry.amount || ""} onChange={(e) => handleEntryChange(i, "amount", parseFloat(e.target.value) || 0)} className="w-full text-xs px-2 py-1.5 border border-gray-200 rounded" /></td>
                 <td className="px-4 py-2"><select disabled={readOnly} value={entry.frequency} onChange={(e) => handleEntryChange(i, "frequency", e.target.value)} className="w-full text-xs px-2 py-1.5 border border-gray-200 rounded">{frequencies.map((f) => <option key={f.value} value={f.value}>{f.label}</option>)}</select></td>
                 <td className="px-4 py-2">{entry.frequency === "PER_EXAM" ? <select disabled={readOnly} value={entry.examTypeId || ""} onChange={(e) => handleEntryChange(i, "examTypeId", e.target.value)} className="w-full text-xs px-2 py-1.5 border border-gray-200 rounded"><option value="">Select</option>{examTypes.map((et) => <option key={et.id} value={et.id}>{et.name}</option>)}</select> : <span className="text-xs text-gray-400">—</span>}</td>
-                <td className="px-4 py-2 text-right font-semibold text-primary">Rs {calcAnnual(entry).toLocaleString()}</td>
+                <td className="px-4 py-2 text-right font-semibold text-primary">Rs {formatFeeAmount(calcAnnual(entry))}</td>
                 <td className="px-4 py-2">{!readOnly && <button onClick={() => handleRemoveRow(i)} className="p-1 hover:bg-red-50 rounded text-gray-300 hover:text-red-600"><Trash2 size={12} /></button>}</td>
               </tr>))}</tbody>
-            <tfoot><tr className="border-t-2 border-primary"><td colSpan={4} className="px-4 py-2 text-right font-bold text-primary">Total Annual</td><td className="px-4 py-2 text-right font-bold text-primary">Rs {entries.reduce((s, e) => s + calcAnnual(e), 0).toLocaleString()}</td><td></td></tr></tfoot>
+            <tfoot><tr className="border-t-2 border-primary"><td colSpan={4} className="px-4 py-2 text-right font-bold text-primary">Total Annual</td><td className="px-4 py-2 text-right font-bold text-primary">Rs {formatFeeAmount(sumFeeAmounts(entries, calcAnnual))}</td><td></td></tr></tfoot>
           </table></div>
         </div>
       )}
@@ -267,12 +268,12 @@ function IndividualFeesTab({ activeYear, categories, grades, readOnly }: { activ
         {!readOnly && (<div className="card p-4 mb-4"><h3 className="text-sm font-semibold text-primary mb-3">Assign Fee</h3>
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 items-end">
             <div><label className="label">Category</label><select className="input" value={form.feeCategoryId} onChange={(e) => setForm({ ...form, feeCategoryId: e.target.value })}><option value="">Select</option>{availableCategories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select></div>
-            <div><label className="label">Amount (Rs)</label><input className="input" type="number" min={0} value={form.amount} onChange={(e) => setForm({ ...form, amount: e.target.value })} placeholder="2000" /></div>
+            <div><label className="label">Amount (Rs)</label><input className="input" type="number" min={0} step="0.01" value={form.amount} onChange={(e) => setForm({ ...form, amount: e.target.value })} placeholder="2000" /></div>
             <div><label className="label">Frequency</label><select className="input" value={form.frequency} onChange={(e) => setForm({ ...form, frequency: e.target.value })}><option value="MONTHLY">Monthly</option><option value="ANNUAL">Annual</option><option value="ONE_TIME">One-Time</option></select></div>
             <button onClick={handleAssign} className="btn-primary text-xs">Assign</button>
           </div>
         </div>)}
-        {assignments.length > 0 && (<div className="card overflow-hidden"><div className="overflow-x-auto"><table className="w-full text-sm"><thead><tr className="table-header"><th className="text-left px-4 py-2">Category</th><th className="text-center px-4 py-2">Amount</th><th className="text-center px-4 py-2">Frequency</th>{!readOnly && <th className="w-12"></th>}</tr></thead><tbody>{assignments.map((a: any) => (<tr key={a.id} className="border-t border-gray-100"><td className="px-4 py-2 font-medium text-primary">{a.feeCategory.name}</td><td className="px-4 py-2 text-center font-semibold">Rs {a.amount.toLocaleString()}</td><td className="px-4 py-2 text-center"><span className="text-xs px-2 py-0.5 rounded-full bg-purple-50 text-purple-700">{a.frequency}</span></td>{!readOnly && <td className="px-4 py-2"><button onClick={() => handleRemove(a.id)} className="p-1.5 hover:bg-red-50 rounded text-gray-400 hover:text-red-600"><Trash2 size={14} /></button></td>}</tr>))}</tbody></table></div></div>)}
+        {assignments.length > 0 && (<div className="card overflow-hidden"><div className="overflow-x-auto"><table className="w-full text-sm"><thead><tr className="table-header"><th className="text-left px-4 py-2">Category</th><th className="text-center px-4 py-2">Amount</th><th className="text-center px-4 py-2">Frequency</th>{!readOnly && <th className="w-12"></th>}</tr></thead><tbody>{assignments.map((a: any) => (<tr key={a.id} className="border-t border-gray-100"><td className="px-4 py-2 font-medium text-primary">{a.feeCategory.name}</td><td className="px-4 py-2 text-center font-semibold">Rs {formatFeeAmount(a.amount)}</td><td className="px-4 py-2 text-center"><span className="text-xs px-2 py-0.5 rounded-full bg-purple-50 text-purple-700">{a.frequency}</span></td>{!readOnly && <td className="px-4 py-2"><button onClick={() => handleRemove(a.id)} className="p-1.5 hover:bg-red-50 rounded text-gray-400 hover:text-red-600"><Trash2 size={14} /></button></td>}</tr>))}</tbody></table></div></div>)}
         {assignments.length === 0 && <div className="card p-6 text-center text-gray-400 text-sm">No individual fees assigned.</div>}
       </>)}
       {!selectedStudent && <div className="card p-8 text-center text-gray-400">Select grade, section, and student to assign individual fees.</div>}
@@ -420,7 +421,7 @@ function DiscountsTab({ activeYear, grades, readOnly }: { activeYear: { id: stri
                       <td className="px-4 py-2 font-medium text-primary">{entry.feeCategory.name}
                         {unapplied.has(entry.feeCategory.id) && <span className="block text-xs text-amber-800">Unapplied · this fee is not billed to the student</span>}
                       </td>
-                      <td className="px-4 py-2">{entry.discountType === "PERCENTAGE" ? `${entry.discountPercent}% off` : `Fee set to Rs ${entry.overrideAmount.toLocaleString()}`}</td>
+                      <td className="px-4 py-2">{entry.discountType === "PERCENTAGE" ? `${entry.discountPercent}% off` : `Fee set to Rs ${formatFeeAmount(entry.overrideAmount)}`}</td>
                       <td className="px-4 py-2 text-slate-600">{entry.reason || "—"}</td>
                       {!readOnly && <td className="px-4 py-2 text-right">
                         <button type="button" aria-label={`Remove scholarship for ${entry.feeCategory.name}`}
@@ -529,17 +530,17 @@ function CollectionTab({ activeYear, grades, initialStudentId, readOnly }: { act
       month,
       inAdvance: monthIndex > calendarMonthIndex,
       items: categories.filter(({ amount, paid }) => amount > paid)
-        .map(({ categoryId, amount, paid }) => ({ feeCategoryId: categoryId, amount: Math.round((amount - paid) * 100) / 100, paidMonth: month })),
+        .map(({ categoryId, amount, paid }) => ({ feeCategoryId: categoryId, amount: remainingFee(amount, paid), paidMonth: month })),
     }))
     .filter(({ items }) => items.length > 0);
   const selectedFixed = payFixed.flatMap(({ categoryId }) => (ledger?.fixedFees ?? [])
     .filter(fee => fee.categoryId === categoryId && fee.amount > fee.paid)
-    .map(fee => ({ label: fee.categoryName, feeCategoryId: categoryId, amount: Math.round((fee.amount - fee.paid) * 100) / 100 })));
+    .map(fee => ({ label: fee.categoryName, feeCategoryId: categoryId, amount: remainingFee(fee.amount, fee.paid) })));
   const items = [
     ...selectedMonths.flatMap((month) => month.items),
     ...selectedFixed.map(({ feeCategoryId, amount }) => ({ feeCategoryId, amount })),
   ];
-  const paymentTotal = items.reduce((sum, item) => sum + item.amount, 0);
+  const paymentTotal = sumFeeAmounts(items, item => item.amount);
 
   const handleCollect = async () => {
     if (readOnly || !ledger || !paymentDate || loadingLedger || paymentPending.current) return;
@@ -573,8 +574,8 @@ function CollectionTab({ activeYear, grades, initialStudentId, readOnly }: { act
     }
   };
 
-  const totalCollected = overview.reduce((s, o) => s + o.totalPaid, 0);
-  const totalPending = overview.reduce((s, o) => s + Math.max(0, o.balance), 0);
+  const totalCollected = sumFeeAmounts(overview, student => student.totalPaid);
+  const totalPending = sumFeeAmounts(overview, student => Math.max(0, student.balance));
 
   return (
     <div>
@@ -586,7 +587,7 @@ function CollectionTab({ activeYear, grades, initialStudentId, readOnly }: { act
               <Receipt size={20} className="text-emerald-600" />
               <div>
                 <p className="font-semibold text-emerald-800">Payment Recorded — {receipt.receiptNumber}</p>
-                <p className="text-xs text-emerald-600">{receipt.studentName} • Rs {receipt.totalAmount.toLocaleString()} • {receipt.paymentDate}</p>
+                <p className="text-xs text-emerald-600">{receipt.studentName} • Rs {formatFeeAmount(receipt.totalAmount)} • {receipt.paymentDate}</p>
               </div>
             </div>
             <div className="flex gap-2">
@@ -618,7 +619,7 @@ function CollectionTab({ activeYear, grades, initialStudentId, readOnly }: { act
           <div className="card p-4 mb-4">
             <div className="flex items-center justify-between">
               <div><h2 className="font-display font-bold text-primary text-lg">{ledger.student.name}</h2><p className="text-sm text-gray-500">{ledger.student.className} — Section {ledger.student.section} {ledger.student.rollNo ? `• Roll ${ledger.student.rollNo}` : ""}</p></div>
-              {!readOnly && <div className="text-right"><p className="text-xs text-gray-500">Payment Total</p><p className="text-lg font-bold text-primary">Rs {paymentTotal.toLocaleString()}</p></div>}
+              {!readOnly && <div className="text-right"><p className="text-xs text-gray-500">Payment Total</p><p className="text-lg font-bold text-primary">Rs {formatFeeAmount(paymentTotal)}</p></div>}
             </div>
           </div>
 
@@ -638,7 +639,7 @@ function CollectionTab({ activeYear, grades, initialStudentId, readOnly }: { act
                 <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-4">
                   {ledger.monthGrid.map((entry) => {
                     const isSelected = payMonths.includes(entry.month);
-                    const remaining = entry.categories.reduce((sum, { amount, paid }) => sum + Math.max(0, amount - paid), 0);
+                    const remaining = sumFeeAmounts(entry.categories, ({ amount, paid }) => remainingFee(amount, paid));
                     const isFuture = entry.monthIndex > calendarMonthIndex;
                     const label = !remaining ? (entry.totalDue > 0 ? "Paid" : "No fee") : isFuture ? "Advance payment" : entry.monthIndex === calendarMonthIndex ? "Due this month" : "Overdue";
                     const statusColor = !remaining ? "text-emerald-700" : isFuture ? "text-blue-700" : entry.monthIndex === calendarMonthIndex ? "text-amber-800" : "text-red-700";
@@ -648,10 +649,10 @@ function CollectionTab({ activeYear, grades, initialStudentId, readOnly }: { act
                         className={`relative space-y-1 border-b border-r border-slate-100 p-3 text-left focus-visible:z-10 focus-visible:outline-2 focus-visible:outline-primary disabled:cursor-default ${isSelected ? "bg-blue-50 ring-2 ring-inset ring-primary" : remaining ? "bg-white hover:bg-slate-50" : "bg-slate-50"}`}>
                         <span className="flex items-center justify-between gap-1 text-sm font-semibold text-primary">{entry.month}{isSelected && <Check size={14} aria-hidden />}</span>
                         <span className={`block text-xs font-medium ${statusColor}`}>{label}</span>
-                        {remaining > 0 && <span className="block text-sm font-bold text-slate-900">Rs {remaining.toLocaleString()}</span>}
+                        {remaining > 0 && <span className="block text-sm font-bold text-slate-900">Rs {formatFeeAmount(remaining)}</span>}
                         {entry.categories.map((category, index) => (
                           <span key={`${category.categoryId}-${index}`} className="block text-xs text-slate-600">
-                            {category.categoryName} · Rs {category.amount.toLocaleString()}
+                            {category.categoryName} · Rs {formatFeeAmount(category.amount)}
                             <ScholarshipReduction fee={category} />
                           </span>
                         ))}
@@ -666,7 +667,7 @@ function CollectionTab({ activeYear, grades, initialStudentId, readOnly }: { act
                   <h3 className="border-b bg-gray-50 px-4 py-3 text-sm font-semibold text-primary">Annual / One-time Fees</h3>
                   <ul className="divide-y divide-slate-100">
                     {ledger.fixedFees.map((fee) => {
-                      const remaining = fee.amount - fee.paid;
+                      const remaining = remainingFee(fee.amount, fee.paid);
                       const isSelected = payFixed.some(({ categoryId }) => categoryId === fee.categoryId);
                       return (
                         <li key={fee.categoryId}>
@@ -674,7 +675,7 @@ function CollectionTab({ activeYear, grades, initialStudentId, readOnly }: { act
                             onClick={() => togglePayFixed(fee.categoryId, remaining)}
                             className={`flex w-full justify-between gap-2 px-4 py-2.5 text-left text-sm ${isSelected ? "bg-blue-50 ring-2 ring-inset ring-primary" : "enabled:hover:bg-slate-50"}`}>
                             <span className="font-medium">{fee.categoryName}<ScholarshipReduction fee={fee} /></span>
-                            <span className={remaining > 0 ? "font-semibold text-primary" : "font-semibold text-emerald-700"}>{remaining > 0 ? `Rs ${remaining.toLocaleString()}` : "Paid"}</span>
+                            <span className={remaining > 0 ? "font-semibold text-primary" : "font-semibold text-emerald-700"}>{remaining > 0 ? `Rs ${formatFeeAmount(remaining)}` : "Paid"}</span>
                           </button>
                         </li>
                       );
@@ -694,12 +695,12 @@ function CollectionTab({ activeYear, grades, initialStudentId, readOnly }: { act
                     {selectedMonths.map(({ month, inAdvance, items }) => (
                       <li key={month} className="flex justify-between gap-2 py-2">
                         <span>{month}{inAdvance && <span className="block text-xs font-medium text-blue-700">Advance payment</span>}</span>
-                        <strong>Rs {items.reduce((sum, item) => sum + item.amount, 0).toLocaleString()}</strong>
+                        <strong>Rs {formatFeeAmount(sumFeeAmounts(items, item => item.amount))}</strong>
                       </li>
                     ))}
                     {selectedFixed.map(({ feeCategoryId, label, amount }) => (
                       <li key={feeCategoryId} className="flex justify-between gap-2 py-2">
-                        <span>{label}</span><strong>Rs {amount.toLocaleString()}</strong>
+                        <span>{label}</span><strong>Rs {formatFeeAmount(amount)}</strong>
                       </li>
                     ))}
                   </ul>
@@ -711,7 +712,7 @@ function CollectionTab({ activeYear, grades, initialStudentId, readOnly }: { act
                       </select>
                     </label>
                     <div className="hidden items-center justify-between gap-2 border-t border-slate-100 pt-3 lg:flex">
-                      <span className="text-sm text-slate-600">Total</span><strong className="text-xl text-primary">Rs {paymentTotal.toLocaleString()}</strong>
+                      <span className="text-sm text-slate-600">Total</span><strong className="text-xl text-primary">Rs {formatFeeAmount(paymentTotal)}</strong>
                     </div>
                     <button type="button" onClick={handleCollect} disabled={saving || !paymentDate} className="btn-primary hidden justify-center text-sm lg:flex">
                       <Receipt size={16} />{saving ? "Processing..." : "Collect & Print"}
@@ -724,7 +725,7 @@ function CollectionTab({ activeYear, grades, initialStudentId, readOnly }: { act
 
           {!readOnly && items.length > 0 && (
             <div className="sticky bottom-0 z-10 mt-3 flex items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white p-3 shadow-sm lg:hidden">
-              <div><p className="text-xs text-slate-600">Payment Total</p><strong className="text-lg text-primary">Rs {paymentTotal.toLocaleString()}</strong></div>
+              <div><p className="text-xs text-slate-600">Payment Total</p><strong className="text-lg text-primary">Rs {formatFeeAmount(paymentTotal)}</strong></div>
               <button type="button" onClick={handleCollect} disabled={saving || !paymentDate} className="btn-primary text-sm">
                 <Receipt size={16} />{saving ? "Processing..." : "Collect & Print"}
               </button>
@@ -736,7 +737,7 @@ function CollectionTab({ activeYear, grades, initialStudentId, readOnly }: { act
             <div className="card overflow-hidden">
               <div className="px-4 py-2 bg-gray-50 border-b"><h3 className="text-sm font-semibold text-primary">Recent Payments</h3></div>
               <div className="overflow-x-auto"><table className="w-full text-xs"><thead><tr className="table-header"><th className="text-left px-4 py-2">Date</th><th className="text-left px-4 py-2">Category</th><th className="text-left px-4 py-2">Month</th><th className="text-right px-4 py-2">Amount</th><th className="text-left px-4 py-2">Receipt</th></tr></thead>
-              <tbody>{ledger.recentPayments.map((p: any, i: number) => (<tr key={i} className="border-t border-gray-100"><td className="px-4 py-2">{p.paymentDate}</td><td className="px-4 py-2">{p.category}</td><td className="px-4 py-2 text-gray-500">{p.paidMonth || "—"}</td><td className="px-4 py-2 text-right">Rs {p.amount.toLocaleString()}</td><td className="px-4 py-2 text-gray-400">{p.receiptNumber}</td></tr>))}</tbody></table></div>
+              <tbody>{ledger.recentPayments.map((p: any, i: number) => (<tr key={i} className="border-t border-gray-100"><td className="px-4 py-2">{p.paymentDate}</td><td className="px-4 py-2">{p.category}</td><td className="px-4 py-2 text-gray-500">{p.paidMonth || "—"}</td><td className="px-4 py-2 text-right">Rs {formatFeeAmount(p.amount)}</td><td className="px-4 py-2 text-gray-400">{p.receiptNumber}</td></tr>))}</tbody></table></div>
             </div>
           )}
         </div>
@@ -753,8 +754,8 @@ function CollectionTab({ activeYear, grades, initialStudentId, readOnly }: { act
 
           {overview.length > 0 && (
             <div className="flex gap-4 mb-4">
-              <div className="card p-3 flex-1 text-center"><p className="text-xs text-gray-500">Collected</p><p className="text-lg font-bold text-emerald-600">Rs {totalCollected.toLocaleString()}</p></div>
-              <div className="card p-3 flex-1 text-center"><p className="text-xs text-gray-500">Pending (up to {currentMonth})</p><p className="text-lg font-bold text-red-600">Rs {totalPending.toLocaleString()}</p></div>
+              <div className="card p-3 flex-1 text-center"><p className="text-xs text-gray-500">Collected</p><p className="text-lg font-bold text-emerald-600">Rs {formatFeeAmount(totalCollected)}</p></div>
+              <div className="card p-3 flex-1 text-center"><p className="text-xs text-gray-500">Pending (up to {currentMonth})</p><p className="text-lg font-bold text-red-600">Rs {formatFeeAmount(totalPending)}</p></div>
               <div className="card p-3 flex-none flex items-center gap-2">
                 <button onClick={async () => { try { toast.loading("Generating..."); const [data, { printBulkInvoices }] = await Promise.all([api.get<any[]>(`/fees/invoices-bulk?sectionId=${selectedSection}&academicYearId=${activeYear.id}&month=${currentMonth}`), import("@/lib/feePrintUtils")]); toast.dismiss(); if (data.length > 0) { printBulkInvoices(data, "compact"); } else { toast.error("No invoices"); } } catch (e: any) { toast.dismiss(); toast.error(e.message); } }} className="btn-outline text-xs whitespace-nowrap"><Printer size={14} /> 4 per Page</button>
                 <button onClick={async () => { try { toast.loading("Generating..."); const [data, { printBulkInvoices }] = await Promise.all([api.get<any[]>(`/fees/invoices-bulk?sectionId=${selectedSection}&academicYearId=${activeYear.id}&month=${currentMonth}`), import("@/lib/feePrintUtils")]); toast.dismiss(); if (data.length > 0) { printBulkInvoices(data, "individual"); } else { toast.error("No invoices"); } } catch (e: any) { toast.dismiss(); toast.error(e.message); } }} className="btn-ghost text-xs whitespace-nowrap"><Printer size={14} /> Individual</button>
@@ -773,9 +774,9 @@ function CollectionTab({ activeYear, grades, initialStudentId, readOnly }: { act
                     <td className="px-4 py-2 text-gray-400">{s.rollNo || "—"}</td>
                     <td className="px-4 py-2 font-medium text-primary">{s.name}</td>
                     <td className="px-4 py-2"><span className={`text-xs px-2 py-0.5 rounded-full ${s.paidUpTo !== "—" ? "bg-emerald-50 text-emerald-700" : "bg-red-50 text-red-600"}`}>{s.paidUpTo}</span></td>
-                    <td className="px-4 py-2 text-right text-gray-500">Rs {s.totalDueUpToNow.toLocaleString()}</td>
-                    <td className="px-4 py-2 text-right text-emerald-600">Rs {(s.paidAgainstDue ?? s.totalPaid).toLocaleString()}</td>
-                    <td className="px-4 py-2 text-right font-semibold text-red-600">{s.balance > 0 ? `Rs ${s.balance.toLocaleString()}` : <span className="text-emerald-600">Clear</span>}</td>
+                    <td className="px-4 py-2 text-right text-gray-500">Rs {formatFeeAmount(s.totalDueUpToNow)}</td>
+                    <td className="px-4 py-2 text-right text-emerald-600">Rs {formatFeeAmount(s.paidAgainstDue ?? s.totalPaid)}</td>
+                    <td className="px-4 py-2 text-right font-semibold text-red-600">{s.balance > 0 ? `Rs ${formatFeeAmount(s.balance)}` : <span className="text-emerald-600">Clear</span>}</td>
                     <td className="px-4 py-2"><ChevronRight size={14} className="text-gray-300" /></td>
                   </tr>))}</tbody>
               </table></div>
