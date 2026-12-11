@@ -7,6 +7,7 @@ import { AppError } from "../middleware/errorHandler";
 import prisma from "../utils/prisma";
 import { assertPostingDate, createJournal, journalSelect, lockBooks } from "../services/accounting.service";
 import { todayInNepalBS } from "../services/feeReceiptDate.service";
+import { financialStatements } from "../services/financialStatements.service";
 
 const router = Router();
 router.use(authenticate, authorize("ADMIN", "ACCOUNTANT"));
@@ -163,6 +164,14 @@ router.get("/day-book", async (req, res) => {
       vouchers: rows,
     },
   });
+});
+
+router.get("/financial-statements", async (req, res) => {
+  const { from, to } = z.object({ from: reportingDate, to: reportingDate }).parse(req.query);
+  assertPostingDate(from);
+  assertPostingDate(to);
+  if (from > to) throw new AppError("The start date must be on or before the end date.");
+  res.json({ data: await financialStatements(getSchoolId(req), from, to) });
 });
 
 router.get("/ledger-statement", async (req, res) => {

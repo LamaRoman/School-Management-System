@@ -4,7 +4,8 @@ import { useState } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import useSWR from "swr";
 import BSDatePicker from "@/components/ui/BSDatePicker";
-import { formatBSDateLong, getNextDayBS, getPreviousDayBS, getTodayBS } from "@/lib/bsDate";
+import { FinancialStatements, statementTitles, type StatementView } from "./FinancialStatements";
+import { getNextDayBS, getPreviousDayBS, getTodayBS } from "@/lib/bsDate";
 import { formatBalance, formatMoney, signedMoney, voucherReference, voucherTypes, type VoucherKind } from "./presentation";
 
 interface LedgerOption { id: string; code: string; name: string }
@@ -160,22 +161,31 @@ export function AccountingReports({ ledgers, ledgerId, onLedgerChange }: {
   ledgers: LedgerOption[]; ledgerId: string; onLedgerChange: (ledgerId: string) => void;
 }) {
   const [date, setDate] = useState(getTodayBS);
+  const [report, setReport] = useState<"books" | StatementView>("books");
+  const choices = { books: "Day Book & Ledger", ...statementTitles };
   return (
     <div className="space-y-4">
-      <div className="card flex flex-wrap items-end justify-between gap-3 p-4 sm:p-5">
+      <div className="card space-y-3 p-4 sm:p-5">
         <div>
           <h2 className="text-lg font-bold text-primary">Accounting Reports</h2>
-          <p className="mt-1 text-sm text-slate-600">{formatBSDateLong(date)}</p>
         </div>
-        <div className="flex items-end gap-2">
+        <nav aria-label="Accounting report" className="flex flex-wrap gap-2">
+          {(Object.keys(choices) as (keyof typeof choices)[]).map(id => (
+            <button type="button" key={id} aria-pressed={report === id} onClick={() => setReport(id)}
+              className={report === id ? "btn-primary text-sm" : "btn-outline text-sm"}>{choices[id]}</button>
+          ))}
+        </nav>
+        {report === "books" && <div className="flex flex-wrap items-end gap-2">
           <button type="button" aria-label="Previous day" className="btn-outline min-h-9" onClick={() => setDate(getPreviousDayBS(date))}><ChevronLeft size={16} /></button>
           <BSDatePicker label="Report date (BS)" value={date} onChange={setDate} />
           <button type="button" aria-label="Next day" className="btn-outline min-h-9" onClick={() => setDate(getNextDayBS(date))}><ChevronRight size={16} /></button>
           <button type="button" className="btn-outline text-sm" onClick={() => setDate(getTodayBS())}>Today</button>
-        </div>
+        </div>}
       </div>
-      <DayBook date={date} />
-      <LedgerStatement date={date} ledgers={ledgers} ledgerId={ledgerId} onLedgerChange={onLedgerChange} />
+      {report === "books" ? <>
+        <DayBook date={date} />
+        <LedgerStatement date={date} ledgers={ledgers} ledgerId={ledgerId} onLedgerChange={onLedgerChange} />
+      </> : <FinancialStatements view={report} />}
     </div>
   );
 }

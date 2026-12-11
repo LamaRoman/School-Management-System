@@ -518,7 +518,7 @@ export default function AccountingPage() {
         : <VoucherForm initialKind={"voucherKind" in navigation ? navigation.voucherKind : undefined}
           ledgers={ledgers.data.filter(ledger => !ledger.managedByStock)} onPost={() => {
             void ledgers.mutate();
-            void mutate(key => typeof key === "string" && (key.startsWith("/accounting/journals") || key.startsWith("/accounting/day-book") || key.startsWith("/accounting/ledger-statement")));
+            void mutate(key => typeof key === "string" && (key.startsWith("/accounting/journals") || key.startsWith("/accounting/day-book") || key.startsWith("/accounting/ledger-statement") || key.startsWith("/accounting/financial-statements")));
           }} />}
     </main>
   );

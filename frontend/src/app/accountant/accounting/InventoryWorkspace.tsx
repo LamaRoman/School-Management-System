@@ -363,7 +363,7 @@ function Trading({ view, catalog, ledgers, onChart, startInvoice, readOnly }: {
       pickMode(document.kind);
       void mutate("/inventory/catalog");
       void mutate("/accounting/ledgers");
-      void mutate(key => typeof key === "string" && (key.startsWith("/inventory/documents") || key.startsWith("/accounting/journals") || key.startsWith("/accounting/day-book") || key.startsWith("/accounting/ledger-statement")));
+      void mutate(key => typeof key === "string" && (key.startsWith("/inventory/documents") || key.startsWith("/accounting/journals") || key.startsWith("/accounting/day-book") || key.startsWith("/accounting/ledger-statement") || key.startsWith("/accounting/financial-statements")));
     }} />;
 
   return (
