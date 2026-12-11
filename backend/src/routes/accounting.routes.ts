@@ -6,6 +6,7 @@ import { authenticate, authorize, getSchoolId } from "../middleware/auth";
 import { AppError } from "../middleware/errorHandler";
 import prisma from "../utils/prisma";
 import { assertPostingDate, createJournal, journalSelect, lockBooks } from "../services/accounting.service";
+import { todayInNepalBS } from "../services/feeReceiptDate.service";
 
 const router = Router();
 router.use(authenticate, authorize("ADMIN", "ACCOUNTANT"));
@@ -216,6 +217,92 @@ router.get("/ledger-statement", async (req, res) => {
     };
   }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
   res.json({ data });
+});
+
+const bankMatchSelect = {
+  id: true, statementReference: true, statementDate: true, amount: true,
+  bankLedger: { select: { code: true, name: true } },
+  journal: { select: { feeReceiptNumber: true, postingDate: true } },
+} satisfies Prisma.BankReconciliationMatchSelect;
+
+router.get("/bank-reconciliation", async (req, res) => {
+  const schoolId = getSchoolId(req);
+  const matches = await prisma.bankReconciliationMatch.findMany({
+    where: { schoolId },
+    orderBy: [{ matchedAt: "desc" }, { id: "desc" }],
+    take: 30,
+    select: bankMatchSelect,
+  });
+  const receiptNumbers = matches.flatMap(({ journal }) => journal.feeReceiptNumber ?? []);
+  const corrections = receiptNumbers.length ? await prisma.feePayment.findMany({
+    where: { academicYear: { schoolId }, receiptNumber: { in: receiptNumbers }, deletedAt: { not: null } },
+    distinct: ["receiptNumber"],
+    select: { receiptNumber: true },
+  }) : [];
+  const correctedReceipts = new Set(corrections.map(payment => payment.receiptNumber));
+  res.json({ data: matches.map(match => ({ ...match, receiptCorrected: correctedReceipts.has(match.journal.feeReceiptNumber) })) });
+});
+
+router.post("/bank-reconciliation", financeWrite, async (req, res) => {
+  const schoolId = getSchoolId(req);
+  const { statementReference, statementDate, feeReceiptNumber, amount } = z.object({
+    statementReference: z.string().trim().min(1).max(120),
+    statementDate: reportingDate,
+    feeReceiptNumber: z.string().trim().min(1).max(100),
+    amount: money.refine(value => value.gt(0), "Enter a positive bank deposit amount."),
+  }).parse(req.body);
+  assertPostingDate(statementDate);
+  if (statementDate > todayInNepalBS()) throw new AppError("Choose a statement date up to today.");
+
+  const result = await prisma.$transaction(async tx => {
+    // Use the same school lock as fee posting and corrections. A match only records the link.
+    await lockBooks(tx, schoolId);
+    const journal = await tx.accountingJournal.findUnique({
+      where: { schoolId_feeReceiptNumber: { schoolId, feeReceiptNumber } },
+      select: {
+        id: true, kind: true,
+        lines: {
+          where: { debit: { gt: 0 }, ledger: { group: "BANK_ACCOUNTS", feeRole: "BANK" } },
+          select: { ledgerId: true, debit: true },
+        },
+      },
+    });
+    if (!journal) throw new AppError("No posted fee voucher was found for that receipt.", 404);
+    if (journal.kind !== "RECEIPT" || journal.lines.length !== 1) {
+      throw new AppError("Choose a fee receipt posted to Bank.", 409);
+    }
+    const [bankLine] = journal.lines;
+    const existing = await tx.bankReconciliationMatch.findUnique({
+      where: { schoolId_journalId: { schoolId, journalId: journal.id } }, select: bankMatchSelect,
+    });
+    if (existing) {
+      if (existing.statementDate === statementDate && existing.statementReference === statementReference && existing.amount.eq(amount)) {
+        return { match: existing, created: false };
+      }
+      throw new AppError("This fee receipt is already matched to a statement entry.", 409);
+    }
+    if (!bankLine.debit.eq(amount)) {
+      throw new AppError(`The statement amount must match the receipt's bank deposit of Rs ${bankLine.debit.toFixed(2)}.`, 409);
+    }
+    const wasCorrected = await tx.feePayment.findFirst({
+      where: { academicYear: { schoolId }, receiptNumber: feeReceiptNumber, deletedAt: { not: null } },
+      select: { id: true },
+    });
+    if (wasCorrected) throw new AppError("This receipt has a correction and cannot be matched as a full deposit.", 409);
+
+    const usedReference = await tx.bankReconciliationMatch.findUnique({
+      where: { schoolId_bankLedgerId_statementReference: { schoolId, bankLedgerId: bankLine.ledgerId, statementReference } },
+      select: { id: true },
+    });
+    if (usedReference) throw new AppError("This bank statement reference is already matched.", 409);
+
+    const match = await tx.bankReconciliationMatch.create({
+      data: { schoolId, journalId: journal.id, bankLedgerId: bankLine.ledgerId, statementDate, statementReference, amount, matchedById: req.user!.userId },
+      select: bankMatchSelect,
+    });
+    return { match, created: true };
+  });
+  res.status(result.created ? 201 : 200).json({ data: result.match });
 });
 
 router.post("/journals", financeWrite, async (req, res) => {

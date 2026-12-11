@@ -4,8 +4,9 @@ import { useRef, useState, type FormEvent } from "react";
 import useSWR, { useSWRConfig } from "swr";
 import { InventoryWorkspace } from "./InventoryWorkspace";
 import { AccountingReports } from "./AccountingReports";
+import { BankReconciliation } from "./BankReconciliation";
 import { formatBalance, formatMoney, signedMoney, manualVoucherTypes as types, voucherReference, voucherTypes, type VoucherKind } from "./presentation";
-import { ArrowDownLeft, ArrowLeftRight, ArrowRight, ArrowUpRight, Banknote, BookOpen, CalendarDays, FileText, Landmark, LayoutGrid, Package, Plus, ShoppingBag, ShoppingCart, Trash2 } from "lucide-react";
+import { ArrowDownLeft, ArrowLeftRight, ArrowRight, ArrowUpRight, Banknote, BookOpen, CalendarDays, FileText, Landmark, LayoutGrid, Link2, Package, Plus, ShoppingBag, ShoppingCart, Trash2 } from "lucide-react";
 import BSDatePicker from "@/components/ui/BSDatePicker";
 import { api } from "@/lib/api";
 import { useAuth } from "@/hooks/useAuth";
@@ -26,7 +27,7 @@ const groups = {
 
 type Group = keyof typeof groups;
 type Kind = keyof typeof types;
-type View = "overview" | "chart" | "voucher" | "journals" | "stock" | "purchases" | "sales" | "reports";
+type View = "overview" | "chart" | "voucher" | "journals" | "stock" | "purchases" | "sales" | "reports" | "reconciliation";
 type Navigation =
   | { view: "voucher"; voucherKind?: Kind }
   | { view: "purchases" | "sales"; newInvoice?: boolean }
@@ -62,6 +63,7 @@ const tabs = [
   { id: "stock", label: "Stock", icon: Package },
   { id: "purchases", label: "Purchases", icon: ShoppingCart },
   { id: "sales", label: "Sales", icon: ShoppingBag },
+  { id: "reconciliation", label: "Bank Reconciliation", icon: Link2 },
   { id: "reports", label: "Accounting Reports", icon: CalendarDays },
 ] as const;
 
@@ -71,6 +73,7 @@ const quickActions = [
   { label: "Transfer Funds", detail: "Move money between cash, bank, and petty cash.", icon: ArrowLeftRight, target: { view: "voucher", voucherKind: "CONTRA" } },
   { label: "Enter Purchase", detail: "Record a supplier invoice and receive stock.", icon: ShoppingCart, target: { view: "purchases", newInvoice: true } },
   { label: "Enter Sale", detail: "Record a customer invoice and issue stock.", icon: ShoppingBag, target: { view: "sales", newInvoice: true } },
+  { label: "Match Bank Deposit", detail: "Match a bank statement entry to a posted fee receipt.", icon: Link2, target: { view: "reconciliation" } },
 ] as const satisfies ReadonlyArray<{ label: string; detail: string; icon: typeof ArrowRight; target: Navigation }>;
 
 const oversightActions = [
@@ -485,7 +488,7 @@ export default function AccountingPage() {
   const view = readOnly && navigation.view === "voucher" ? "overview" : navigation.view;
   const [statementLedger, setStatementLedger] = useState("");
   const { mutate } = useSWRConfig();
-  const ledgers = useSWR<Ledger[]>(view === "overview" ? null : "/accounting/ledgers");
+  const ledgers = useSWR<Ledger[]>(view === "overview" || view === "reconciliation" ? null : "/accounting/ledgers");
   function openStatement(id: string) {
     setStatementLedger(id);
     setNavigation({ view: "reports" });
@@ -506,6 +509,7 @@ export default function AccountingPage() {
           startInvoice={"newInvoice" in navigation && navigation.newInvoice}
           onChart={() => setNavigation({ view: "chart" })} />
         : view === "journals" ? <PostedJournals />
+        : view === "reconciliation" ? <BankReconciliation readOnly={readOnly} />
         : view === "reports" ? <AccountingReports ledgers={ledgers.data ?? []} ledgerId={statementLedger} onLedgerChange={setStatementLedger} />
         : ledgers.error ? (
         <p role="alert" className="card p-4 text-sm text-red-700">Could not load the chart of accounts. <button onClick={() => void ledgers.mutate()} className="underline">Retry</button></p>

@@ -60,6 +60,7 @@ export async function cleanDatabase(): Promise<void> {
     prisma.stockItem.deleteMany(),
     prisma.stockCategory.deleteMany(),
     prisma.stockGroup.deleteMany(),
+    prisma.bankReconciliationMatch.deleteMany(),
     prisma.accountingLine.deleteMany(),
     prisma.accountingJournal.deleteMany(),
     prisma.accountingLedger.deleteMany(),

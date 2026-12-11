@@ -73,6 +73,7 @@ model School {
   receiptCounter     ReceiptCounter?
   accountingLedgers  AccountingLedger[]
   journalEntries     AccountingJournal[]
+  bankReconciliationMatches BankReconciliationMatch[]
   stockGroups        StockGroup[]
   stockCategories    StockCategory[]
   stockItems         StockItem[]
@@ -468,6 +469,7 @@ model User {
   admissions     Admission[]
   auditLogs      AuditLog[]
   postedJournals AccountingJournal[]
+  bankReconciliationMatches BankReconciliationMatch[]
   refreshTokens  RefreshToken[]
   galleryPhotos  GalleryPhoto[]
   announcements  Announcement[]
@@ -1056,6 +1058,7 @@ model AccountingLedger {
   school School           @relation(fields: [schoolId], references: [id], onDelete: Cascade)
   lines  AccountingLine[]
   stockDocuments StockDocument[]
+  bankReconciliationMatches BankReconciliationMatch[]
 
   @@unique([schoolId, id])
   @@unique([schoolId, code])
@@ -1081,6 +1084,7 @@ model AccountingJournal {
   createdBy User             @relation(fields: [createdById], references: [id], onDelete: Restrict)
   lines     AccountingLine[]
   stockDocuments StockDocument[]
+  bankReconciliationMatches BankReconciliationMatch[]
 
   @@unique([schoolId, id])
   @@unique([schoolId, number])
@@ -1088,6 +1092,29 @@ model AccountingJournal {
   @@unique([schoolId, feeReceiptNumber])
   @@index([schoolId, postingDate, number])
   @@map("accounting_journals")
+}
+
+// A statement deposit confirms an existing posting. It does not create a journal.
+model BankReconciliationMatch {
+  id                 String   @id @default(cuid())
+  schoolId           String   @map("school_id")
+  bankLedgerId       String   @map("bank_ledger_id")
+  journalId          String   @map("journal_id")
+  statementDate      String   @map("statement_date")
+  statementReference String   @map("statement_reference")
+  amount             Decimal  @db.Decimal(16, 2)
+  matchedById        String?  @map("matched_by_id")
+  matchedAt          DateTime @default(now()) @map("matched_at")
+
+  school     School            @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+  bankLedger AccountingLedger  @relation(fields: [schoolId, bankLedgerId], references: [schoolId, id], onDelete: NoAction)
+  journal    AccountingJournal @relation(fields: [schoolId, journalId], references: [schoolId, id], onDelete: NoAction)
+  matchedBy  User?             @relation(fields: [matchedById], references: [id], onDelete: SetNull)
+
+  @@unique([schoolId, journalId])
+  @@unique([schoolId, bankLedgerId, statementReference], map: "bank_reconciliation_matches_statement_key")
+  @@index([schoolId, matchedAt, id])
+  @@map("bank_reconciliation_matches")
 }
 
 model AccountingLine {
