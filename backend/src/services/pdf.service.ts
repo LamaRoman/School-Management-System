@@ -296,6 +296,7 @@ function issueDateHtml(fontSize: string): string {
 }
 
 export interface ReportCardColumnSettings {
+  design: "DESIGN_1" | "DESIGN_2";
   showTheoryPrac: boolean;
   showGrade: boolean;
   showGpa: boolean;
@@ -308,6 +309,7 @@ export interface ReportCardColumnSettings {
 }
 
 export const defaultColumnSettings: ReportCardColumnSettings = {
+  design: "DESIGN_1",
   showTheoryPrac: true,
   showGrade: true,
   showGpa: true,
@@ -330,7 +332,18 @@ export function buildReportCardHtml(
   cols: ReportCardColumnSettings = defaultColumnSettings,
   observations: any[] | null = null,
 ): string {
-  const t = getTheme(mode);
+  const isGradeSheet = cols.design === "DESIGN_2";
+  const theme = getTheme(mode);
+  const t = isGradeSheet && mode === "color" ? {
+    ...theme,
+    theadBg: "#edf2f7",
+    headerBg: "#edf2f7",
+    accentBg: "#edf2f7",
+    headerText: "#1a3a5c",
+    altRow: "#ffffff",
+    border: "#8496aa",
+    rankAttBg: "#edf2f7",
+  } : theme;
   const paperSize = reportData.paperSize || "A4";
   const isA5 = paperSize === "A5";
 
@@ -346,12 +359,12 @@ export function buildReportCardHtml(
     address: isA5 ? "8px" : "10px",
     logoSize: computedLogoSize,
     badge: isA5 ? "8px" : "10px",
-    info: isA5 ? "9px" : "10px",
-    th: isA5 ? "8px" : "10px",
-    td: isA5 ? "8px" : "10px",
-    footer: isA5 ? "9px" : "11px",
-    sig: isA5 ? "8px" : "10px",
-    legend: isA5 ? "8px" : "9px",
+    info: isGradeSheet ? (isA5 ? "10px" : "12px") : (isA5 ? "9px" : "10px"),
+    th: isGradeSheet ? (isA5 ? "10px" : "12px") : (isA5 ? "8px" : "10px"),
+    td: isGradeSheet ? (isA5 ? "10px" : "12px") : (isA5 ? "8px" : "10px"),
+    footer: isGradeSheet ? (isA5 ? "10px" : "12px") : (isA5 ? "9px" : "11px"),
+    sig: isGradeSheet ? (isA5 ? "9px" : "11px") : (isA5 ? "8px" : "10px"),
+    legend: isGradeSheet ? (isA5 ? "9px" : "11px") : (isA5 ? "8px" : "9px"),
   };
   const pad = {
     header: isA5 ? "8px 10px" : "12px 16px",
@@ -417,7 +430,23 @@ export function buildReportCardHtml(
   const gpaPending = (reportData.subjects || []).some((s: any) => s.isAbsent || s.notEntered);
 
 
-  const gradingScaleHtml = `
+  const gradingScaleHtml = isGradeSheet ? `
+    <table aria-label="Grading and Marking System" style="margin-bottom:8px;font-size:${fs.legend};text-align:center;">
+      <caption style="text-align:left;font-weight:700;font-size:${fs.footer};color:${t.primary};padding-bottom:4px;">Grading and Marking System</caption>
+      <thead><tr style="background:${t.theadBg};color:${t.headerText};">
+        <th scope="col" style="width:14%;padding:3px;border:1px solid ${t.border};">Grade</th>
+        ${GRADING_SCALE.map(row => `<th scope="col" style="padding:3px;border:1px solid ${t.border};">${esc(row.grade)}</th>`).join("")}
+      </tr></thead>
+      <tbody>
+        <tr><th scope="row" style="padding:3px;border:1px solid ${t.border};">Min. %</th>
+          ${GRADING_SCALE.map(row => `<td style="padding:3px;border:1px solid ${t.border};">${esc(row.min)}</td>`).join("")}
+        </tr>
+        <tr><th scope="row" style="padding:3px;border:1px solid ${t.border};">Point</th>
+          ${GRADING_SCALE.map(row => `<td style="padding:3px;border:1px solid ${t.border};">${esc(row.gpa?.toFixed(1) ?? "—")}</td>`).join("")}
+        </tr>
+      </tbody>
+    </table>
+    <p style="font-size:${fs.legend};margin-bottom:8px;">Ab = Absent</p>` : `
     <div style="margin-bottom:8px;">
       <table style="border-collapse:collapse;width:auto;table-layout:auto;">
         <caption style="text-align:left;font-weight:700;font-size:${fs.footer};color:${t.primary};padding-bottom:3px;">Grading and Marking System</caption>
@@ -457,7 +486,7 @@ export function buildReportCardHtml(
       `<span style="font-weight:600;font-size:${fs.footer};">Attendance: <b style="color:${t.primary};">${esc(reportData.attendance.presentDays)}/${esc(reportData.attendance.totalDays)}</b></span>`,
     );
   }
-  const summaryLineHtml = `<div style="display:flex;gap:${isA5 ? "24px" : "40px"};align-items:center;margin-bottom:8px;padding:6px 8px;background:${t.rankAttBg};border-radius:4px;flex-wrap:wrap;">${summaryParts.join("")}</div>`;
+  const summaryLineHtml = `<div style="display:flex;gap:${isA5 ? "24px" : "40px"};align-items:center;margin-bottom:8px;padding:6px 8px;background:${t.rankAttBg};${isGradeSheet ? `justify-content:space-between;border:1px solid ${t.border};` : "border-radius:4px;"}flex-wrap:wrap;">${summaryParts.join("")}</div>`;
 
   const infoFields = [
     ["Student", reportData.student?.name || "—"],
@@ -470,25 +499,26 @@ export function buildReportCardHtml(
     ["Examination", reportData.examType || "—"],
   ];
   const infoRows = infoFields
+    .filter(([label]) => !isGradeSheet || label !== "Examination")
     .map(
       ([label, value]) =>
-        `<div style="display:flex;gap:6px;"><span style="color:#888;min-width:${isA5 ? "70px" : "90px"};font-size:${fs.info};">${label}:</span><span style="font-weight:600;color:${t.primary};font-size:${fs.info};">${esc(value)}</span></div>`,
+        `<div style="display:flex;gap:6px;"><span style="color:${isGradeSheet ? t.primary : "#888"};min-width:${isA5 ? "70px" : "90px"};font-size:${fs.info};">${label}:</span><span style="font-weight:600;color:${t.primary};font-size:${fs.info};">${esc(value)}</span></div>`,
     )
     .join("");
 
   const rawLogoUrl = reportData.school?.logo || "";
   const logoUrl = isSafeLogoUrl(rawLogoUrl) ? rawLogoUrl : "";
   const logoHtml = logoUrl
-    ? `<img src="${esc(logoUrl)}" style="width:${fs.logoSize};height:${fs.logoSize};object-fit:contain;border-radius:4px;" />`
+    ? `<img src="${esc(logoUrl)}" alt="School logo" style="width:${fs.logoSize};height:${fs.logoSize};object-fit:contain;border-radius:4px;${isGradeSheet && mode === "bw" ? "filter:grayscale(1);" : ""}" />`
     : "";
   const nepaliNameHtml =
     cols.showNepaliName && reportData.school?.nameNp
       ? `<p style="font-size:${fs.schoolNp};color:${t.primary};font-family:Georgia,'Noto Serif',serif;margin-bottom:1px;">${esc(reportData.school.nameNp)}</p>`
       : "";
+  const englishNameHtml = `<h2 style="font-size:${fs.schoolName};font-weight:700;color:${t.primary};margin-bottom:2px;${isGradeSheet ? "font-family:Georgia,serif;" : ""}">${esc(reportData.school?.name || "")}</h2>`;
   const schoolNameBlock = `
-    <h2 style="font-size:${fs.schoolName};font-weight:700;color:${t.primary};margin-bottom:2px;">${esc(reportData.school?.name || "")}</h2>
-    ${nepaliNameHtml}
-    <p style="font-size:${fs.address};color:#888;margin-bottom:6px;">${esc(reportData.school?.address || "")}</p>`;
+    ${isGradeSheet ? nepaliNameHtml + englishNameHtml : englishNameHtml + nepaliNameHtml}
+    <p style="font-size:${fs.address};color:${isGradeSheet ? t.primary : "#888"};margin-bottom:6px;">${esc(reportData.school?.address || "")}</p>`;
 
   const examBadgeHtml = `<div style="display:inline-block;padding:3px 14px;background:${t.badgeBg};color:${t.badgeText};border:${t.badgeBorder};font-size:${fs.badge};font-weight:700;text-transform:uppercase;letter-spacing:1px;border-radius:4px;">
     ${esc(reportData.examType)} — ${esc(reportData.academicYear)} B.S.
@@ -507,12 +537,12 @@ export function buildReportCardHtml(
       <div style="text-align:left;">${schoolNameBlock}</div>
     </div>`;
   } else if (pos === "center-inline") {
-    badgeInline = true;
+    badgeInline = !isGradeSheet;
     headerInnerHtml = `<div style="display:flex;justify-content:center;align-items:center;gap:12px;margin-bottom:4px;">
       ${logoHtml}
       <div style="text-align:center;">
         ${schoolNameBlock}
-        ${examBadgeHtml}
+        ${badgeInline ? examBadgeHtml : ""}
       </div>
     </div>`;
   } else {
@@ -535,10 +565,13 @@ export function buildReportCardHtml(
   </style>
 </head>
 <body>
-  <div style="border:2px solid ${t.primary};border-radius:4px;overflow:hidden;margin:${isA5 ? "2mm" : "3mm"};min-height:${cardMinHeight(isA5)};display:flex;flex-direction:column;">
+  <div data-report-design="${isGradeSheet ? "DESIGN_2" : "DESIGN_1"}" style="border:2px solid ${t.primary};${isGradeSheet ? `padding:${pad.bottom};` : "border-radius:4px;overflow:hidden;"}margin:${isA5 ? "2mm" : "3mm"};min-height:${cardMinHeight(isA5)};display:flex;flex-direction:column;">
     <div style="padding:${pad.header};border-bottom:2px solid ${t.primary};text-align:center;">
       ${headerInnerHtml}
-      ${badgeInline ? "" : examBadgeHtml}
+      ${isGradeSheet ? `
+        <h1 style="font:700 ${isA5 ? "15px" : "19px"}/1.2 Georgia,serif;text-transform:uppercase;letter-spacing:2px;color:${t.primary};">Grade Sheet</h1>
+        <p style="font-size:${fs.badge};font-weight:600;color:${t.primary};margin-top:4px;">${esc(reportData.examType)} · ${esc(reportData.academicYear)} B.S.</p>
+      ` : badgeInline ? "" : examBadgeHtml}
     </div>
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:3px 12px;padding:${pad.info};background:${t.infoBg};border-bottom:1px solid ${t.border};">
       ${infoRows}
@@ -551,13 +584,13 @@ export function buildReportCardHtml(
       </thead>
       <tbody>
         ${subjectRows}
-        ${buildTableFillerRows(theadHtml, t.border, (reportData.subjects || []).length, isA5)}
+        ${isGradeSheet ? "" : buildTableFillerRows(theadHtml, t.border, (reportData.subjects || []).length, isA5)}
       </tbody>
     </table>
-    <div style="flex:1;padding:${pad.bottom};border-top:2px solid ${t.primary};display:flex;flex-direction:column;justify-content:space-between;">
+    <div style="flex:1;${isGradeSheet ? "" : `padding:${pad.bottom};border-top:2px solid ${t.primary};`}display:flex;flex-direction:column;justify-content:space-between;">
       <div>
         ${summaryLineHtml}
-        <div style="display:flex;gap:${isA5 ? "12px" : "20px"};flex-wrap:wrap;margin-bottom:8px;">
+        <div style="${isGradeSheet ? "" : `display:flex;gap:${isA5 ? "12px" : "20px"};flex-wrap:wrap;`}margin-bottom:8px;">
           ${observationHtml}
           ${gradingScaleHtml}
         </div>

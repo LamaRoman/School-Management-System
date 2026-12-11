@@ -217,7 +217,7 @@ describe("GET /analytics/dashboard — cost", () => {
     const warm = await captureQueries(() =>
       dashboard(adminToken, "?todayBS=2081/01/01").expect(200)
     );
-    // Active year lookup, the tenancy check, and today's counts — nothing else.
+    // Active year, today's attendance, school day status, and pending admissions.
     expect(warm.length).toBeLessThan(5);
 
     // Attendance marked after the cache filled must still show up.
@@ -251,5 +251,67 @@ describe("GET /analytics/dashboard — cache isolation", () => {
     // And mine is unchanged by theirs.
     const again = await dashboard(adminToken).expect(200);
     expect(again.body.data.summary.totalStudents).toBe(5);
+  });
+});
+
+describe("GET /analytics/dashboard — daily operations", () => {
+  it("tracks unstarted, partial, and completed sections and keeps pending admissions current", async () => {
+    const date = "2083/08/25";
+    const query = `?todayBS=${date}`;
+    const year = await prisma.academicYear.findUniqueOrThrow({ where: { id: yearId } });
+    const admin = await prisma.user.findUniqueOrThrow({ where: { email: "admin@dashboard.test" } });
+    const grade = await prisma.grade.findFirstOrThrow({ where: { academicYearId: yearId, name: "Grade I" } });
+    await createTestSection(grade.id, { name: "Empty" });
+
+    const initial = (await dashboard(adminToken, query).expect(200)).body.data.summary;
+    expect(initial.pendingAdmissions).toBe(0);
+    expect(initial.pendingSections).toMatchObject([
+      { gradeName: "Grade I", sectionName: "A", studentCount: 4, marked: 0 },
+      { gradeName: "Grade II", sectionName: "A", studentCount: 1, marked: 0 },
+    ]);
+
+    const application = {
+      applyingForGradeId: grade.id, academicYearId: yearId, appliedDate: date,
+    };
+    const priorYear = await createTestAcademicYear(year.schoolId, { yearBS: "2080", isActive: false });
+    const priorGrade = await createTestGrade(priorYear.id, { name: "Grade I" });
+    await prisma.admission.createMany({ data: [
+      { ...application, studentName: "Awaiting review" },
+      { ...application, studentName: "Already approved", status: "APPROVED" },
+      { ...application, studentName: "Prior applicant", academicYearId: priorYear.id, applyingForGradeId: priorGrade.id },
+    ] });
+    await prisma.dailyAttendance.createMany({ data: [
+      { studentId: gradeOneStudents[0], date, academicYearId: yearId, status: "ABSENT" },
+      { studentId: gradeOneStudents[1], date, academicYearId: yearId, status: "PRESENT" },
+    ] });
+
+    const partial = (await dashboard(adminToken, query).expect(200)).body.data.summary;
+    expect(partial).toMatchObject({ todayPresent: 1, todayAbsent: 1, pendingAdmissions: 1 });
+    expect(partial.pendingSections).toMatchObject([
+      { gradeName: "Grade I", studentCount: 4, marked: 2 },
+      { gradeName: "Grade II", studentCount: 1, marked: 0 },
+    ]);
+    const foreign = (await dashboard(foreignToken, query).expect(200)).body.data.summary;
+    expect(foreign).toMatchObject({ todayPresent: 0, todayAbsent: 0, pendingAdmissions: 0 });
+    expect(foreign.pendingSections).toMatchObject([{ gradeName: "Grade I", studentCount: 1, marked: 0 }]);
+
+    await prisma.dailyAttendance.createMany({ data: gradeOneStudents.slice(2).map(studentId => ({
+      studentId, date, academicYearId: yearId, status: "PRESENT",
+    })) });
+    const complete = (await dashboard(adminToken, query).expect(200)).body.data.summary;
+    expect(complete.pendingSections).toMatchObject([{ gradeName: "Grade II", studentCount: 1, marked: 0 }]);
+
+    await prisma.calendarEvent.create({ data: {
+      schoolId: year.schoolId, createdById: admin.id, date,
+      title: "School holiday", type: "HOLIDAY",
+    } });
+    const closed = (await dashboard(adminToken, query).expect(200)).body.data.summary;
+    expect(closed).toMatchObject({
+      todayStatus: { closed: true },
+      pendingSections: [],
+      todayPresent: 3,
+      todayAbsent: 1,
+      pendingAdmissions: 1,
+    });
   });
 });

@@ -1,5 +1,6 @@
 "use client";
-import { useState, useEffect } from "react";
+import { Suspense, useState, useEffect } from "react";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import useSWR from "swr";
 import { api } from "@/lib/api";
 import toast from "react-hot-toast";
@@ -37,15 +38,21 @@ const statusColors: Record<string, string> = {
 };
 
 export default function AdmissionPage() {
+  return <Suspense fallback={<p className="text-sm text-slate-600">Loading admissions…</p>}><Admissions /></Suspense>;
+}
+
+function Admissions() {
   const confirm = useConfirm();
   const { activeYear, grades, loading } = useGrades();
-  const [filterStatus, setFilterStatus] = useState("");
-  const { data: admissionsData, mutate: reloadAdmissions } = useSWR<Admission[]>(
-    activeYear
-      ? `/admissions?academicYearId=${activeYear.id}${filterStatus ? `&status=${filterStatus}` : ""}`
-      : null
+  const filter = useSearchParams().get("status") ?? "";
+  const filterStatus = Object.hasOwn(statusColors, filter) ? filter : "";
+  const pathname = usePathname();
+  const router = useRouter();
+  const { data: admissionsData, error: admissionsError, isLoading: loadingAdmissions, mutate: reloadAdmissions } = useSWR<Admission[]>(
+    activeYear ? `/admissions?academicYearId=${activeYear.id}` : null
   );
-  const admissions = admissionsData ?? [];
+  const allAdmissions = admissionsData ?? [];
+  const admissions = filterStatus ? allAdmissions.filter(admission => admission.status === filterStatus) : allAdmissions;
   const [showForm, setShowForm] = useState(false);
   const [enrollingId, setEnrollingId] = useState<string | null>(null);
   const [enrollSectionId, setEnrollSectionId] = useState("");
@@ -57,7 +64,9 @@ export default function AdmissionPage() {
     address: "", previousSchool: "", applyingForGradeId: "", appliedDate: "", remarks: "",
   });
 
-  const handleFilterChange = (status: string) => setFilterStatus(status);
+  const handleFilterChange = (status: string) => {
+    router.replace(status ? `${pathname}?status=${status}` : pathname, { scroll: false });
+  };
 
   const resetForm = () => {
     setForm({
@@ -138,20 +147,10 @@ export default function AdmissionPage() {
       return;
     }
     try {
-      const result = await api.post<any>(`/admissions/${enrollingId}/enroll`, {
+      const result = await api.post<{ studentId: string; message: string }>(`/admissions/${enrollingId}/enroll`, {
         sectionId: enrollSectionId,
       });
-      if (result.accountCreated === false) {
-        // The student IS enrolled — this is not a failed enrollment. But it needs
-        // to be noticed and acted on, so it gets a long-lived toast rather than the
-        // 3s success one, which is easy to miss and reads as "all fine".
-        toast.error(
-          `${result.message}${result.accountError ? ` ${result.accountError}` : ""}`,
-          { duration: 12000 }
-        );
-      } else {
-        toast.success(result.message);
-      }
+      toast.success(result.message);
       setEnrollingId(null);
       setEnrollSectionId("");
       reloadAdmissions();
@@ -169,11 +168,11 @@ export default function AdmissionPage() {
 
   const enrollGradeSections = grades.find((g) => g.id === enrollGradeId)?.sections || [];
   const counts = {
-    all: admissions.length,
-    pending: admissions.filter((a) => a.status === "PENDING").length,
-    approved: admissions.filter((a) => a.status === "APPROVED").length,
-    enrolled: admissions.filter((a) => a.status === "ENROLLED").length,
-    rejected: admissions.filter((a) => a.status === "REJECTED").length,
+    all: allAdmissions.length,
+    pending: allAdmissions.filter((a) => a.status === "PENDING").length,
+    approved: allAdmissions.filter((a) => a.status === "APPROVED").length,
+    enrolled: allAdmissions.filter((a) => a.status === "ENROLLED").length,
+    rejected: allAdmissions.filter((a) => a.status === "REJECTED").length,
   };
 
   // Pagination
@@ -200,7 +199,12 @@ export default function AdmissionPage() {
   // Reset page when filter changes
   useEffect(() => { setCurrentPage(1); }, [filterStatus]);
 
-  if (loading) return <div className="card p-8 text-center text-gray-400">Loading...</div>;
+  if (loading || loadingAdmissions) return <div className="card p-8 text-center text-gray-400">Loading admissions…</div>;
+  if (admissionsError && !admissionsData) return (
+    <p role="alert" className="card p-5 text-sm text-red-700">
+      Could not load admissions. <button onClick={() => void reloadAdmissions()} className="underline">Retry</button>
+    </p>
+  );
 
   return (
     <div>
@@ -298,7 +302,7 @@ export default function AdmissionPage() {
           { key: "ENROLLED", label: `Enrolled (${counts.enrolled})` },
           { key: "REJECTED", label: `Rejected (${counts.rejected})` },
         ].map((f) => (
-          <button key={f.key} onClick={() => handleFilterChange(f.key)}
+          <button key={f.key} aria-pressed={filterStatus === f.key} onClick={() => handleFilterChange(f.key)}
             className={`px-3 py-1 rounded-md text-xs font-medium transition-all ${filterStatus === f.key ? "bg-primary text-white" : "bg-white border border-gray-200 text-gray-600 hover:border-primary"}`}>
             {f.label}
           </button>

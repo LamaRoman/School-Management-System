@@ -39,7 +39,7 @@ interface Fee {
 
 type Discount = NonNullable<Parameters<typeof applyDiscount>[1]>;
 
-interface Obligation {
+export interface FeeObligation {
   feeCategoryId: string;
   paidMonth: string | null;
   amount: number;
@@ -47,8 +47,8 @@ interface Obligation {
 
 export function feeObligations(
   structures: Fee[], assignments: Fee[], overrides: ReadonlyMap<string, Discount>, examMonths: Record<string, number>,
-): Obligation[] {
-  const obligations: Obligation[] = [];
+): FeeObligation[] {
+  const obligations: FeeObligation[] = [];
   function addFee(fee: Fee, amount: number) {
     const { feeCategoryId, frequency, examTypeId } = fee;
     const rounded = Math.round(amount);
@@ -67,24 +67,27 @@ export function feeObligations(
   return obligations;
 }
 
+export function feeAllocationKey(feeCategoryId: string, paidMonth: string | null) {
+  return JSON.stringify([feeCategoryId, paidMonth || null]);
+}
+
 /** Consume each category/month payment once, in the order fees are presented. */
-export function createFeePaymentAllocator(payments: Obligation[]) {
-  const paymentKey = (feeCategoryId: string, paidMonth: string | null) => JSON.stringify([feeCategoryId, paidMonth || null]);
+export function createFeePaymentAllocator(payments: FeeObligation[]) {
   const paidByAllocation = new Map<string, number>();
   for (const payment of payments) {
-    const key = paymentKey(payment.feeCategoryId, payment.paidMonth);
-    paidByAllocation.set(key, (paidByAllocation.get(key) ?? 0) + payment.amount);
+    const key = feeAllocationKey(payment.feeCategoryId, payment.paidMonth);
+    paidByAllocation.set(key, (paidByAllocation.get(key) ?? 0) + Math.round(payment.amount * 100));
   }
   return (feeCategoryId: string, paidMonth: string | null, amount: number) => {
-    const key = paymentKey(feeCategoryId, paidMonth);
+    const key = feeAllocationKey(feeCategoryId, paidMonth);
     const available = paidByAllocation.get(key) ?? 0;
-    const applied = Math.min(Math.round(available), amount);
+    const applied = Math.min(available, Math.round(amount * 100));
     paidByAllocation.set(key, Math.max(0, available - applied));
-    return applied;
+    return applied / 100;
   };
 }
 
-export function summarizeObligations(obligations: Obligation[], payments: Obligation[], monthIndex: number) {
+export function summarizeObligations(obligations: FeeObligation[], payments: FeeObligation[], monthIndex: number) {
   const allocate = createFeePaymentAllocator(payments);
 
   let expected = 0;

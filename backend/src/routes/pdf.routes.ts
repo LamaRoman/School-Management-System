@@ -1,14 +1,9 @@
 import { Router } from "express";
 import prisma from "../utils/prisma";
-import { authenticate, authorize, getSchoolId } from "../middleware/auth";
+import { authenticate, authorize, getSchoolId, isRetiredLoginRole } from "../middleware/auth";
 import { AppError } from "../middleware/errorHandler";
 import { verifyStudent, verifySection } from "../utils/schoolScope";
 import { verifyStudentAccess, verifySectionTeacherAccess } from "../utils/studentAccess";
-import {
-  isSectionPublished,
-  pendingTermsForAnnual,
-  isGatedRole,
-} from "../services/resultStatus.service";
 import {
   generatePdf,
   buildReportCardHtml,
@@ -30,6 +25,7 @@ async function getColumnSettings(schoolId: string): Promise<ReportCardColumnSett
   });
   if (!settings) return defaultColumnSettings;
   return {
+    design: settings.design === "DESIGN_2" ? "DESIGN_2" : "DESIGN_1",
     showTheoryPrac: settings.showTheoryPrac,
     showGrade: settings.showGrade,
     showGpa: settings.showGpa,
@@ -42,40 +38,39 @@ async function getColumnSettings(schoolId: string): Promise<ReportCardColumnSett
   };
 }
 
-// Helper: fetch observations for a student + exam — both queries in one round, filtered
-// through the student's grade so they need not wait for the report to know the grade.
-async function getObservations(studentId: string, examTypeId: string): Promise<any[] | null> {
+type ReportObservation = { categoryName: string; grade: string };
+
+function recordedObservations(
+  categories: { id: string; name: string }[],
+  grades?: ReadonlyMap<string, string>,
+): ReportObservation[] {
+  return categories.flatMap(category => {
+    const grade = grades?.get(category.id)?.trim();
+    return grade ? [{ categoryName: category.name, grade }] : [];
+  });
+}
+
+async function getObservations(studentId: string, examTypeId: string): Promise<ReportObservation[]> {
   const ofStudentsGrade = { isActive: true, grade: { sections: { some: { students: { some: { id: studentId } } } } } };
   const [categories, results] = await Promise.all([
     prisma.observationCategory.findMany({ where: ofStudentsGrade, orderBy: { displayOrder: "asc" } }),
     prisma.observationResult.findMany({ where: { studentId, examTypeId, category: ofStudentsGrade } }),
   ]);
-  if (categories.length === 0) return null;
-  return categories.map((cat) => {
-    const result = results.find((r) => r.categoryId === cat.id);
-    return { categoryName: cat.name, grade: result?.grade || "—" };
-  });
+  return recordedObservations(categories, new Map(results.map(result => [result.categoryId, result.grade])));
 }
 
-/**
- * The same thing for a whole class in two queries instead of two per student.
- *
- * The categories are a property of the grade, so they are identical for every student
- * in the batch; only the results differ. Returns a Map so the caller can index by
- * studentId, and `null` for the whole batch when the grade has no categories — the
- * same signal the single-student version gives.
- */
+// Fetch a class's categories and ratings together, then match them per student.
 async function getObservationsBatch(
   studentIds: string[],
   examTypeId: string,
   gradeId: string
-): Promise<Map<string, any[] | null>> {
+): Promise<Map<string, ReportObservation[]>> {
   const categories = await prisma.observationCategory.findMany({
     where: { gradeId, isActive: true },
     orderBy: { displayOrder: "asc" },
   });
   if (categories.length === 0) {
-    return new Map(studentIds.map((id) => [id, null]));
+    return new Map();
   }
 
   const results = await prisma.observationResult.findMany({
@@ -99,10 +94,7 @@ async function getObservationsBatch(
   return new Map(
     studentIds.map((id) => [
       id,
-      categories.map((cat) => ({
-        categoryName: cat.name,
-        grade: byStudent.get(id)?.get(cat.id) || "—",
-      })),
+      recordedObservations(categories, byStudent.get(id)),
     ])
   );
 }
@@ -113,14 +105,11 @@ async function getObservationsBatch(
 // POST /api/pdf/link { path: "/pdf/term/<student>/<exam>?mode=color" } -> { url, expiresInSeconds }
 // The caller must already be allowed to read that PDF; we check the same school/ownership
 // rules up front so a refusal reaches the app as a normal error instead of a browser page.
-router.post("/link", authenticate, authorize("ADMIN", "TEACHER", "STUDENT", "PARENT"), async (req, res) => {
+router.post("/link", authenticate, authorize("ADMIN", "TEACHER"), async (req, res) => {
   const schoolId = getSchoolId(req);
   const { route, mode } = parsePdfPath(req.body?.path);
   const [, kind, id1] = route.match(/^\/(term|final|class\/term|class\/final)\/([^/]+)\//)!;
   if (kind.startsWith("class")) {
-    if (req.user!.role !== "ADMIN" && req.user!.role !== "TEACHER") {
-      throw new AppError("You do not have permission to perform this action", 403);
-    }
     await verifySection(id1, schoolId);
     if (req.user!.role === "TEACHER") await verifySectionTeacherAccess(req.user!.userId, id1);
   } else {
@@ -140,7 +129,7 @@ router.get("/dl/:token", async (req, res, next) => {
     where: { id: userId },
     select: { id: true, email: true, role: true, schoolId: true, isActive: true },
   });
-  if (!user || !user.isActive) throw new AppError("This download link is no longer valid.", 401);
+  if (!user || !user.isActive || isRetiredLoginRole(user.role)) throw new AppError("This download link is no longer valid.", 401);
 
   delete (req as any).cookies?.zs_access_token; // the link's user, not whoever else is signed in in this browser
   req.headers.authorization = `Bearer ${mintShortAccessToken(user)}`;
@@ -161,26 +150,11 @@ function sendPreview(res: import("express").Response, html: string, paperSize: s
 }
 
 // GET /api/pdf/term/:studentId/:examTypeId?mode=color|bw[&format=html]
-router.get("/term/:studentId/:examTypeId", authenticate, authorize("ADMIN", "TEACHER", "STUDENT", "PARENT"), async (req, res) => {
+router.get("/term/:studentId/:examTypeId", authenticate, authorize("ADMIN", "TEACHER"), async (req, res) => {
   const schoolId = getSchoolId(req);
   const { studentId, examTypeId } = req.params;
-  await Promise.all([
-    verifyStudent(studentId, schoolId),
-    verifyStudentAccess(req.user!.userId, req.user!.role, studentId),
-  ]);
-
-  // The portal's pending state (W1e) would be worth nothing if the PDF for the
-  // same exam were one URL away. Gated for the same roles and on the same
-  // condition as report.routes.ts.
-  if (isGatedRole(req.user!.role)) {
-    const student = await prisma.student.findUniqueOrThrow({
-      where: { id: studentId },
-      select: { sectionId: true },
-    });
-    if (!(await isSectionPublished(student.sectionId, examTypeId))) {
-      throw new AppError("These results have not been published yet", 403);
-    }
-  }
+  await verifyStudent(studentId, schoolId);
+  await verifyStudentAccess(req.user!.userId, req.user!.role, studentId);
 
   const mode = (req.query.mode as string) === "bw" ? "bw" : "color";
 
@@ -206,27 +180,11 @@ router.get("/term/:studentId/:examTypeId", authenticate, authorize("ADMIN", "TEA
 });
 
 // GET /api/pdf/final/:studentId/:academicYearId?mode=color|bw[&format=html]
-router.get("/final/:studentId/:academicYearId", authenticate, authorize("ADMIN", "TEACHER", "STUDENT", "PARENT"), async (req, res) => {
+router.get("/final/:studentId/:academicYearId", authenticate, authorize("ADMIN", "TEACHER"), async (req, res) => {
   const schoolId = getSchoolId(req);
   const { studentId, academicYearId } = req.params;
-  await Promise.all([
-    verifyStudent(studentId, schoolId),
-    verifyStudentAccess(req.user!.userId, req.user!.role, studentId),
-  ]);
-
-  if (isGatedRole(req.user!.role)) {
-    const student = await prisma.student.findUniqueOrThrow({
-      where: { id: studentId },
-      select: { sectionId: true, section: { select: { gradeId: true } } },
-    });
-    const pendingTerms = await pendingTermsForAnnual(student.sectionId, student.section.gradeId);
-    if (pendingTerms.length > 0) {
-      throw new AppError(
-        `The final result is published once every term is out. Still pending: ${pendingTerms.join(", ")}.`,
-        403
-      );
-    }
-  }
+  await verifyStudent(studentId, schoolId);
+  await verifyStudentAccess(req.user!.userId, req.user!.role, studentId);
 
   const mode = (req.query.mode as string) === "bw" ? "bw" : "color";
 

@@ -1,4 +1,6 @@
 import { Router } from "express";
+import { Prisma } from "@prisma/client";
+import { receiptStudentDetails, receiptStudentSelect } from "../services/feeReceiptSnapshot.service";
 import prisma from "../utils/prisma";
 import { authenticate, authorize, getSchoolId } from "../middleware/auth";
 import { buildExamMonthMap, feeObligations, groupByKey, nepaliMonths, summarizeObligations } from "../services/feeObligations.service";
@@ -9,6 +11,7 @@ import { verifyAcademicYear } from "../utils/schoolScope";
 const router = Router();
 
 const ADMIN_OR_ACCOUNTANT = authorize("ADMIN", "ACCOUNTANT");
+const issuedPayments: Prisma.FeePaymentWhereInput = { OR: [{ deletedAt: null }, { correctionDate: { not: null } }] };
 
 
 // Cash metrics follow the payment date and include receipts against older fee obligations.
@@ -18,35 +21,46 @@ router.get("/dashboard-collections", authenticate, ADMIN_OR_ACCOUNTANT, async (r
   const dates = Array.from({ length: 7 }, (_, index) => addDaysBS(today, index - 6));
   const yesterday = dates[5];
   const currentYear = today.slice(0, 4);
-  const where = { academicYear: { schoolId }, deletedAt: null };
-  const [grouped, dailyPayments] = await Promise.all([
+  const school = { academicYear: { schoolId } };
+  const [receipts, dailyPayments, corrections] = await Promise.all([
     prisma.feePayment.groupBy({
       by: ["paymentDate", "paymentMethod"],
       where: {
-        ...where,
-        OR: [
+        ...school, ...issuedPayments,
+        AND: [{ OR: [
           { paymentDate: { startsWith: currentYear } },
           { paymentDate: { in: dates.flatMap(receiptDateVariants) } },
-        ],
+        ] }],
       },
       _sum: { amount: true },
     }),
     prisma.feePayment.findMany({
-      where: { ...where, paymentDate: { in: [today, yesterday].flatMap(receiptDateVariants) } },
+      where: { ...school, ...issuedPayments, paymentDate: { in: [today, yesterday].flatMap(receiptDateVariants) } },
       select: { id: true, receiptNumber: true, paymentDate: true },
     }),
+    prisma.feePayment.groupBy({
+      by: ["correctionDate", "paymentMethod"],
+      where: { ...school, OR: [
+        { correctionDate: { startsWith: currentYear } },
+        { correctionDate: { in: dates } },
+      ] },
+      _sum: { amount: true },
+    }),
   ]);
+  const grouped = [
+    ...receipts.map(row => ({ date: normalizeReceiptDate(row.paymentDate), method: row.paymentMethod, amount: row._sum.amount ?? 0 })),
+    ...corrections.map(row => ({ date: row.correctionDate!, method: row.paymentMethod, amount: -(row._sum.amount ?? 0) })),
+  ];
 
   const totalsByDate = new Map<string, number>();
   const methodsByMonth = new Map<string, Record<string, number>>();
   const methodsByYear: Record<string, number> = Object.create(null);
   const methodsToday: Record<string, number> = Object.create(null);
   for (const row of grouped) {
-    const date = normalizeReceiptDate(row.paymentDate);
+    const { date, amount } = row;
     if (!/^\d{4}\/\d{2}\/\d{2}$/.test(date) || date > today) continue;
-    const amount = row._sum.amount ?? 0;
     totalsByDate.set(date, (totalsByDate.get(date) ?? 0) + amount);
-    const method = row.paymentMethod?.trim() || "Cash";
+    const method = row.method?.trim() || "Cash";
     if (date === today) methodsToday[method] = (methodsToday[method] ?? 0) + amount;
     if (date.slice(0, 4) === currentYear) {
       const month = date.slice(0, 7);
@@ -83,28 +97,28 @@ router.get("/daily-cashbook", authenticate, ADMIN_OR_ACCOUNTANT, async (req, res
     return res.status(400).json({ error: "date and academicYearId are required" });
   }
 
-  const dateStr = String(date);
+  const dateStr = normalizeReceiptDate(String(date));
   const yearId = String(academicYearId);
   if (academicYearId) await verifyAcademicYear(yearId, schoolId);
 
-  // Get all payments for this date
-  const payments = await prisma.feePayment.findMany({
+  const activity = await prisma.feePayment.findMany({
     where: {
-      paymentDate: { in: receiptDateVariants(dateStr) },
-      ...(academicYearId ? { academicYearId: yearId } : { academicYear: { schoolId } }),
-      deletedAt: null,
+      academicYear: { schoolId },
+      ...(academicYearId ? { academicYearId: yearId } : {}),
+      OR: [
+        { ...issuedPayments, paymentDate: { in: receiptDateVariants(dateStr) } },
+        { correctionDate: dateStr },
+      ],
     },
-    include: {
-      student: {
-        select: {
-          id: true, name: true, rollNo: true,
-          section: { select: { name: true, grade: { select: { name: true } } } },
-        },
-      },
-      feeCategory: { select: { id: true, name: true } },
-    },
-    orderBy: { createdAt: "asc" },
+    include: { student: { select: receiptStudentSelect }, feeCategory: { select: { name: true } } },
+    orderBy: [{ createdAt: "asc" }, { id: "asc" }],
   });
+  const payments = activity.filter(p => normalizeReceiptDate(p.paymentDate) === dateStr && (!p.deletedAt || p.correctionDate));
+  const corrections = activity.filter(p => p.correctionDate === dateStr).map(p => ({
+    id: p.id, receiptNumber: p.receiptNumber || "—", studentName: receiptStudentDetails(p).name,
+    category: p.receiptCategoryName ?? p.feeCategory.name, paidMonth: p.paidMonth,
+    paymentMethod: p.paymentMethod, amount: p.amount,
+  }));
 
   // Group by receipt number
   const receiptMap = new Map<string, {
@@ -121,12 +135,13 @@ router.get("/daily-cashbook", authenticate, ADMIN_OR_ACCOUNTANT, async (req, res
   for (const p of payments) {
     const key = p.receiptNumber || p.id;
     if (!receiptMap.has(key)) {
+      const student = receiptStudentDetails(p);
       receiptMap.set(key, {
         receiptNumber: p.receiptNumber || "—",
-        studentName: p.student.name,
-        className: p.student.section?.grade?.name || "",
-        section: p.student.section?.name || "",
-        rollNo: p.student.rollNo,
+        studentName: student.name,
+        className: student.className,
+        section: student.section,
+        rollNo: student.rollNo,
         paymentMethod: p.paymentMethod,
         items: [],
         total: 0,
@@ -134,7 +149,7 @@ router.get("/daily-cashbook", authenticate, ADMIN_OR_ACCOUNTANT, async (req, res
     }
     const entry = receiptMap.get(key)!;
     entry.items.push({
-      category: p.feeCategory.name,
+      category: p.receiptCategoryName ?? p.feeCategory.name,
       amount: p.amount,
       paidMonth: p.paidMonth,
     });
@@ -143,29 +158,31 @@ router.get("/daily-cashbook", authenticate, ADMIN_OR_ACCOUNTANT, async (req, res
 
   const receipts = Array.from(receiptMap.values());
 
-  // Summary by category
-  const categorySummary: Record<string, number> = {};
-  for (const p of payments) {
-    const cat = p.feeCategory.name;
-    categorySummary[cat] = (categorySummary[cat] || 0) + p.amount;
+  const categorySummary = new Map<string, number>();
+  const methodSummary = new Map<string, number>();
+  const movements = [
+    ...payments.map(p => ({ category: p.receiptCategoryName ?? p.feeCategory.name, paymentMethod: p.paymentMethod, amount: p.amount })),
+    ...corrections.map(p => ({ ...p, amount: -p.amount })),
+  ];
+  for (const { category, paymentMethod, amount } of movements) {
+    const method = paymentMethod || "Cash";
+    categorySummary.set(category, (categorySummary.get(category) ?? 0) + amount);
+    methodSummary.set(method, (methodSummary.get(method) ?? 0) + amount);
   }
 
-  // Summary by method
-  const methodSummary: Record<string, number> = {};
-  for (const p of payments) {
-    const method = p.paymentMethod || "Cash";
-    methodSummary[method] = (methodSummary[method] || 0) + p.amount;
-  }
-
-  const grandTotal = payments.reduce((s, p) => s + p.amount, 0);
+  const grossTotal = payments.reduce((sum, p) => sum + p.amount, 0);
+  const correctionTotal = corrections.reduce((sum, p) => sum + p.amount, 0);
 
   res.json({
     data: {
       date: dateStr,
       receipts,
-      categorySummary: Object.entries(categorySummary).map(([name, amount]) => ({ name, amount })),
-      methodSummary: Object.entries(methodSummary).map(([method, amount]) => ({ method, amount })),
-      grandTotal,
+      corrections,
+      categorySummary: [...categorySummary].map(([name, amount]) => ({ name, amount })),
+      methodSummary: [...methodSummary].map(([method, amount]) => ({ method, amount })),
+      grossTotal,
+      correctionTotal,
+      grandTotal: grossTotal - correctionTotal,
       totalReceipts: receipts.length,
     },
   });
@@ -184,7 +201,7 @@ router.get("/payment-history", authenticate, ADMIN_OR_ACCOUNTANT, async (req, re
 
   const where: any = {
     ...(academicYearId ? { academicYearId: String(academicYearId) } : { academicYear: { schoolId } }),
-    deletedAt: null,
+    ...(dashboard === "true" ? {} : { deletedAt: null }),
   };
 
   // Date range filter
@@ -238,15 +255,11 @@ router.get("/payment-history", authenticate, ADMIN_OR_ACCOUNTANT, async (req, re
       where: receiptHeaders ? {
         academicYear: { schoolId },
         ...(academicYearId ? { academicYearId: String(academicYearId) } : {}),
-        deletedAt: null,
         receiptNumber: { in: receiptHeaders.slice(0, pageSize).flatMap(({ receiptNumber }) => receiptNumber ?? []) },
       } : where,
       include: {
         student: {
-          select: {
-            id: true, name: true, rollNo: true,
-            section: { select: { name: true, grade: { select: { name: true } } } },
-          },
+          select: receiptStudentSelect,
         },
         feeCategory: { select: { id: true, name: true } },
       },
@@ -258,20 +271,24 @@ router.get("/payment-history", authenticate, ADMIN_OR_ACCOUNTANT, async (req, re
 
   res.json({
     data: {
-      payments: payments.map((p) => ({
-        id: p.id,
-        receiptNumber: p.receiptNumber || "—",
-        studentName: p.student.name,
-        className: p.student.section?.grade?.name || "",
-        section: p.student.section?.name || "",
-        rollNo: p.student.rollNo,
-        category: p.feeCategory.name,
-        amount: p.amount,
-        paidMonth: p.paidMonth,
-        paymentDate: p.paymentDate,
-        createdAt: p.createdAt,
-        paymentMethod: p.paymentMethod || "Cash",
-      })),
+      payments: payments.map((p) => {
+        const student = receiptStudentDetails(p);
+        return {
+          id: p.id,
+          receiptNumber: p.receiptNumber || "—",
+          studentName: student.name,
+          className: student.className,
+          section: student.section,
+          rollNo: student.rollNo,
+          category: p.receiptCategoryName ?? p.feeCategory.name,
+          corrected: p.deletedAt !== null,
+          amount: p.amount,
+          paidMonth: p.paidMonth,
+          paymentDate: p.paymentDate,
+          createdAt: p.createdAt,
+          paymentMethod: p.paymentMethod || "Cash",
+        };
+      }),
       total,
       page: pageNum,
       pages: Math.ceil(total / pageSize),
@@ -484,14 +501,17 @@ router.get("/monthly-summary", authenticate, ADMIN_OR_ACCOUNTANT, async (req, re
     monthlyData[m] = { collected: 0, receipts: new Set() };
   }
 
+  const fixedFees = { expected: 0, collected: 0, receipts: new Set<string>() };
+
   // Group by category
   const categoryData: Record<string, number> = {};
 
   for (const p of payments) {
     const m = p.paidMonth || "Other";
-    if (monthlyData[m]) {
-      monthlyData[m].collected += p.amount;
-      if (p.receiptNumber) monthlyData[m].receipts.add(p.receiptNumber);
+    const bucket = p.paidMonth ? monthlyData[m] : fixedFees;
+    if (bucket) {
+      bucket.collected += p.amount;
+      bucket.receipts.add(p.receiptNumber ?? p.id);
     }
 
     const cat = p.feeCategory.name;
@@ -511,7 +531,7 @@ router.get("/monthly-summary", authenticate, ADMIN_OR_ACCOUNTANT, async (req, re
           },
         },
       },
-      feeStructures: { where: { academicYearId: yearId, frequency: { in: ["MONTHLY", "PER_EXAM"] } } },
+      feeStructures: { where: { academicYearId: yearId } },
     },
   });
 
@@ -519,7 +539,7 @@ router.get("/monthly-summary", authenticate, ADMIN_OR_ACCOUNTANT, async (req, re
   const studentScope = { studentId: { in: allStudentIds }, academicYearId: yearId };
   const [overrides, assignments, routines] = await Promise.all([
     prisma.studentFeeOverride.findMany({ where: studentScope }),
-    prisma.studentFeeAssignment.findMany({ where: { ...studentScope, frequency: "MONTHLY" } }),
+    prisma.studentFeeAssignment.findMany({ where: studentScope }),
     prisma.examRoutine.findMany({
       where: { gradeId: { in: grades.map(grade => grade.id) } },
       select: { gradeId: true, examTypeId: true, examDate: true },
@@ -540,6 +560,7 @@ router.get("/monthly-summary", authenticate, ADMIN_OR_ACCOUNTANT, async (req, re
         );
         for (const { paidMonth, amount } of obligations) {
           if (paidMonth) expectedByMonth.set(paidMonth, (expectedByMonth.get(paidMonth) ?? 0) + amount);
+          else fixedFees.expected += amount;
         }
       }
     }
@@ -556,8 +577,9 @@ router.get("/monthly-summary", authenticate, ADMIN_OR_ACCOUNTANT, async (req, re
         expected: expectedByMonth.get(m) ?? 0,
       })),
       byCategory: Object.entries(categoryData).map(([name, amount]) => ({ name, amount })),
+      fixedFees: { expected: fixedFees.expected, collected: fixedFees.collected, receiptCount: fixedFees.receipts.size },
       totalCollected,
-      totalExpected: [...expectedByMonth.values()].reduce((sum, amount) => sum + amount, 0),
+      totalExpected: [...expectedByMonth.values()].reduce((sum, amount) => sum + amount, fixedFees.expected),
       studentCount: allStudentIds.length,
     },
   });

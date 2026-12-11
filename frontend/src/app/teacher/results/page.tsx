@@ -24,7 +24,6 @@ interface StatusData {
   status: "DRAFT" | "READY" | "PUBLISHED";
   markedReadyAt: string | null;
   markedReadyBy: string | null;
-  publishedAt: string | null;
   completeness: {
     totalStudents: number;
     totalSubjects: number;
@@ -73,7 +72,7 @@ export default function TeacherResultsPage() {
         sectionId: selectedSection.sectionId,
         examTypeId: selectedExam,
       });
-      toast.success(path === "ready" ? "Marked complete — sent to admin for publishing" : "Re-opened for entry");
+      toast.success(path === "ready" ? "Marks entry marked complete" : "Re-opened for entry");
       loadStatus();
     } catch (err: any) {
       toast.error(err.message);
@@ -101,7 +100,7 @@ export default function TeacherResultsPage() {
     <div className="max-w-5xl mx-auto p-4 sm:p-6">
       <h1 className="text-2xl font-display font-bold text-primary mb-1">Results</h1>
       <p className="text-sm text-gray-500 mb-6">
-        Mark an exam complete when marks entry is done. An admin publishes it to parents and students.
+        Check for missing marks and mark entry complete when ready.
       </p>
 
       <div className="flex flex-wrap gap-2 mb-4">
@@ -131,7 +130,7 @@ export default function TeacherResultsPage() {
               <div>
                 <div className="flex items-center gap-2 mb-1">
                   {data.status === "PUBLISHED" ? (
-                    <><CheckCircle2 size={18} className="text-emerald-600" /><span className="font-display font-bold text-emerald-700">Published</span></>
+                    <><CheckCircle2 size={18} className="text-emerald-600" /><span className="font-display font-bold text-emerald-700">Complete</span></>
                   ) : data.status === "READY" ? (
                     <><Clock size={18} className="text-blue-600" /><span className="font-display font-bold text-blue-700">Marked complete</span></>
                   ) : (
@@ -140,10 +139,10 @@ export default function TeacherResultsPage() {
                 </div>
                 <p className="text-xs text-gray-500">
                   {data.status === "PUBLISHED"
-                    ? "Parents and students can see these results."
+                    ? "Marks entry is complete."
                     : data.status === "READY"
-                      ? `Marked complete${data.markedReadyBy ? ` by ${data.markedReadyBy}` : ""}. Waiting for an admin to publish — families cannot see these yet.`
-                      : "Families see a “not published yet” message until an admin publishes."}
+                      ? `Marked complete${data.markedReadyBy ? ` by ${data.markedReadyBy}` : ""}.`
+                      : "Enter the remaining marks and mark this section complete when ready."}
                 </p>
               </div>
 

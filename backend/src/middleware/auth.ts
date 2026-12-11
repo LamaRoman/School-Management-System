@@ -4,6 +4,10 @@ import { UserRole } from "@prisma/client";
 import { AppError } from "./errorHandler";
 import prisma from "../utils/prisma";
 
+export function isRetiredLoginRole(role: UserRole): boolean {
+  return role === "STUDENT" || role === "PARENT";
+}
+
 export interface AuthPayload {
   userId: string;
   email: string;
@@ -120,6 +124,8 @@ export async function authenticate(req: Request, _res: Response, next: NextFunct
     const payload = jwt.verify(token, process.env.JWT_SECRET!, {
       algorithms: ["HS256"],
     }) as AuthPayload;
+
+    if (isRetiredLoginRole(payload.role)) throw new AppError("Account has been deactivated", 401);
 
     // Check if this token has been revoked (user logged out)
     if (payload.jti) {

@@ -5,8 +5,7 @@ import { tokenStore } from '../api/tokenStore';
 interface User {
   id: string;
   email: string;
-  role: 'ADMIN' | 'TEACHER' | 'STUDENT' | 'PARENT' | 'ACCOUNTANT';
-  student?: { id: string; name: string } | null;
+  role: 'ADMIN' | 'TEACHER' | 'ACCOUNTANT';
   teacher?: { id: string; name: string } | null;
 }
 

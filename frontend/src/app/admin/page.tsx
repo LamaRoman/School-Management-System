@@ -1,14 +1,14 @@
 "use client";
 import { useState, useEffect, useRef } from "react";
-import { api } from "@/lib/api";
+import useSWR from "swr";
 import { getTodayBS, getCurrentBSMonthName, formatBSDateLong } from "@/lib/bsDate";
 import Link from "next/link";
 import {
-  Users, GraduationCap, TrendingUp,
+  Users, TrendingUp,
   Award, CalendarCheck,
   UserCheck, X, ChevronRight,
   ChevronDown, ChevronUp,
-  Receipt, Megaphone,
+  ClipboardList, FileText, UserPlus,
   LayoutGrid, CalendarDays,
 } from "lucide-react";
 
@@ -18,6 +18,8 @@ interface Analytics {
     totalTeachers: number;
     todayPresent: number;
     todayAbsent: number;
+    pendingSections: { sectionId: string; sectionName: string; gradeName: string; studentCount: number; marked: number }[];
+    pendingAdmissions: number;
     // Is today a weekly day off / holiday? (null if the server couldn't tell)
     todayStatus?: { closed: boolean; reasons: { kind: string; title: string }[] } | null;
     overallAttendanceRate: number;
@@ -66,6 +68,8 @@ function CollapsibleList({ children, limit = 3 }: { children: React.ReactNode[];
       {items}
       {hasMore && (
         <button
+          type="button"
+          aria-expanded={expanded}
           onClick={() => setExpanded(!expanded)}
           className="flex items-center gap-1 text-xs text-primary hover:text-primary-dark font-medium mt-2 transition-colors"
         >
@@ -101,36 +105,22 @@ function MiniBar({ label, value, max = 100, color }: { label: string; value: num
 // ─── Dashboard ────────────────────────────────────────────────────────────────
 
 export default function AdminDashboard() {
-  const [school, setSchool] = useState<any>(null);
-  const [analytics, setAnalytics] = useState<Analytics | null>(null);
-  const [upcomingEvents, setUpcomingEvents] = useState<UpcomingEvent[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [activeTab, setActiveTab] = useState<"attendance" | "academics">("attendance");
-
-  // Absent panel
-  const [panelOpen, setPanelOpen] = useState(false);
-  const [absentGroups, setAbsentGroups] = useState<AbsentGroup[]>([]);
-  const [absentLoading, setAbsentLoading] = useState(false);
-  const panelRef = useRef<HTMLDivElement>(null);
-
   const todayBS = getTodayBS();
   const monthName = getCurrentBSMonthName();
-
-  useEffect(() => {
-    (async () => {
-      try {
-        const [schoolData, analyticsData, eventsData] = await Promise.all([
-          api.get<any>("/school"),
-          api.get<Analytics>(`/analytics/dashboard?todayBS=${encodeURIComponent(todayBS)}`),
-          api.get<UpcomingEvent[]>(`/calendar-events?from=${encodeURIComponent(todayBS)}&limit=5`).catch(() => []),
-        ]);
-        setSchool(schoolData);
-        setAnalytics(analyticsData);
-        setUpcomingEvents(eventsData ?? []);
-      } catch (err) { console.error(err); }
-      finally { setLoading(false); }
-    })();
-  }, []);
+  const { data: school } = useSWR<{ name: string; nameNp?: string }>("/school");
+  const { data: analytics, isLoading, error, mutate: reload } = useSWR<Analytics | null>(
+    `/analytics/dashboard?todayBS=${encodeURIComponent(todayBS)}`,
+    { revalidateOnFocus: true },
+  );
+  const { data: upcomingEvents = [], error: eventsError } = useSWR<UpcomingEvent[]>(
+    `/calendar-events?from=${encodeURIComponent(todayBS)}&limit=5`,
+  );
+  const [activeTab, setActiveTab] = useState<"attendance" | "academics">("attendance");
+  const [panelOpen, setPanelOpen] = useState(false);
+  const panelRef = useRef<HTMLDivElement>(null);
+  const { data: absentGroups = [], isLoading: absentLoading, error: absentError, mutate: reloadAbsences } = useSWR<AbsentGroup[]>(
+    panelOpen ? `/analytics/absent-students?date=${encodeURIComponent(todayBS)}` : null,
+  );
 
   useEffect(() => {
     if (!panelOpen) return;
@@ -146,23 +136,18 @@ export default function AdminDashboard() {
     return () => { document.body.style.overflow = ""; };
   }, [panelOpen]);
 
-  const openAbsentPanel = async () => {
-    setPanelOpen(true);
-    if (absentGroups.length > 0) return;
-    setAbsentLoading(true);
-    try {
-      const data = await api.get<AbsentGroup[]>(`/analytics/absent-students?date=${encodeURIComponent(todayBS)}`);
-      setAbsentGroups(data ?? []);
-    } catch { setAbsentGroups([]); }
-    finally { setAbsentLoading(false); }
-  };
-
-  if (loading) {
+  if (isLoading) {
     return (
       <div className="flex items-center justify-center py-20">
         <div className="animate-pulse text-primary font-display text-xl">Loading dashboard...</div>
       </div>
     );
+  }
+
+  if (error && !analytics) {
+    return <p role="alert" className="card p-5 text-sm text-red-700">
+      Could not load the dashboard. <button type="button" className="underline" onClick={() => void reload()}>Retry</button>
+    </p>;
   }
 
   if (!analytics) {
@@ -176,9 +161,8 @@ export default function AdminDashboard() {
 
   const s = analytics.summary;
   const totalToday = s.todayPresent + s.todayAbsent;
-  // A closed day nobody recorded: say "Closed" rather than a bare dash. If attendance was
-  // recorded anyway (a make-up day), the real counts are shown instead.
-  const closedToday = !!s.todayStatus?.closed && totalToday === 0;
+  const closedToday = !!s.todayStatus?.closed;
+  const pendingSections = s.pendingSections ?? [];
   const closedWhy = (s.todayStatus?.reasons ?? []).map((r) => r.title).join(", ");
 
   const activeClassAverages = analytics.classAverages.filter((c) => c.studentCount > 0);
@@ -203,7 +187,7 @@ export default function AdminDashboard() {
             <h2 className="font-display font-bold text-primary text-base">Absent Today</h2>
             <p className="text-xs text-gray-400 mt-0.5">{formatBSDateLong(todayBS)}</p>
           </div>
-          <button onClick={() => setPanelOpen(false)} className="w-8 h-8 flex items-center justify-center rounded-full hover:bg-gray-100 text-gray-400 hover:text-gray-700 transition-colors">
+          <button type="button" aria-label="Close absent students" onClick={() => setPanelOpen(false)} className="w-8 h-8 flex items-center justify-center rounded-full hover:bg-gray-100 text-gray-400 hover:text-gray-700 transition-colors">
             <X size={16} />
           </button>
         </div>
@@ -212,13 +196,17 @@ export default function AdminDashboard() {
             <div className="flex items-center justify-center py-16">
               <div className="animate-pulse text-sm text-gray-400">Loading...</div>
             </div>
+          ) : absentError && absentGroups.length === 0 ? (
+            <p role="alert" className="text-sm text-red-700">
+              Could not load absences. <button type="button" onClick={() => void reloadAbsences()} className="underline">Retry</button>
+            </p>
           ) : absentGroups.length === 0 ? (
             <div className="flex flex-col items-center justify-center py-16 text-center">
               <div className="w-14 h-14 rounded-full bg-emerald-50 flex items-center justify-center mb-3">
                 <UserCheck size={24} className="text-emerald-500" />
               </div>
               <p className="text-sm font-medium text-gray-700">No absences today</p>
-              <p className="text-xs text-gray-400 mt-1">All attendance marked present</p>
+              {pendingSections.length > 0 && <p className="text-xs text-slate-600 mt-1">Some sections still have attendance to record.</p>}
             </div>
           ) : (
             <div className="space-y-5">
@@ -281,13 +269,99 @@ export default function AdminDashboard() {
         </div>
       </div>
 
+      <section aria-labelledby="today-attendance" className="card p-4 sm:p-5 mb-4">
+        <div className="mb-4 flex flex-wrap items-baseline justify-between gap-2">
+          <h2 id="today-attendance" className="flex items-center gap-2 font-display text-lg font-bold text-primary">
+            <CalendarCheck size={18} aria-hidden /> Today’s Attendance
+          </h2>
+          {closedToday && <p className="rounded-lg bg-slate-100 px-2.5 py-1 text-xs font-medium text-slate-700">School closed{closedWhy && ` · ${closedWhy}`}</p>}
+        </div>
+        <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
+          <div className="rounded-xl bg-emerald-50 px-3 py-3">
+            <p className="text-xs font-medium text-emerald-800">Present</p>
+            <p className="mt-1 text-2xl font-bold text-emerald-800">{totalToday > 0 ? s.todayPresent : "—"}</p>
+          </div>
+          <div className="rounded-xl bg-red-50 px-3 py-3">
+            <p className="text-xs font-medium text-red-800">Absent</p>
+            {s.todayAbsent > 0 ? (
+              <button type="button" onClick={() => setPanelOpen(true)} aria-label={`View ${s.todayAbsent} absent students`}
+                className="mt-1 inline-flex items-center gap-2 text-2xl font-bold text-red-800 hover:underline">
+                {s.todayAbsent} <ChevronRight size={16} aria-hidden />
+              </button>
+            ) : <p className="mt-1 text-2xl font-bold text-red-800">{totalToday > 0 ? 0 : "—"}</p>}
+          </div>
+          <div className="col-span-2 rounded-xl bg-amber-50 px-3 py-3 sm:col-span-1">
+            <p className="text-xs font-medium text-amber-900">Sections Pending</p>
+            <p className="mt-1 text-2xl font-bold text-amber-900">{closedToday ? "—" : pendingSections.length}</p>
+          </div>
+        </div>
+
+        {pendingSections.length > 0 ? (
+          <div className="mt-4">
+            <h3 className="text-sm font-semibold text-primary">Sections with Attendance Pending</h3>
+            <div className="mt-1 divide-y divide-slate-100">
+              <CollapsibleList limit={4}>
+                {pendingSections.map(section => (
+                  <div key={section.sectionId} className="flex flex-wrap justify-between gap-x-3 gap-y-1 py-2 text-sm">
+                    <span className="font-medium text-primary">{section.gradeName} · Section {section.sectionName}</span>
+                    <span className="text-slate-600">{section.marked === 0 ? "Not started" : `${section.marked} of ${section.studentCount} marked`}</span>
+                  </div>
+                ))}
+              </CollapsibleList>
+            </div>
+          </div>
+        ) : (
+          <p className="mt-3 text-sm text-slate-600">
+            {closedToday ? "Regular attendance is not due today." : totalToday > 0 ? "All sections have recorded attendance." : "No attendance recorded today."}
+          </p>
+        )}
+      </section>
+
+      <div className="grid gap-4 mb-5 lg:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
+        <section className="card p-4 sm:p-5" aria-labelledby="pending-admissions">
+          <h2 id="pending-admissions" className="flex items-center gap-2 font-display text-base font-bold text-primary">
+            <UserPlus size={17} aria-hidden /> Pending Admissions
+          </h2>
+          <p className="mt-2 text-2xl font-bold text-primary">{s.pendingAdmissions}</p>
+          <Link href="/admin/admissions?status=PENDING" className="mt-2 inline-flex items-center gap-1 text-sm font-medium text-primary hover:underline">
+            View pending applications <ChevronRight size={14} aria-hidden />
+          </Link>
+        </section>
+
+        <section aria-labelledby="upcoming-events" className="card p-4 sm:p-5">
+          <div className="flex items-center justify-between mb-3">
+            <h2 id="upcoming-events" className="font-display font-bold text-primary text-sm flex items-center gap-2">
+              <CalendarDays size={15} /> Upcoming Events
+            </h2>
+            <Link href="/admin/calendar" className="flex items-center gap-1 text-xs text-primary hover:text-primary-dark font-medium">
+              View Calendar <ChevronRight size={12} />
+            </Link>
+          </div>
+          {eventsError && upcomingEvents.length === 0 ? (
+            <p className="text-sm text-slate-600">Calendar events are unavailable.</p>
+          ) : upcomingEvents.length === 0 ? (
+            <p className="text-sm text-gray-400">No upcoming events.</p>
+          ) : (
+            <div className="space-y-2">
+              {upcomingEvents.map((ev) => (
+                <div key={ev.id} className="flex items-center gap-3 text-sm">
+                  <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${eventTypeDot[ev.type] || eventTypeDot.OTHER}`} />
+                  <span className="text-gray-700 flex-1 min-w-0 truncate">{ev.title}</span>
+                  <span className="text-xs text-gray-400 shrink-0">{formatBSDateLong(ev.date)}{ev.endDate ? ` → ${formatBSDateLong(ev.endDate)}` : ""}</span>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+      </div>
+
       {/* ── Quick Actions ── */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-6">
         {[
           { href: "/admin/students", label: "Students", icon: Users, color: "bg-blue-50 text-blue-700" },
-          { href: "/admin/teachers", label: "Teachers", icon: GraduationCap, color: "bg-purple-50 text-purple-700" },
-          { href: "/accountant/fees", label: "Fee Overview", icon: Receipt, color: "bg-emerald-50 text-emerald-700" },
-          { href: "/admin/notices", label: "Notices", icon: Megaphone, color: "bg-amber-50 text-amber-700" },
+          { href: "/admin/admissions", label: "Admissions", icon: UserPlus, color: "bg-purple-50 text-purple-700" },
+          { href: "/admin/seating", label: "Exam Seating", icon: ClipboardList, color: "bg-amber-50 text-amber-700" },
+          { href: "/admin/report-reprint", label: "Report Cards", icon: FileText, color: "bg-emerald-50 text-emerald-700" },
         ].map((action) => (
           <Link
             key={action.href}
@@ -301,31 +375,6 @@ export default function AdminDashboard() {
             <ChevronRight size={14} className="text-gray-300 ml-auto shrink-0" />
           </Link>
         ))}
-      </div>
-
-      {/* ── Upcoming Events ── */}
-      <div className="card p-5 mb-6">
-        <div className="flex items-center justify-between mb-3">
-          <h3 className="font-display font-bold text-primary text-sm flex items-center gap-2">
-            <CalendarDays size={15} /> Upcoming Events
-          </h3>
-          <Link href="/admin/calendar" className="flex items-center gap-1 text-xs text-primary hover:text-primary-dark font-medium">
-            View Calendar <ChevronRight size={12} />
-          </Link>
-        </div>
-        {upcomingEvents.length === 0 ? (
-          <p className="text-sm text-gray-400">No upcoming events.</p>
-        ) : (
-          <div className="space-y-2">
-            {upcomingEvents.map((ev) => (
-              <div key={ev.id} className="flex items-center gap-3 text-sm">
-                <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${eventTypeDot[ev.type] || eventTypeDot.OTHER}`} />
-                <span className="text-gray-700 flex-1 min-w-0 truncate">{ev.title}</span>
-                <span className="text-xs text-gray-400 shrink-0">{formatBSDateLong(ev.date)}{ev.endDate ? ` → ${formatBSDateLong(ev.endDate)}` : ""}</span>
-              </div>
-            ))}
-          </div>
-        )}
       </div>
 
       {/* ── Tabbed Analytics ── */}
@@ -375,22 +424,6 @@ export default function AdminDashboard() {
                   </div>
                 </div>
                 <div className="text-xs text-gray-500 space-y-1">
-                  {closedToday && (
-                    <p className="font-semibold text-slate-700">Closed today{closedWhy ? ` — ${closedWhy}` : ""}</p>
-                  )}
-                  {!closedToday && (<>
-                  <p>Present today: <span className="font-semibold text-gray-700">{totalToday > 0 ? s.todayPresent : "—"}</span></p>
-                  <p>
-                    Absent today:{" "}
-                    {totalToday > 0 && s.todayAbsent > 0 ? (
-                      <button onClick={openAbsentPanel} className="font-semibold text-red-600 hover:text-red-700 hover:underline transition-colors">
-                        {s.todayAbsent} →
-                      </button>
-                    ) : (
-                      <span className="font-semibold text-gray-700">{totalToday > 0 ? s.todayAbsent : "—"}</span>
-                    )}
-                  </p>
-                  </>)}
                   <p>Total students: <span className="font-semibold text-gray-700">{s.totalStudents}</span></p>
                 </div>
               </div>

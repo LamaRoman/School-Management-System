@@ -15,7 +15,8 @@ export const stockVoucherTypes = {
 export const voucherTypes = { ...manualVoucherTypes, ...stockVoucherTypes };
 export type VoucherKind = keyof typeof voucherTypes;
 
-export function voucherNumber(voucher: { kind: VoucherKind; number: number }) {
+export function voucherReference(voucher: { kind: VoucherKind; number: number; feeReceiptNumber?: string | null }) {
+  if (voucher.feeReceiptNumber) return voucher.feeReceiptNumber;
   return `${voucherTypes[voucher.kind].prefix}-${String(voucher.number).padStart(6, "0")}`;
 }
 

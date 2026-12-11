@@ -19,10 +19,8 @@ export default function Home() {
       router.replace("/accountant");
     } else if (user.role === "TEACHER") {
       router.replace("/teacher/dashboard");
-    } else if (user.role === "PARENT") {
-      router.replace("/parent");
     } else {
-      router.replace("/student/report");
+      router.replace("/login");
     }
   }, [user, loading, router]);
 

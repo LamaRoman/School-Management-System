@@ -2,7 +2,7 @@ import { api } from "./api";
 
 // Fetches a report card PDF from /pdf/* and either prints it via a hidden iframe
 // or saves it, honouring the filename the server put in Content-Disposition.
-// Shared by the student, parent and teacher report screens.
+// Shared by the staff report screens.
 export async function openReportCardPdf(path: string, action: "print" | "download"): Promise<void> {
   // Phone/tablet browsers can't print a PDF held in a hidden iframe (iOS Safari
   // prints the host page, Android Chrome prints nothing). There, "print" opens

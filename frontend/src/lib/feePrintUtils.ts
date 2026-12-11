@@ -90,13 +90,19 @@ const invoiceSlipStyles = `
 
 // ─── RECEIPT ────────────────────────────────────────────
 
+export function escapePrintText(value: unknown) {
+  return String(value ?? "").replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;").replaceAll("'", "&#39;");
+}
+
 export function printReceipt(receipt: any) {
   const school = receipt.school || {};
   const student = receipt.student || {};
-  const phoneLine = school.phone ? ` • ${school.phone}` : "";
+  const phoneLine = school.phone ? ` • ${escapePrintText(school.phone)}` : "";
+  const corrections: { category: string; paidMonth: string | null; amount: number; date: string | null }[] = receipt.corrections ?? [];
 
   const html = `<!DOCTYPE html>
-<html><head><meta charset="utf-8"><title>Receipt ${receipt.receiptNumber}</title>
+<html><head><meta charset="utf-8"><title>Receipt ${escapePrintText(receipt.receiptNumber)}</title>
 <style>
   ${baseStyles}
   @page { size: auto; margin: 10mm; }
@@ -118,25 +124,27 @@ export function printReceipt(receipt: any) {
 </style></head><body>
 <div class="receipt">
   <div class="header">
-    <h1>${school.name || "School"}</h1>
-    <h2>${school.nameNp || ""}</h2>
-    <p>${school.address || ""}${phoneLine}</p>
+    <h1>${escapePrintText(school.name || "School")}</h1>
+    <h2>${escapePrintText(school.nameNp || "")}</h2>
+    <p>${escapePrintText(school.address || "")}${phoneLine}</p>
   </div>
   <div class="receipt-label">Fee Receipt</div>
-  <div class="receipt-no">${receipt.receiptNumber}</div>
+  <div class="receipt-no">${escapePrintText(receipt.receiptNumber)}</div>
   <div class="info-grid">
-    <div><span class="label">Student:</span> <b>${student.name}</b></div>
-    <div><span class="label">Class:</span> <b>${student.className} — ${student.section}</b></div>
-    <div><span class="label">Roll:</span> <b>${student.rollNo || "—"}</b></div>
-    <div><span class="label">Date:</span> <b>${receipt.paymentDate}</b></div>
-    <div><span class="label">Method:</span> <b>${receipt.paymentMethod || "Cash"}</b></div>
+    <div><span class="label">Student:</span> <b>${escapePrintText(student.name)}</b></div>
+    <div><span class="label">Class:</span> <b>${escapePrintText(student.className)} — ${escapePrintText(student.section)}</b></div>
+    <div><span class="label">Roll:</span> <b>${escapePrintText(student.rollNo || "—")}</b></div>
+    <div><span class="label">Date:</span> <b>${escapePrintText(receipt.paymentDate)}</b></div>
+    <div><span class="label">Method:</span> <b>${escapePrintText(receipt.paymentMethod || "Cash")}</b></div>
   </div>
   <table>
     <colgroup><col style="width:60%"><col style="width:20%"><col style="width:20%"></colgroup>
     <thead><tr><th>Description</th><th>Month</th><th class="text-right">Amount</th></tr></thead>
-    <tbody>${receipt.items.map((item: any) => `<tr><td>${item.category}</td><td class="muted">${item.paidMonth || "—"}</td><td class="text-right">Rs ${item.amount.toLocaleString()}</td></tr>`).join("")}</tbody>
+    <tbody>${receipt.items.map((item: any) => `<tr><td>${escapePrintText(item.category)}</td><td class="muted">${escapePrintText(item.paidMonth || "—")}</td><td class="text-right">Rs ${item.amount.toLocaleString()}</td></tr>`).join("")}</tbody>
     <tfoot><tr class="total-row"><td colspan="2" class="text-right">Total</td><td class="text-right">Rs ${receipt.totalAmount.toLocaleString()}</td></tr></tfoot>
   </table>
+  ${corrections.length ? `<p><strong>${corrections.length === receipt.items.length ? "Voided receipt" : "Partially corrected receipt"}</strong></p>
+  <ul>${corrections.map(entry => `<li>${escapePrintText(entry.category)}${entry.paidMonth ? ` (${escapePrintText(entry.paidMonth)})` : ""} · Rs ${entry.amount.toLocaleString()} reversed${entry.date ? ` on ${escapePrintText(entry.date)}` : ""}</li>`).join("")}</ul>` : ""}
   <div class="signatures">
     <div class="sig"><div class="sig-line"></div>Received By</div>
     <div class="sig"><div class="sig-line"></div>Accountant</div>

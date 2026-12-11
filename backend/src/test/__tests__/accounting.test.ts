@@ -34,8 +34,9 @@ async function starter(auth: string) {
   return request(app).post("/accounting/ledgers/starter").set("Authorization", auth).expect(201);
 }
 
-async function chart(auth: string) {
-  const response = await request(app).get("/accounting/ledgers").set("Authorization", auth).expect(200);
+async function chart(auth: string, asOf?: string) {
+  const response = await request(app).get("/accounting/ledgers").set("Authorization", auth)
+    .query(asOf ? { asOf } : {}).expect(200);
   return Object.fromEntries(response.body.data.map((ledger: { name: string }) => [ledger.name, ledger]));
 }
 
@@ -44,8 +45,8 @@ function post(auth: string, data: object) {
     .send({ postingDate: "2083/08/24", requestKey: randomUUID(), ...data });
 }
 
-it("posts an opening journal, an internet payment voucher and a petty cash contra voucher", async () => {
-  expect((await starter(accountant)).body.data.created).toBe(5);
+it("posts an opening balance, a bank expense, a petty cash transfer, and a printing expense", async () => {
+  expect((await starter(accountant)).body.data.created).toBe(6);
   expect((await starter(accountant)).body.data.created).toBe(0);
   await request(app).post("/accounting/ledgers").set("Authorization", accountant)
     .send({ code: "6200", name: "Office Rent", group: "INDIRECT_EXPENSES" }).expect(201);
@@ -80,15 +81,24 @@ it("posts an opening journal, an internet payment voucher and a petty cash contr
   expect(transfer.body.data.lines.map(({ ledger, debit, credit }) => [ledger.name, debit, credit]))
     .toEqual([["Petty Cash", "2000.1", "0"], ["Bank", "0", "2000.1"]]);
 
-  const final = await chart(accountant);
+  const stationery = ledgers["Printing & Stationery"];
+  const printing = await post(accountant, {
+    kind: "PAYMENT", narration: "Printing and stationery paid from petty cash",
+    fromLedgerId: pettyCash, toLedgerId: stationery.id, amount: "350.25",
+  }).expect(201);
+  expect(printing.body.data.lines.map(({ ledger, debit, credit }) => [ledger.name, debit, credit]))
+    .toEqual([["Printing & Stationery", "350.25", "0"], ["Petty Cash", "0", "350.25"]]);
+
+  const final = await chart(accountant, "2083/08/24");
   expect(final.Bank.balance).toBe("4499.90");
-  expect(final["Petty Cash"].balance).toBe("2000.10");
+  expect(final["Petty Cash"].balance).toBe("1649.85");
+  expect(final["Printing & Stationery"].balance).toBe("350.25");
   expect(final["Internet Expense"].balance).toBe("3500.00");
   expect(final["Opening Balance Equity"].balance).toBe("-10000.00");
 
   const list = await request(app).get("/accounting/journals").set("Authorization", accountant).expect(200);
   expect(list.body.data.journals.map(({ kind, number }) => [kind, number]))
-    .toEqual([["CONTRA", 3], ["PAYMENT", 2], ["JOURNAL", 1]]);
+    .toEqual([["PAYMENT", 4], ["CONTRA", 3], ["PAYMENT", 2], ["JOURNAL", 1]]);
   expect(list.body.data.journals[0].createdBy.email).toBe("accountant@accounting.test");
 });
 
@@ -157,6 +167,8 @@ it("shows the selected date's opening, running and closing bank balances", async
     .query({ date: "2083/08/24", ledgerId: bank.id }).expect(200);
   expect(statement.body.data).toMatchObject({ openingBalance: "1000.25", debit: "299.75", credit: "0.00", closingBalance: "1300.00" });
   expect(statement.body.data.entries.map(({ balance }) => balance)).toEqual(["1200.35", "1300.00"]);
+  expect((await chart(admin, "2083/08/24"))["Reporting Bank"].balance).toBe("1300.00");
+  expect((await chart(admin))["Reporting Bank"].balance).toBe("1350.00");
 });
 
 it("gives the School Admin accounting and stock oversight without financial write access", async () => {

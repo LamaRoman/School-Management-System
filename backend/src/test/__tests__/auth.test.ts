@@ -8,6 +8,8 @@
  */
 
 import request from "supertest";
+import { createHash, randomUUID } from "node:crypto";
+import jwt from "jsonwebtoken";
 import {
   app,
   prisma,
@@ -22,6 +24,7 @@ import {
 // before any route module is evaluated. Importing a route module first leaves its async
 // handlers unpatched, so a thrown AppError hangs the request instead of returning 401.
 import { REFRESH_GRACE_MS } from "../../routes/auth.routes";
+import { signPdfLink } from "../../services/pdfLink.service";
 import { cleanupExpiredAuthRecords } from "../../middleware/auth";
 
 beforeAll(async () => {
@@ -61,6 +64,35 @@ describe("POST /auth/login", () => {
     expect(res.body.data.user.email).toBe(userEmail);
     expect(res.body.data.user.role).toBe("ADMIN");
     expect(res.body.data.user.schoolId).toBe(schoolId);
+  });
+
+  it.each(["STUDENT", "PARENT"] as const)("refuses retired %s credentials and existing sessions", async role => {
+    const user = await createTestUser(schoolId, role, { isActive: true });
+    const token = jwt.sign(
+      { userId: user.id, email: user.email, schoolId, role: user.role }, process.env.JWT_SECRET!,
+      { algorithm: "HS256", expiresIn: "15m" },
+    );
+    const refreshToken = randomUUID();
+    await prisma.refreshToken.create({
+      data: { userId: user.id, tokenHash: createHash("sha256").update(refreshToken).digest("hex"), expiresAt: new Date(Date.now() + 60_000) },
+    });
+
+    await request(app).post("/auth/login").send({ email: user.email, password: userPassword }).expect(401);
+    await request(app).get("/auth/me").set("Authorization", authHeader(token)).expect(401);
+    await request(app).get("/auth/me").set("Cookie", `zs_access_token=${token}`).expect(401);
+    await request(app).post("/auth/refresh").send({ refreshToken }).expect(401);
+    const oldPdfLink = signPdfLink(user.id, "/term/legacy-student/legacy-exam", "color");
+    await request(app).get(`/pdf/dl/${oldPdfLink}`).expect(401);
+    expect(await prisma.refreshToken.count({ where: { userId: user.id } })).toBe(0);
+  });
+
+  it("removes the parent account and portal API routes", async () => {
+    const admin = (await loginAs(userEmail, userPassword)).token;
+    for (const route of ["/parents", "/parents/my-children", "/parents/child/student/fees", "/parents/child/student/attendance"]) {
+      await request(app).get(route).set("Authorization", authHeader(admin)).expect(404);
+    }
+    await request(app).post("/parents").set("Authorization", authHeader(admin))
+      .send({ email: "old-parent@example.com", password: userPassword }).expect(404);
   });
 
   it("should set HttpOnly cookies on login", async () => {

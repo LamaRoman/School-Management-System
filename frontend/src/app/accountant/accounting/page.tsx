@@ -4,8 +4,8 @@ import { useRef, useState, type FormEvent } from "react";
 import useSWR, { useSWRConfig } from "swr";
 import { InventoryWorkspace } from "./InventoryWorkspace";
 import { AccountingReports } from "./AccountingReports";
-import { formatBalance, formatMoney, manualVoucherTypes as types, voucherNumber, voucherTypes, type VoucherKind } from "./presentation";
-import { ArrowDownLeft, ArrowLeftRight, ArrowRight, ArrowUpRight, BookOpen, CalendarDays, FileText, LayoutGrid, Package, Plus, ShoppingBag, ShoppingCart, Trash2 } from "lucide-react";
+import { formatBalance, formatMoney, signedMoney, manualVoucherTypes as types, voucherReference, voucherTypes, type VoucherKind } from "./presentation";
+import { ArrowDownLeft, ArrowLeftRight, ArrowRight, ArrowUpRight, Banknote, BookOpen, CalendarDays, FileText, Landmark, LayoutGrid, Package, Plus, ShoppingBag, ShoppingCart, Trash2 } from "lucide-react";
 import BSDatePicker from "@/components/ui/BSDatePicker";
 import { api } from "@/lib/api";
 import { useAuth } from "@/hooks/useAuth";
@@ -48,6 +48,7 @@ interface Journal {
   number: number;
   kind: VoucherKind;
   postingDate: string;
+  feeReceiptNumber: string | null;
   narration: string;
   createdBy: { email: string };
   lines: { ledger: { id: string; code: string; name: string }; debit: string; credit: string }[];
@@ -65,7 +66,7 @@ const tabs = [
 ] as const;
 
 const quickActions = [
-  { label: "Record Expense", detail: "Pay a bill from cash or bank.", icon: ArrowUpRight, target: { view: "voucher", voucherKind: "PAYMENT" } },
+  { label: "Record Expense", detail: "Pay for printing, stationery, or another expense from cash, petty cash, or bank.", icon: ArrowUpRight, target: { view: "voucher", voucherKind: "PAYMENT" } },
   { label: "Record Money Received", detail: "Enter a cash or bank receipt.", icon: ArrowDownLeft, target: { view: "voucher", voucherKind: "RECEIPT" } },
   { label: "Transfer Funds", detail: "Move money between cash, bank, and petty cash.", icon: ArrowLeftRight, target: { view: "voucher", voucherKind: "CONTRA" } },
   { label: "Enter Purchase", detail: "Record a supplier invoice and receive stock.", icon: ShoppingCart, target: { view: "purchases", newInvoice: true } },
@@ -78,25 +79,73 @@ const oversightActions = [
   { label: "Stock", detail: "Review quantities and inventory value.", icon: Package, target: { view: "stock" } },
 ] as const satisfies ReadonlyArray<{ label: string; detail: string; icon: typeof ArrowRight; target: Navigation }>;
 
-function AccountingOverview({ onNavigate, readOnly }: { onNavigate: (navigation: Navigation) => void; readOnly: boolean }) {
+function CashAndBankBalances({ onStatement, onSetup, readOnly }: {
+  onStatement: (ledgerId: string) => void; onSetup: () => void; readOnly: boolean;
+}) {
+  const date = getTodayBS();
+  const result = useSWR<Ledger[]>(`/accounting/ledgers?asOf=${encodeURIComponent(date)}`, { dedupingInterval: 0 });
+  const accounts = result.data?.filter(isLiquid) ?? [];
+  return (
+    <section aria-labelledby="cash-and-bank" className="card p-4 sm:p-6">
+      <div className="mb-4 flex flex-wrap items-baseline justify-between gap-2">
+        <h2 id="cash-and-bank" className="text-lg font-bold text-primary">Cash &amp; Bank Balances</h2>
+        <p className="text-sm text-slate-600">Book balances as of {formatBSDateLong(date)}</p>
+      </div>
+      {result.error ? (
+        <p role="alert" className="text-sm text-red-700">Could not load balances. <button className="underline" onClick={() => void result.mutate()}>Retry</button></p>
+      ) : !result.data ? (
+        <p role="status" className="text-sm text-slate-600">Loading balances…</p>
+      ) : accounts.length ? (
+        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+          {accounts.map(account => {
+            const Icon = account.group === "BANK_ACCOUNTS" ? Landmark : Banknote;
+            return (
+              <button key={account.id} type="button" onClick={() => onStatement(account.id)}
+                className="group flex items-center gap-3 rounded-xl border border-slate-200 bg-slate-50 p-4 text-left transition-colors hover:border-blue-300 hover:bg-blue-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary">
+                <Icon size={20} aria-hidden className="box-content shrink-0 rounded-lg bg-white p-2.5 text-primary" />
+                <span className="min-w-0 flex-1">
+                  <span className="block text-sm font-semibold text-slate-700">{account.name}</span>
+                  <span className={`mt-1 block text-xl font-bold tabular-nums ${account.balance.startsWith("-") ? "text-red-700" : "text-primary"}`}>{signedMoney(account.balance)}</span>
+                </span>
+                <ArrowRight size={16} aria-hidden className="shrink-0 text-slate-500 group-hover:text-primary" />
+              </button>
+            );
+          })}
+        </div>
+      ) : (
+        <div className="flex flex-wrap items-center gap-3 text-sm text-slate-600">
+          <p>No cash or bank ledgers have been set up.</p>
+          {!readOnly && <button type="button" onClick={onSetup} className="btn-outline text-sm">Open Chart of Accounts</button>}
+        </div>
+      )}
+    </section>
+  );
+}
+
+function AccountingOverview({ onNavigate, onStatement, readOnly }: {
+  onNavigate: (navigation: Navigation) => void; onStatement: (ledgerId: string) => void; readOnly: boolean;
+}) {
   const actions = readOnly ? oversightActions : quickActions;
   return (
-    <section aria-labelledby="accounting-actions" className="card p-4 sm:p-6">
-      <h2 id="accounting-actions" className="text-lg font-bold text-primary">{readOnly ? "Accounting Overview" : "Quick Actions"}</h2>
-      <div className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
-        {actions.map(({ label, detail, icon: Icon, target }) => (
-          <button type="button" key={label} onClick={() => onNavigate(target)}
-            className="group flex min-h-24 items-center gap-3 rounded-xl border border-slate-200 p-4 text-left transition-colors hover:border-blue-300 hover:bg-blue-50/60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary">
-            <Icon size={20} aria-hidden className="box-content shrink-0 rounded-lg bg-blue-50 p-2.5 text-primary" />
-            <span className="flex-1">
-              <span className="block font-semibold text-primary">{label}</span>
-              <span className="mt-1 block text-sm text-slate-600">{detail}</span>
-            </span>
-            <ArrowRight size={16} aria-hidden className="shrink-0 text-slate-500 group-hover:text-primary" />
-          </button>
-        ))}
-      </div>
-    </section>
+    <div className="space-y-4">
+      <CashAndBankBalances onStatement={onStatement} onSetup={() => onNavigate({ view: "chart" })} readOnly={readOnly} />
+      <section aria-labelledby="accounting-actions" className="card p-4 sm:p-6">
+        <h2 id="accounting-actions" className="text-lg font-bold text-primary">{readOnly ? "Accounting Overview" : "Quick Actions"}</h2>
+        <div className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+          {actions.map(({ label, detail, icon: Icon, target }) => (
+            <button type="button" key={label} onClick={() => onNavigate(target)}
+              className="group flex min-h-24 items-center gap-3 rounded-xl border border-slate-200 p-4 text-left transition-colors hover:border-blue-300 hover:bg-blue-50/60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary">
+              <Icon size={20} aria-hidden className="box-content shrink-0 rounded-lg bg-blue-50 p-2.5 text-primary" />
+              <span className="flex-1">
+                <span className="block font-semibold text-primary">{label}</span>
+                <span className="mt-1 block text-sm text-slate-600">{detail}</span>
+              </span>
+              <ArrowRight size={16} aria-hidden className="shrink-0 text-slate-500 group-hover:text-primary" />
+            </button>
+          ))}
+        </div>
+      </section>
+    </div>
   );
 }
 
@@ -149,7 +198,7 @@ function Chart({ ledgers, onChange, onStatement, readOnly }: {
       <div className="flex flex-wrap items-center justify-between gap-3 p-4 sm:p-5">
         <h2 className="text-lg font-bold text-primary">Ledgers</h2>
         {!readOnly && <div className="flex flex-wrap gap-2">
-          {ledgers.length === 0 && <button type="button" disabled={busy}
+          {!["1000", "1010", "1100", "3000", "6100", "6150"].every(code => ledgers.some(ledger => ledger.code === code)) && <button type="button" disabled={busy}
             onClick={() => void write(() => api.post("/accounting/ledgers/starter", {}), "Starter chart created.")}
             className="btn-outline text-sm">Set up starter ledgers</button>}
           <button type="button" className="btn-primary text-sm" onClick={() => setEditing(!editing)}><Plus size={16} /> Add Ledger</button>
@@ -327,6 +376,7 @@ function VoucherForm({ ledgers, onPost, initialKind = "PAYMENT" }: {
           </label>
           <BSDatePicker label="Posting date (BS)" value={postingDate} onChange={setPostingDate} required />
         </div>
+        {kind === "RECEIPT" && <p className="text-sm text-slate-600">School fee payments post automatically from Fee Collection.</p>}
         {manual ? (
           <div className="space-y-3">
             {lines.map((line, index) => (
@@ -354,7 +404,7 @@ function VoucherForm({ ledgers, onPost, initialKind = "PAYMENT" }: {
             <label className="text-sm text-primary">{kind === "RECEIPT" ? "Received from (ledger)" : kind === "CONTRA" ? "Transfer from" : "Paid from"}
               <LedgerSelect ledgers={source} value={from} onChange={id => { setFrom(id); if (id === to) setTo(""); }} />
             </label>
-            <label className="text-sm text-primary">{kind === "RECEIPT" ? "Received into (cash or bank)" : kind === "CONTRA" ? "Transfer to" : "Paid to (ledger)"}
+            <label className="text-sm text-primary">{kind === "RECEIPT" ? "Received into (cash or bank)" : kind === "CONTRA" ? "Transfer to" : "Paid for (ledger)"}
               <LedgerSelect ledgers={destination} value={to} onChange={setTo} />
             </label>
             <label className="text-sm text-primary">Amount (Rs)<input className="input mt-1 w-full" value={amount}
@@ -372,7 +422,7 @@ function VoucherForm({ ledgers, onPost, initialKind = "PAYMENT" }: {
       <section className="card space-y-3 p-4 sm:p-5" aria-live="polite">
         {posted ? (
           <>
-            <h2 className="text-base font-bold text-emerald-800">Posted {voucherNumber(posted)}</h2>
+            <h2 className="text-base font-bold text-emerald-800">Posted {voucherReference(posted)}</h2>
             <p className="text-sm text-slate-600">{posted.narration}</p>
             <JournalLines lines={posted.lines} />
           </>
@@ -412,7 +462,7 @@ function PostedJournals() {
       {result.data?.journals.map(journal => (
         <details key={journal.id} className="rounded-xl border border-slate-200 p-4">
           <summary className="cursor-pointer text-sm font-semibold text-primary">
-            {voucherNumber(journal)} · {voucherTypes[journal.kind].label} · {formatBSDateLong(journal.postingDate)} · {journal.narration}
+            {voucherReference(journal)} · {voucherTypes[journal.kind].label} · {formatBSDateLong(journal.postingDate)} · {journal.feeReceiptNumber ? "School fees" : journal.narration}
           </summary>
           <p className="my-2 text-xs text-slate-600">Posted by {journal.createdBy.email}</p>
           <JournalLines lines={journal.lines} />
@@ -435,7 +485,12 @@ export default function AccountingPage() {
   const view = readOnly && navigation.view === "voucher" ? "overview" : navigation.view;
   const [statementLedger, setStatementLedger] = useState("");
   const { mutate } = useSWRConfig();
-  const ledgers = useSWR<Ledger[]>("/accounting/ledgers");
+  const ledgers = useSWR<Ledger[]>(view === "overview" ? null : "/accounting/ledgers");
+  function openStatement(id: string) {
+    setStatementLedger(id);
+    setNavigation({ view: "reports" });
+  }
+
   return (
     <main className="mx-auto max-w-[96rem] space-y-4 px-4 py-5 sm:px-6 xl:px-8">
       <h1 className="font-display text-3xl font-bold tracking-tight text-primary">Accounting</h1>
@@ -445,7 +500,7 @@ export default function AccountingPage() {
             className={view === id ? "btn-primary text-sm" : "btn-outline text-sm"}><Icon size={16} /> {label}</button>
         ))}
       </nav>
-      {view === "overview" ? <AccountingOverview onNavigate={setNavigation} readOnly={readOnly} />
+      {view === "overview" ? <AccountingOverview onNavigate={setNavigation} onStatement={openStatement} readOnly={readOnly} />
         : view === "stock" || view === "purchases" || view === "sales"
         ? <InventoryWorkspace key={view} view={view} readOnly={readOnly} ledgers={ledgers.data ?? []}
           startInvoice={"newInvoice" in navigation && navigation.newInvoice}
@@ -455,9 +510,7 @@ export default function AccountingPage() {
         : ledgers.error ? (
         <p role="alert" className="card p-4 text-sm text-red-700">Could not load the chart of accounts. <button onClick={() => void ledgers.mutate()} className="underline">Retry</button></p>
       ) : !ledgers.data ? <p role="status" className="card p-4 text-sm text-slate-600">Loading ledgers…</p>
-        : view === "chart" ? <Chart ledgers={ledgers.data} readOnly={readOnly} onChange={ledgers.mutate} onStatement={id => {
-          setStatementLedger(id); setNavigation({ view: "reports" });
-        }} />
+        : view === "chart" ? <Chart ledgers={ledgers.data} readOnly={readOnly} onChange={ledgers.mutate} onStatement={openStatement} />
         : <VoucherForm initialKind={"voucherKind" in navigation ? navigation.voucherKind : undefined}
           ledgers={ledgers.data.filter(ledger => !ledger.managedByStock)} onPost={() => {
             void ledgers.mutate();

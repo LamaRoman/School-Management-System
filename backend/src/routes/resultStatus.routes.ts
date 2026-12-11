@@ -3,7 +3,7 @@
  *
  * Two deliberate human acts, by two different people:
  *   - the section's class teacher says marks entry is done  (READY, W1a)
- *   - an admin releases it to families                      (PUBLISHED, W1d)
+ *   - an admin publishes the results                      (PUBLISHED, W1d)
  *
  * Neither is inferred from whether every mark row happens to exist. That
  * heuristic breaks on optional subjects and on students who transferred in
@@ -224,7 +224,7 @@ router.post("/reopen", authenticate, authorize("ADMIN", "TEACHER"), async (req, 
   res.json({ data: { status: "DRAFT" } });
 });
 
-// POST /api/result-status/publish — admin releases results to families (W1d)
+// POST /api/result-status/publish — admin publishes results (W1d)
 //
 // Three scopes, all through one endpoint: named sections, a whole grade, or
 // every section of the exam. A grade that is ready shouldn't have to wait on a
@@ -251,9 +251,7 @@ router.post("/publish", authenticate, authorize("ADMIN"), async (req, res) => {
   let gradeIdForNotice: string | null = null;
 
   if (body.sectionIds) {
-    // Verify each one belongs to this school *and* to the exam's own year —
-    // publishing is the act that makes data visible to families, so it is the
-    // last place to be loose about which rows are being touched.
+    // Publishing applies to sections in the exam's school and academic year.
     const sections = await prisma.section.findMany({
       where: {
         id: { in: body.sectionIds },
@@ -322,9 +320,7 @@ router.post("/publish", authenticate, authorize("ADMIN"), async (req, res) => {
     const notice = await prisma.notice.create({
       data: {
         title: `${examType.name} results published`,
-        content:
-          `${examType.name} results are now available. ` +
-          `Log in to the portal to view your report card.`,
+        content: `${examType.name} results are available in Report Cards.`,
         type: "EXAM",
         priority: "IMPORTANT",
         targetAudience: "ALL",

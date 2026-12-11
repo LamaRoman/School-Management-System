@@ -1,12 +1,9 @@
 import { Router } from "express";
-import bcrypt from "bcryptjs";
 import { z } from "zod";
 import prisma from "../utils/prisma";
 import { authenticate, authorize, getSchoolId } from "../middleware/auth";
 import { verifyAcademicYear, verifyGrade, verifySection } from "../utils/schoolScope";
 import { AppError } from "../middleware/errorHandler";
-import { getStudentDefaultPassword } from "../utils/studentPassword";
-import logger from "../utils/logger";
 
 const router = Router();
 
@@ -75,8 +72,9 @@ router.post("/", authenticate, ADMIN_OR_ACCOUNTANT, async (req, res) => {
 
   const data = schema.parse(req.body);
   const schoolId = getSchoolId(req);
-  await verifyGrade(data.applyingForGradeId, schoolId);
+  const grade = await verifyGrade(data.applyingForGradeId, schoolId);
   await verifyAcademicYear(data.academicYearId, schoolId);
+  if (grade.academicYearId !== data.academicYearId) throw new AppError("Choose a grade from the application's academic year");
 
   const admission = await prisma.admission.create({
     data: {
@@ -126,8 +124,14 @@ router.put("/:id", authenticate, ADMIN_OR_ACCOUNTANT, async (req, res) => {
 
   const data = schema.parse(req.body);
 
+  if (data.applyingForGradeId) {
+    const grade = await verifyGrade(data.applyingForGradeId, schoolId);
+    const admission = await prisma.admission.findUniqueOrThrow({ where: { id: req.params.id } });
+    if (grade.academicYearId !== admission.academicYearId) throw new AppError("Choose a grade from the application's academic year");
+  }
+
   const updated = await prisma.admission.update({
-    where: { id: req.params.id },
+    where: { id: req.params.id, status: { not: "ENROLLED" } },
     data,
     include: {
       applyingForGrade: { select: { id: true, name: true } },
@@ -158,7 +162,7 @@ router.post("/:id/approve", authenticate, ADMIN_OR_ACCOUNTANT, async (req, res) 
   }
 
   const updated = await prisma.admission.update({
-    where: { id: req.params.id },
+    where: { id: req.params.id, status: "PENDING" },
     data: {
       status: "APPROVED",
       reviewedById: user.userId,
@@ -194,7 +198,7 @@ router.post("/:id/reject", authenticate, ADMIN_OR_ACCOUNTANT, async (req, res) =
   }
 
   const updated = await prisma.admission.update({
-    where: { id: req.params.id },
+    where: { id: req.params.id, status: "PENDING" },
     data: {
       status: "REJECTED",
       reviewedById: user.userId,
@@ -216,95 +220,41 @@ router.post("/:id/enroll", authenticate, ADMIN_OR_ACCOUNTANT, async (req, res) =
   const { sectionId } = schema.parse(req.body);
   await verifySection(sectionId, schoolId);
 
-  const admission = await prisma.admission.findFirstOrThrow({
-    where: { id: req.params.id, academicYear: { schoolId } },
-    include: { applyingForGrade: true },
-  });
+  const { admission, section, student } = await prisma.$transaction(async tx => {
+    const claimed = await tx.admission.updateMany({
+      where: { id: req.params.id, academicYear: { schoolId }, status: "APPROVED" },
+      data: { status: "ENROLLED" },
+    });
+    if (!claimed.count) {
+      const existing = await tx.admission.findFirst({
+        where: { id: req.params.id, academicYear: { schoolId } }, select: { status: true },
+      });
+      if (!existing) throw new AppError("Admission not found", 404);
+      throw new AppError("Only approved applications that have not been enrolled can be enrolled.", 409);
+    }
 
-  if (admission.status !== "APPROVED") {
-    throw new AppError("Only approved admissions can be enrolled");
-  }
+    const admission = await tx.admission.findUniqueOrThrow({
+      where: { id: req.params.id }, include: { applyingForGrade: true },
+    });
+    const section = await tx.section.findFirst({
+      where: { id: sectionId, gradeId: admission.applyingForGradeId, grade: { academicYearId: admission.academicYearId } },
+    });
+    if (!section) throw new AppError("Section does not belong to the applying grade and academic year");
 
-  // Verify section belongs to the applying grade
-  const section = await prisma.section.findUniqueOrThrow({
-    where: { id: sectionId },
-  });
-  if (section.gradeId !== admission.applyingForGradeId) {
-    throw new AppError("Section does not belong to the applying grade");
-  }
-
-  // Create student record
-  const student = await prisma.student.create({
-    data: {
-      name: admission.studentName,
-      nameNp: admission.studentNameNp,
-      dateOfBirth: admission.dateOfBirth,
-      gender: admission.gender,
-      fatherName: admission.fatherName,
-      motherName: admission.motherName,
-      guardianName: admission.guardianName,
-      guardianPhone: admission.guardianPhone,
-      address: admission.address,
-      sectionId,
-      isActive: true,
-      status: "ACTIVE",
-    },
-  });
-
-  // Auto-create user account for the student.
-  //
-  // A failure here does NOT fail the enrollment: the student record is the
-  // important part, and rolling it back over a login problem is the worse
-  // outcome. But it must not be silent either — this catch used to swallow the
-  // error and still report plain success, which is how a production deployment
-  // ended up with students who were enrolled, on every roster, and unable to log
-  // in, discovered only when a parent complained. The outcome is reported back to
-  // the caller so the admin who enrolled them finds out at the time.
-  let accountCreated = false;
-  let accountError: string | undefined;
-  try {
-    const baseName = admission.studentName.toLowerCase().trim().replace(/\s+/g, ".");
-    // Use studentId suffix to guarantee uniqueness — no DB loop needed
-    const email = `${baseName}.${student.id.slice(-6)}@school.edu.np`;
-    const defaultPassword = getStudentDefaultPassword();
-    const hashedPassword = await bcrypt.hash(defaultPassword, 10);
-    await prisma.user.create({
+    const student = await tx.student.create({
       data: {
-        email,
-        password: hashedPassword,
-        role: "STUDENT",
-        studentId: student.id,
-        schoolId,
-        isActive: true,
+        name: admission.studentName, nameNp: admission.studentNameNp, dateOfBirth: admission.dateOfBirth,
+        gender: admission.gender, fatherName: admission.fatherName, motherName: admission.motherName,
+        guardianName: admission.guardianName, guardianPhone: admission.guardianPhone, address: admission.address,
+        sectionId, isActive: true, status: "ACTIVE",
       },
     });
-    accountCreated = true;
-  } catch (err) {
-    logger.error({ err }, "Failed to auto-create student user");
-    // Deliberately not the raw driver message — this reaches the browser, and
-    // Prisma errors can carry the connection string. The specifics stay in the
-    // server log; the admin gets something they can act on.
-    accountError =
-      err instanceof AppError
-        ? err.message
-        : "Could not create the login account for this student.";
-  }
-
-  // Update admission status to ENROLLED
-  await prisma.admission.update({
-    where: { id: req.params.id },
-    data: { status: "ENROLLED" },
+    return { admission, section, student };
   });
-
-  const enrolledMessage = `${admission.studentName} enrolled in ${admission.applyingForGrade.name} Section ${section.name}`;
 
   res.json({
     data: {
-      message: accountCreated
-        ? enrolledMessage
-        : `${enrolledMessage}, but no login account was created.`,
-      accountCreated,
-      ...(accountError ? { accountError } : {}),
+      message: `${admission.studentName} enrolled in ${admission.applyingForGrade.name} Section ${section.name}`,
       studentId: student.id,
     },
   });
@@ -321,7 +271,7 @@ router.delete("/:id", authenticate, ADMIN_OR_ACCOUNTANT, async (req, res) => {
     throw new AppError("Cannot delete an enrolled admission");
   }
 
-  await prisma.admission.delete({ where: { id: req.params.id } });
+  await prisma.admission.delete({ where: { id: req.params.id, status: { not: "ENROLLED" } } });
   res.json({ data: { message: "Admission deleted" } });
 });
 

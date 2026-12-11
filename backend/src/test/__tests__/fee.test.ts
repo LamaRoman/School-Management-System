@@ -6,6 +6,9 @@
  */
 
 import request from "supertest";
+import { randomUUID } from "node:crypto";
+import { addDaysBS } from "../../services/bsRange.service";
+import { todayInNepalBS } from "../../services/feeReceiptDate.service";
 import {
   app,
   prisma,
@@ -181,6 +184,9 @@ describe("Bulk Payments + Receipts", () => {
   beforeAll(async () => {
     const cat = await createTestFeeCategory(ctx.school.id, { name: "Payment Test Fee" });
     paymentCategoryId = cat.id;
+    await prisma.feeStructure.create({
+      data: { academicYearId: ctx.year.id, gradeId: ctx.grade.id, feeCategoryId: cat.id, amount: 2500, frequency: "MONTHLY" },
+    });
   });
 
   it("should create bulk payments and generate a receipt number", async () => {
@@ -230,6 +236,9 @@ describe("Bulk Payments + Receipts", () => {
 
   it("should accept multiple items in a single bulk payment", async () => {
     const cat2 = await createTestFeeCategory(ctx.school.id, { name: "Transport Fee" });
+    await prisma.feeStructure.create({
+      data: { academicYearId: ctx.year.id, gradeId: ctx.grade.id, feeCategoryId: cat2.id, amount: 1500, frequency: "MONTHLY" },
+    });
 
     const res = await request(app)
       .post("/fees/payments/bulk")
@@ -247,6 +256,107 @@ describe("Bulk Payments + Receipts", () => {
 
     expect(res.body.data.totalAmount).toBe(4000);
     expect(res.body.data.receiptNumber).toBeDefined();
+  });
+
+  it("posts one balanced Receipt Voucher and counts a concurrent retry just once", async () => {
+    const date = todayInNepalBS();
+    const auth = authHeader(financeToken);
+    const dashboard = () => request(app).get("/accountant-reports/dashboard-collections")
+      .set("Authorization", auth).expect(200);
+    const cashBook = () => request(app).get("/accountant-reports/daily-cashbook")
+      .query({ date, academicYearId: ctx.year.id }).set("Authorization", auth).expect(200);
+    const [before, cashBookBefore] = await Promise.all([dashboard(), cashBook()]);
+    const payload = {
+      studentId: ctx.student.id, academicYearId: ctx.year.id, paymentDate: date,
+      paymentMethod: "BANK", requestKey: randomUUID(),
+      items: [
+        { feeCategoryId: paymentCategoryId, amount: 1000, paidMonth: "Magh" },
+        { feeCategoryId: paymentCategoryId, amount: 1250, paidMonth: "Falgun" },
+      ],
+    };
+    const post = (body: typeof payload) => request(app).post("/fees/payments/bulk").set("Authorization", auth).send(body);
+    const results = await Promise.all([post(payload), post(payload)]);
+    expect(results.map(result => result.status).sort()).toEqual([200, 201]);
+    const { receiptNumber } = results[0].body.data;
+    for (const result of results) {
+      expect(result.body.data).toMatchObject({ receiptNumber, totalAmount: 2250 });
+      expect(result.body.data).not.toHaveProperty("voucherNumber");
+    }
+    await post({ ...payload, paymentMethod: "CASH" }).expect(409);
+
+    const [after, cashBookAfter, dayBook, receipt] = await Promise.all([
+      dashboard(),
+      cashBook(),
+      request(app).get("/accounting/day-book").query({ date }).set("Authorization", auth).expect(200),
+      request(app).get(`/fees/receipt/${receiptNumber}`).set("Authorization", auth).expect(200),
+    ]);
+    expect(after.body.data.current).toEqual({
+      amount: before.body.data.current.amount + 2250,
+      receipts: before.body.data.current.receipts + 1,
+    });
+    expect(cashBookAfter.body.data).toMatchObject({
+      grandTotal: cashBookBefore.body.data.grandTotal + 2250,
+      totalReceipts: cashBookBefore.body.data.totalReceipts + 1,
+    });
+    expect(receipt.body.data).toMatchObject({
+      receiptNumber, totalAmount: 2250, items: expect.arrayContaining([
+        { category: "Payment Test Fee", amount: 1000, paidMonth: "Magh" },
+        { category: "Payment Test Fee", amount: 1250, paidMonth: "Falgun" },
+      ]),
+    });
+    expect(receipt.body.data).not.toHaveProperty("voucherNumber");
+    expect(cashBookAfter.body.data.receipts.filter((row: { receiptNumber: string }) => row.receiptNumber === receiptNumber))
+      .toMatchObject([{ receiptNumber, total: 2250 }]);
+    const feeVouchers = dayBook.body.data.vouchers.filter((voucher: { feeReceiptNumber: string }) => voucher.feeReceiptNumber === receiptNumber);
+    expect(feeVouchers).toMatchObject([{
+        feeReceiptNumber: receiptNumber, kind: "RECEIPT",
+        lines: [
+          { debit: "2250", credit: "0", ledger: { name: "Bank" } },
+          { debit: "0", credit: "2250", ledger: { name: "School Fee Receipts Clearing" } },
+        ],
+      }]);
+
+    const [feeVoucher] = feeVouchers;
+    const bankStatement = await request(app).get("/accounting/ledger-statement")
+      .query({ date, ledgerId: feeVoucher.lines[0].ledger.id }).set("Authorization", auth).expect(200);
+    expect(bankStatement.body.data.entries).toContainEqual(expect.objectContaining({
+      feeReceiptNumber: receiptNumber, number: feeVoucher.number, debit: "2250.00", credit: "0.00",
+    }));
+
+    const line = await prisma.feePayment.findFirstOrThrow({ where: { receiptNumber, paidMonth: "Magh" } });
+    await request(app).delete(`/fees/payments/${line.id}`).set("Authorization", auth).expect(200);
+    const correction = await prisma.accountingJournal.findUniqueOrThrow({
+      where: { schoolId_requestKey: { schoolId: ctx.school.id, requestKey: `school-fee-reversal:${line.id}` } },
+      include: { lines: { include: { ledger: true } } },
+    });
+    expect(correction.lines.map(entry => [entry.ledger.name, entry.debit.toNumber(), entry.credit.toNumber()]))
+      .toEqual(expect.arrayContaining([["Bank", 0, 1000], ["School Fee Receipts Clearing", 1000, 0]]));
+  });
+
+  it("rejects two separate requests to collect the same remaining balance", async () => {
+    const auth = authHeader(financeToken);
+    const payload = {
+      studentId: ctx.student.id, academicYearId: ctx.year.id, paymentDate: todayInNepalBS(),
+      items: [{ feeCategoryId: paymentCategoryId, amount: 2500, paidMonth: "Poush" }],
+    };
+    const attempts = await Promise.all([randomUUID(), randomUUID()].map(requestKey =>
+      request(app).post("/fees/payments/bulk").set("Authorization", auth).send({ ...payload, requestKey })));
+    expect(attempts.map(result => result.status).sort()).toEqual([201, 409]);
+    expect(await prisma.feePayment.count({
+      where: { studentId: ctx.student.id, feeCategoryId: paymentCategoryId, paidMonth: "Poush" },
+    })).toBe(1);
+  });
+
+  it("uses the remaining amount for a partially paid advance month", async () => {
+    const auth = authHeader(financeToken);
+    await request(app).post("/fees/payments/bulk").set("Authorization", auth).send({
+      studentId: ctx.student.id, academicYearId: ctx.year.id, paymentDate: todayInNepalBS(),
+      items: [{ feeCategoryId: paymentCategoryId, amount: 2499.60, paidMonth: "Chaitra" }],
+    }).expect(201);
+    const invoice = await request(app).get(`/fees/invoice/${ctx.student.id}`).set("Authorization", auth)
+      .query({ academicYearId: ctx.year.id, month: "Falgun" }).expect(200);
+    expect(invoice.body.data.advanceItemsByMonth.Chaitra)
+      .toContainEqual(expect.objectContaining({ feeCategoryId: paymentCategoryId, amount: 0.4 }));
   });
 
   it("should reject empty items array", async () => {
@@ -324,7 +434,7 @@ describe("Payment listing and soft delete", () => {
       .set("Authorization", authHeader(financeToken))
       .expect(200);
 
-    expect(res.body.data.message).toMatch(/soft-deleted/i);
+    expect(res.body.data.message).toMatch(/original receipt is preserved/i);
 
     // Verify it's marked as deleted in DB
     const deleted = await prisma.feePayment.findUnique({ where: { id: payments[0].id } });
@@ -351,6 +461,12 @@ describe("Multi-tenancy isolation", () => {
 
     const loginResult = await loginAs("accountant@otherschool.com");
     otherSchoolAccountantToken = loginResult.token;
+  });
+
+  it("scopes unfiltered payment lists to the authenticated school", async () => {
+    const response = await request(app).get("/fees/payments")
+      .set("Authorization", authHeader(otherSchoolAccountantToken)).expect(200);
+    expect(response.body).toMatchObject({ data: [], total: 0 });
   });
 
   it("should not see other school's fee categories", async () => {
@@ -445,6 +561,9 @@ describe("Fee role authorization", () => {
 
   it("should allow ACCOUNTANT to create payments", async () => {
     const cat = await createTestFeeCategory(ctx.school.id, { name: "Acct Payment Test" });
+    await prisma.feeStructure.create({
+      data: { academicYearId: ctx.year.id, gradeId: ctx.grade.id, feeCategoryId: cat.id, amount: 1000, frequency: "MONTHLY" },
+    });
 
     const res = await request(app)
       .post("/fees/payments/bulk")
@@ -627,4 +746,43 @@ it("applies individual scholarships and credits each exam in its scheduled month
   const summary = await request(app).get("/accountant-reports/monthly-summary").set("Authorization", auth)
     .query({ academicYearId, month: "Jestha" }).expect(200);
   expect(summary.body.data.months[1]).toMatchObject({ expected: 1420, collected: 1420, receiptCount: 1 });
+});
+
+
+it("preserves an issued receipt and historical Cash Book after a category rename and later correction", async () => {
+  const category = await createTestFeeCategory(ctx.school.id, { name: "Original Annual Fee" });
+  await prisma.feeStructure.create({ data: {
+    academicYearId: ctx.year.id, gradeId: ctx.grade.id, feeCategoryId: category.id, amount: 275, frequency: "ANNUAL",
+  } });
+  const auth = authHeader(financeToken);
+  const today = todayInNepalBS();
+  const yesterday = addDaysBS(today, -1);
+  const posted = await request(app).post("/fees/payments/bulk").set("Authorization", auth).send({
+    studentId: ctx.student.id, academicYearId: ctx.year.id, paymentDate: yesterday,
+    items: [{ feeCategoryId: category.id, amount: 275 }],
+  }).expect(201);
+  const { receiptNumber } = posted.body.data;
+
+  const monthly = await request(app).get("/accountant-reports/monthly-summary").set("Authorization", auth)
+    .query({ academicYearId: ctx.year.id }).expect(200);
+  expect(monthly.body.data.fixedFees).toMatchObject({ expected: 275, collected: 275, receiptCount: 1 });
+  expect(monthly.body.data.totalExpected).toBe(
+    monthly.body.data.months.reduce((sum, month) => sum + month.expected, 0) + 275,
+  );
+
+  await request(app).put(`/fees/categories/${category.id}`).set("Authorization", auth)
+    .send({ name: "New Annual Fee Name" }).expect(200);
+  const payment = await prisma.feePayment.findFirstOrThrow({ where: { receiptNumber, academicYearId: ctx.year.id } });
+  await request(app).delete(`/fees/payments/${payment.id}`).set("Authorization", auth).expect(200);
+
+  const [reprint, thenBook, nowBook] = await Promise.all([
+    request(app).get(`/fees/receipt/${receiptNumber}`).set("Authorization", auth).expect(200),
+    request(app).get("/accountant-reports/daily-cashbook").query({ date: yesterday, academicYearId: ctx.year.id }).set("Authorization", auth).expect(200),
+    request(app).get("/accountant-reports/daily-cashbook").query({ date: today, academicYearId: ctx.year.id }).set("Authorization", auth).expect(200),
+  ]);
+  const original = { category: "Original Annual Fee", amount: 275, paidMonth: null };
+  expect(reprint.body.data).toMatchObject({ totalAmount: 275, items: [original], corrections: [{ ...original, date: today }] });
+  expect(thenBook.body.data.receipts).toContainEqual(expect.objectContaining({ receiptNumber, total: 275 }));
+  expect(nowBook.body.data.corrections).toContainEqual(expect.objectContaining({ receiptNumber, ...original }));
+  expect(nowBook.body.data.grandTotal).toBe(nowBook.body.data.grossTotal - nowBook.body.data.correctionTotal);
 });

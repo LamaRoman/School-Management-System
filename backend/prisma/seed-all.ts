@@ -422,11 +422,9 @@ async function main() {
   console.log(`✅ ${classTeachers.length + subjectSpecialists.length + sectionBTeachers.length} teachers with assignments`);
 
   // ══════════════════════════════════════════════════════
-  // 9. STUDENTS + 10. PARENTS
+  // 9. STUDENTS
   // ══════════════════════════════════════════════════════
-  const hashedStudentPw = await pw("student123");
-  const hashedParentPw = await pw("parent123");
-  let totalStudents = 0, totalParents = 0;
+  let totalStudents = 0;
 
   for (const gn of gradeNames) {
     const grade = gradeMap[gn];
@@ -445,21 +443,6 @@ async function main() {
           create: { id: sid, name: nd.name, nameNp: nd.nameNp, rollNo: i + 1, gender, dateOfBirth: randomBSDate(dobFrom, dobFrom + 1), fatherName: nd.fatherName, motherName: nd.motherName, guardianPhone: `98${String(Math.floor(10000000 + Math.random() * 90000000))}`, address: "Kathmandu, Nepal", sectionId: section.id, isActive: true, status: "ACTIVE" },
         });
 
-        // Student user.
-        //
-        // The address uses the whole student id, not its last 6 characters.
-        // Names repeat across grades and the 6-char tail collided (III, VII and
-        // VIII all end "II-A-0"), so many students generated an address another
-        // student already held. Combined with an email-keyed upsert that meant
-        // `update: {}` silently no-opped and left ~80 students with no login.
-        const slug = sid.toLowerCase().replace(/[^a-z0-9]+/g, "-");
-        const userEmail = `${nd.name.toLowerCase().replace(/\s+/g, ".")}.${slug}@school.edu.np`;
-        await prisma.user.upsert({
-          where: { studentId: student.id },
-          update: { email: userEmail, role: "STUDENT", schoolId: school.id, isActive: true },
-          create: { email: userEmail, password: hashedStudentPw, role: "STUDENT", studentId: student.id, schoolId: school.id, isActive: true },
-        });
-
         // Admission record
         await prisma.admission.upsert({
           where: { id: `adm-${sid}` },
@@ -469,35 +452,10 @@ async function main() {
 
         totalStudents++;
 
-        // Parent (every 2 students share)
-        if (i % 2 === 0) {
-          const parentEmail = `parent.${gn.toLowerCase()}.${section.name.toLowerCase()}.${Math.floor(i / 2)}@school.edu.np`;
-          const parentUser = await prisma.user.upsert({
-            where: { email: parentEmail },
-            update: {},
-            create: { email: parentEmail, password: hashedParentPw, role: "PARENT", schoolId: school.id, isActive: true },
-          });
-          await prisma.parentStudent.upsert({
-            where: { parentId_studentId: { parentId: parentUser.id, studentId: student.id } },
-            update: {},
-            create: { parentId: parentUser.id, studentId: student.id, relationship: "Father" },
-          });
-          totalParents++;
-        } else {
-          const siblingId = `student-${gn}-${section.name}-${i - 1}`;
-          const sibLink = await prisma.parentStudent.findFirst({ where: { studentId: siblingId } });
-          if (sibLink) {
-            await prisma.parentStudent.upsert({
-              where: { parentId_studentId: { parentId: sibLink.parentId, studentId: student.id } },
-              update: {},
-              create: { parentId: sibLink.parentId, studentId: student.id, relationship: "Mother" },
-            });
-          }
-        }
       }
     }
   }
-  console.log(`✅ ${totalStudents} students, ${totalParents} parent accounts`);
+  console.log(`✅ ${totalStudents} students`);
 
   // ══════════════════════════════════════════════════════
   // 10b. EXAM ROUTINES
@@ -753,14 +711,11 @@ async function main() {
 ║  Admin       : admin@school.edu.np       ║
 ║  Accountant  : accountant@school.edu.np  ║
 ║  Teacher     : ram.sharma@school.edu.np  ║
-║  Student     : aarav.sharma.*@school...  ║
-║  Parent      : parent.nursery.a.0@...    ║
 ║  All passwords: [role]123                ║
 ╠══════════════════════════════════════════╣
 ║  School      : ${school.name.padEnd(24)}║
 ║  Students    : ${String(totalStudents).padEnd(24)}║
 ║  Teachers    : ${String(classTeachers.length + subjectSpecialists.length + sectionBTeachers.length).padEnd(24)}║
-║  Parents     : ${String(totalParents).padEnd(24)}║
 ║  Marks       : ${String(marksCount).padEnd(24)}║
 ║  Exam Routine: ${String(routineCount).padEnd(24)}║
 ║  Payments    : ${String(paymentCount).padEnd(24)}║

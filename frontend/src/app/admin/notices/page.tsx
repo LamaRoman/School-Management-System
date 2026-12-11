@@ -27,7 +27,7 @@ interface Notice {
 
 const noticeTypes = ["GENERAL", "EXAM", "EVENT", "HOLIDAY", "FEE"];
 const priorities = ["NORMAL", "IMPORTANT", "URGENT"];
-const audiences = ["ALL", "TEACHERS", "STUDENTS", "PARENTS"];
+const audiences = ["ALL", "TEACHERS"];
 
 const typeColors: Record<string, string> = {
   GENERAL: "bg-blue-50 text-blue-700",
@@ -97,7 +97,7 @@ export default function NoticeBoardPage() {
         content: form.content.trim(),
         type: form.type,
         priority: form.priority,
-        targetAudience: form.targetAudience,
+        targetAudience: audiences.includes(form.targetAudience) ? form.targetAudience : undefined,
         gradeId: form.gradeId || undefined,
         publishDate: form.publishDate,
         expiryDate: form.expiryDate || undefined,
@@ -151,7 +151,7 @@ export default function NoticeBoardPage() {
       <div className="flex items-center justify-between mb-6">
         <div>
           <h1 className="text-2xl font-display font-bold text-primary">Notice Board</h1>
-          <p className="text-sm text-gray-500 mt-1">Create and manage announcements for students, teachers, and parents</p>
+          <p className="text-sm text-gray-500 mt-1">Create and manage notices for school staff</p>
         </div>
         <button onClick={() => { setShowForm(!showForm); if (showForm) resetForm(); }} className="btn-primary text-xs">
           <Plus size={14} /> New Notice
@@ -192,6 +192,7 @@ export default function NoticeBoardPage() {
               <div>
                 <label className="label">Target Audience</label>
                 <select className="input" value={form.targetAudience} onChange={(e) => setForm({ ...form, targetAudience: e.target.value })}>
+                  {!audiences.includes(form.targetAudience) && <option value={form.targetAudience} disabled>Archived audience</option>}
                   {audiences.map((a) => (<option key={a} value={a}>{a}</option>))}
                 </select>
               </div>
