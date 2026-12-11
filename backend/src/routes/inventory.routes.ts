@@ -9,6 +9,7 @@ import prisma from "../utils/prisma";
 
 const router = Router();
 router.use(authenticate, authorize("ADMIN", "ACCOUNTANT"));
+const financeWrite = authorize("ACCOUNTANT");
 
 const name = z.string().trim().min(1).max(100);
 const id = z.string().min(1).max(64);
@@ -77,13 +78,13 @@ router.get("/catalog", async (req, res) => {
   res.json({ data: { groups, items } });
 });
 
-router.post("/groups", async (req, res) => {
+router.post("/groups", financeWrite, async (req, res) => {
   const input = z.object({ name }).parse(req.body);
   const group = await prisma.stockGroup.create({ data: { schoolId: getSchoolId(req), name: input.name } });
   res.status(201).json({ data: { id: group.id, name: group.name } });
 });
 
-router.post("/categories", async (req, res) => {
+router.post("/categories", financeWrite, async (req, res) => {
   const { groupId, name: categoryName } = z.object({ groupId: id, name }).parse(req.body);
   const schoolId = getSchoolId(req);
   const group = await prisma.stockGroup.findFirst({ where: { schoolId, id: groupId }, select: { id: true } });
@@ -92,7 +93,7 @@ router.post("/categories", async (req, res) => {
   res.status(201).json({ data: { id: category.id, name: category.name, groupId } });
 });
 
-router.post("/items", async (req, res) => {
+router.post("/items", financeWrite, async (req, res) => {
   const input = z.object({
     categoryId: id, name, code: z.string().trim().toUpperCase().regex(/^[A-Z0-9][A-Z0-9-]{0,19}$/),
     unit: z.string().trim().min(1).max(20),
@@ -201,7 +202,7 @@ async function returnLines(tx: Prisma.TransactionClient, schoolId: string, input
   return { original, lines };
 }
 
-router.post("/documents", async (req, res) => {
+router.post("/documents", financeWrite, async (req, res) => {
   const input = postingSchema.parse(req.body);
   const schoolId = getSchoolId(req);
   assertPostingDate(input.postingDate);

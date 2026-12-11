@@ -52,7 +52,7 @@ function ReportMenu({ onSelect }: { onSelect: (v: ReportView) => void }) {
 
   return (
     <div>
-      <h1 className="text-2xl font-display font-bold text-primary mb-6">Reports</h1>
+      <h1 className="text-2xl font-display font-bold text-primary mb-6">Fee Reports</h1>
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
         {reports.map((r) => (
           <div key={r.key} onClick={() => onSelect(r.key)} className="card p-5 hover:shadow-md cursor-pointer transition-all">
@@ -114,7 +114,7 @@ function DailyCashBook({ onBack }: { onBack: () => void }) {
   return (
     <div>
       <div className="flex items-center justify-between mb-4">
-        <button onClick={onBack} className="text-sm text-primary hover:underline">← Back to Reports</button>
+        <button onClick={onBack} className="text-sm text-primary hover:underline">← Back to Fee Reports</button>
         <div className="flex flex-wrap gap-2">
           <Link href="/accountant/receipts" className="btn-outline text-xs">Receipts</Link>
           {data && data.receipts?.length > 0 && <button onClick={handlePrint} className="btn-outline text-xs"><Printer size={14} /> Print Cash Book</button>}
@@ -224,7 +224,7 @@ function PaymentHistory({ activeYear, onBack }: { activeYear: any; onBack: () =>
 
   return (
     <div>
-      <button onClick={onBack} className="text-sm text-primary hover:underline mb-4">← Back to Reports</button>
+      <button onClick={onBack} className="text-sm text-primary hover:underline mb-4">← Back to Fee Reports</button>
       <h1 className="text-2xl font-display font-bold text-primary mb-4">Payment History</h1>
 
       <div className="card p-4 mb-4">
@@ -296,7 +296,7 @@ function DefaulterReport({ activeYear, onBack }: { activeYear: any; onBack: () =
 
   return (
     <div>
-      <button onClick={onBack} className="text-sm text-primary hover:underline mb-4">← Back to Reports</button>
+      <button onClick={onBack} className="text-sm text-primary hover:underline mb-4">← Back to Fee Reports</button>
       <h1 className="text-2xl font-display font-bold text-primary mb-4">Fee Defaulter Report</h1>
 
       <div className="card p-4 mb-4">
@@ -355,7 +355,7 @@ function DiscountReport({ activeYear, onBack }: { activeYear: any; onBack: () =>
 
   return (
     <div>
-      <button onClick={onBack} className="text-sm text-primary hover:underline mb-4">← Back to Reports</button>
+      <button onClick={onBack} className="text-sm text-primary hover:underline mb-4">← Back to Fee Reports</button>
       <h1 className="text-2xl font-display font-bold text-primary mb-4">Fee Discount Report</h1>
 
       <div className="card p-3 mb-4 text-center"><p className="text-2xl font-bold text-primary">{data?.summary?.totalDiscounts || 0}</p><p className="text-xs text-gray-500">Total Discounts Applied</p></div>
@@ -423,7 +423,7 @@ function MonthlySummary({ activeYear, onBack }: { activeYear: any; onBack: () =>
   return (
     <div>
       <div className="flex items-center justify-between mb-4">
-        <button onClick={onBack} className="text-sm text-primary hover:underline">← Back to Reports</button>
+        <button onClick={onBack} className="text-sm text-primary hover:underline">← Back to Fee Reports</button>
         {data && <button onClick={handlePrint} className="btn-outline text-xs"><Printer size={14} /> Print Report</button>}
       </div>
       <h1 className="text-2xl font-display font-bold text-primary mb-4">Monthly Financial Summary</h1>
@@ -487,7 +487,7 @@ function StudentCount({ activeYear, onBack }: { activeYear: any; onBack: () => v
 
   return (
     <div>
-      <button onClick={onBack} className="text-sm text-primary hover:underline mb-4">← Back to Reports</button>
+      <button onClick={onBack} className="text-sm text-primary hover:underline mb-4">← Back to Fee Reports</button>
       <h1 className="text-2xl font-display font-bold text-primary mb-4">Student Count Report</h1>
 
       <div className="flex gap-4 mb-4">

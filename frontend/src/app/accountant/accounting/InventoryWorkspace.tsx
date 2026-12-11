@@ -110,7 +110,7 @@ function CatalogForm({ mode, groups, onChange, onClose }: {
   );
 }
 
-function StockCatalog({ catalog, onChange }: { catalog: Catalog; onChange: () => Promise<unknown> }) {
+function StockCatalog({ catalog, onChange, readOnly }: { catalog: Catalog; onChange: () => Promise<unknown>; readOnly: boolean }) {
   const [mode, setMode] = useState<"groups" | "categories" | "items">();
   const [groupId, setGroupId] = useState("");
   const [categoryId, setCategoryId] = useState("");
@@ -125,14 +125,14 @@ function StockCatalog({ catalog, onChange }: { catalog: Catalog; onChange: () =>
     <section className="card space-y-4 p-4 sm:p-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h2 className="text-lg font-bold text-primary">Stock Items</h2>
-        <div className="flex flex-wrap gap-2">
+        {!readOnly && <div className="flex flex-wrap gap-2">
           <button className="btn-outline text-sm" onClick={() => setMode("groups")}><Plus size={15} /> Add Group</button>
           <button className="btn-outline text-sm" disabled={!catalog.groups.length} onClick={() => setMode("categories")}><Plus size={15} /> Add Category</button>
           <button className="btn-primary text-sm" disabled={!catalog.groups.some(group => group.categories.length > 0)} onClick={() => setMode("items")}><PackagePlus size={15} /> Add Item</button>
-        </div>
+        </div>}
       </div>
-      {mode && <CatalogForm key={mode} mode={mode} groups={catalog.groups} onChange={onChange} onClose={() => setMode(undefined)} />}
-      {!catalog.groups.length && <p className="text-sm text-slate-600">Start with a stock group, then add a category and assign items to it.</p>}
+      {!readOnly && mode && <CatalogForm key={mode} mode={mode} groups={catalog.groups} onChange={onChange} onClose={() => setMode(undefined)} />}
+      {!catalog.groups.length && <p className="text-sm text-slate-600">{readOnly ? "No stock groups have been set up." : "Start with a stock group, then add a category and assign items to it."}</p>}
       {catalog.groups.length > 0 && (
         <div className="grid gap-3 sm:grid-cols-3">
           <label className={nameClass}>Find item<input type="search" value={search} className={inputClass} onChange={event => setSearch(event.target.value)} /></label>
@@ -296,7 +296,7 @@ function VoucherForm({ kind, catalog, ledgers, original, onPost, onClose, onChar
 }
 
 function DocumentDetails({ doc, onReturn, onOriginal, returnAction }: {
-  doc: Document; onReturn: (doc: Document) => void; onOriginal: (number: number) => void; returnAction: string;
+  doc: Document; onReturn?: (doc: Document) => void; onOriginal: (number: number) => void; returnAction: string;
 }) {
   const original = doc.original;
   return (
@@ -324,14 +324,14 @@ function DocumentDetails({ doc, onReturn, onOriginal, returnAction }: {
           </tbody>
         </table>
       </div>
-      {!doc.original && doc.lines.some(line => availableReturn(line) > BigInt(0)) &&
+      {onReturn && !doc.original && doc.lines.some(line => availableReturn(line) > BigInt(0)) &&
         <button className="btn-outline mt-3 text-sm" onClick={() => onReturn(doc)}><RotateCcw size={15} /> {returnAction}</button>}
     </details>
   );
 }
 
-function Trading({ view, catalog, ledgers, onChart }: {
-  view: "purchases" | "sales"; catalog: Catalog; ledgers: PartyLedger[]; onChart: () => void;
+function Trading({ view, catalog, ledgers, onChart, startInvoice, readOnly }: {
+  view: "purchases" | "sales"; catalog: Catalog; ledgers: PartyLedger[]; onChart: () => void; startInvoice: boolean; readOnly: boolean;
 }) {
   const purchase = view === "purchases";
   const invoiceKind = purchase ? "PURCHASE" : "SALE";
@@ -339,7 +339,7 @@ function Trading({ view, catalog, ledgers, onChart }: {
   const returnTab = purchase ? "Debit Notes (Purchase Returns)" : "Credit Notes (Sales Returns)";
   const returnAction = purchase ? "Record Purchase Return" : "Record Sales Return";
   const [mode, setMode] = useState<Kind>(invoiceKind);
-  const [posting, setPosting] = useState<Kind>();
+  const [posting, setPosting] = useState<Kind | undefined>(startInvoice ? invoiceKind : undefined);
   const [original, setOriginal] = useState<Document>();
   const [success, setSuccess] = useState("");
   const [search, setSearch] = useState("");
@@ -356,7 +356,7 @@ function Trading({ view, catalog, ledgers, onChart }: {
     setHistory([]);
   }
 
-  if (posting) return <VoucherForm kind={posting} original={original} catalog={catalog} ledgers={ledgers} onChart={onChart}
+  if (!readOnly && posting) return <VoucherForm kind={posting} original={original} catalog={catalog} ledgers={ledgers} onChart={onChart}
     onClose={() => setPosting(undefined)} onPost={document => {
       setSuccess(`Posted ${voucherName(document.kind, document.journal.number)} · ${amount(document.total)}`);
       setPosting(undefined);
@@ -370,9 +370,9 @@ function Trading({ view, catalog, ledgers, onChart }: {
     <section className="card space-y-4 p-4 sm:p-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h2 className="text-lg font-bold text-primary">{purchase ? "Purchases" : "Sales"}</h2>
-        <button className="btn-primary text-sm" onClick={() => { setOriginal(undefined); setPosting(invoiceKind); setSuccess(""); }}>
+        {!readOnly && <button className="btn-primary text-sm" onClick={() => { setOriginal(undefined); setPosting(invoiceKind); setSuccess(""); }}>
           <Plus size={16} /> New {documentTypes[invoiceKind].label}
-        </button>
+        </button>}
       </div>
       {success && <p role="status" className="rounded-lg bg-emerald-50 p-3 text-sm font-medium text-emerald-800">{success}</p>}
       <div className="flex flex-wrap gap-2">
@@ -395,7 +395,7 @@ function Trading({ view, catalog, ledgers, onChart }: {
       {result.data?.documents.length === 0 && <p className="text-sm text-slate-600">No matching vouchers.</p>}
       {result.data?.documents.map(doc => <DocumentDetails key={doc.id} doc={doc} returnAction={returnAction}
         onOriginal={number => { pickMode(invoiceKind); setSearch(voucherName(invoiceKind, number)); setInvoiceNumber(number); }}
-        onReturn={selected => { setOriginal(selected); setPosting(returnKind); setSuccess(""); }} />)}
+        onReturn={readOnly ? undefined : selected => { setOriginal(selected); setPosting(returnKind); setSuccess(""); }} />)}
       {(history.length > 0 || result.data?.nextBefore) && <div className="flex justify-end gap-2">
         <button className="btn-outline text-sm" disabled={!history.length} onClick={() => setHistory(history.slice(0, -1))}>Newer</button>
         <button className="btn-outline text-sm" disabled={!result.data?.nextBefore} onClick={() => {
@@ -406,10 +406,12 @@ function Trading({ view, catalog, ledgers, onChart }: {
   );
 }
 
-export function InventoryWorkspace({ view, ledgers, onChart }: { view: Workspace; ledgers: PartyLedger[]; onChart: () => void }) {
+export function InventoryWorkspace({ view, ledgers, onChart, startInvoice = false, readOnly }: {
+  view: Workspace; ledgers: PartyLedger[]; onChart: () => void; startInvoice?: boolean; readOnly: boolean;
+}) {
   const catalog = useSWR<Catalog>("/inventory/catalog");
   if (catalog.error) return <p role="alert" className="card p-4 text-sm text-red-700">Could not load stock. <button className="underline" onClick={() => void catalog.mutate()}>Retry</button></p>;
   if (!catalog.data) return <p role="status" className="card p-4 text-sm text-slate-600">Loading stock…</p>;
-  if (view === "stock") return <StockCatalog catalog={catalog.data} onChange={catalog.mutate} />;
-  return <Trading view={view} catalog={catalog.data} ledgers={ledgers} onChart={onChart} />;
+  if (view === "stock") return <StockCatalog catalog={catalog.data} onChange={catalog.mutate} readOnly={readOnly} />;
+  return <Trading view={view} catalog={catalog.data} ledgers={ledgers} onChart={onChart} startInvoice={startInvoice} readOnly={readOnly} />;
 }

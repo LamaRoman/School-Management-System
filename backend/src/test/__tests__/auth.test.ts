@@ -484,16 +484,14 @@ describe("Role-based authorization", () => {
     adminToken = adminResult.token;
   });
 
-  it("should allow ADMIN to access admin-only endpoints", async () => {
-    // Fee categories require ADMIN role
+  it("should allow ADMIN to view fee categories", async () => {
     await request(app)
       .get("/fees/categories")
       .set("Authorization", authHeader(adminToken))
       .expect(200);
   });
 
-  it("should deny TEACHER from admin-only endpoints", async () => {
-    // POST fee categories requires ADMIN
+  it("should deny TEACHER from creating fee categories", async () => {
     await request(app)
       .post("/fees/categories")
       .set("Authorization", authHeader(teacherToken))

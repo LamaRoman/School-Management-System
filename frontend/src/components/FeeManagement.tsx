@@ -1,6 +1,6 @@
 "use client";
 import { useState, useEffect, useRef } from "react";
-import useSWR from "swr";
+import useSWR, { useSWRConfig } from "swr";
 import { api } from "@/lib/api";
 import { useAuth } from "@/hooks/useAuth";
 import { useGrades, useExamTypes } from "@/hooks/useReferenceData";
@@ -15,10 +15,26 @@ interface Grade { id: string; name: string; sections?: { id: string; name: strin
 interface ExamType { id: string; name: string }
 interface FeeStructure { id: string; feeCategoryId: string; amount: number; frequency: string; examTypeId?: string; feeCategory: { name: string }; examType?: { name: string } }
 interface StudentOverview { id: string; name: string; rollNo?: number; totalDueUpToNow: number; totalPaid: number; paidAgainstDue?: number; balance: number; paidUpTo: string; pendingMonths: number }
-interface MonthEntry { month: string; monthIndex: number; totalDue: number; totalPaid: number; status: string; categories: { categoryId: string; categoryName: string; amount: number; paid: number }[] }
+interface FeeLedgerLine { categoryId: string; categoryName: string; amount: number; originalAmount?: number; paid: number }
+interface MonthEntry {
+  month: string; monthIndex: number; totalDue: number; totalPaid: number; status: string;
+  categories: FeeLedgerLine[];
+}
 interface LedgerData {
   student: { id: string; name: string; rollNo?: number; className: string; section: string };
-  monthGrid: MonthEntry[]; fixedFees: any[]; recentPayments: any[];
+  monthGrid: MonthEntry[]; fixedFees: FeeLedgerLine[]; recentPayments: any[];
+  scholarshipCategories?: FeeCategory[];
+  unappliedScholarships?: FeeCategory[];
+}
+
+const studentLedgerPath = (studentId: string, yearId: string) =>
+  `/fees/student-ledger/${encodeURIComponent(studentId)}?academicYearId=${encodeURIComponent(yearId)}`;
+
+function ScholarshipReduction({ fee }: { fee: FeeLedgerLine }) {
+  if (fee.originalAmount === undefined || fee.originalAmount <= fee.amount) return null;
+  return <span className="block text-xs font-medium text-emerald-700">
+    Scholarship −Rs {(fee.originalAmount - fee.amount).toLocaleString()} from Rs {fee.originalAmount.toLocaleString()}
+  </span>;
 }
 
 const frequencies = [
@@ -31,8 +47,8 @@ type Tab = "categories" | "structure" | "individual" | "collection" | "discounts
 
 export function FeeManagement({ initialStudentId = null }: { initialStudentId?: string | null }) {
   const { user } = useAuth();
-  const readOnly = user?.role === "ACCOUNTANT";
-  const [tab, setTab] = useState<Tab>(() => readOnly || initialStudentId ? "collection" : "categories");
+  const readOnly = user?.role !== "ACCOUNTANT";
+  const [tab, setTab] = useState<Tab>(() => user?.role === "ACCOUNTANT" || initialStudentId ? "collection" : "categories");
   const { activeYear, grades, loading: loadingGrades } = useGrades();
   const { examTypes, loading: loadingExamTypes } = useExamTypes();
   const { data: categoriesData, isLoading: loadingCategories, mutate: reloadCategories } =
@@ -56,8 +72,8 @@ export function FeeManagement({ initialStudentId = null }: { initialStudentId?: 
       {tab === "categories" && <CategoriesTab categories={categories} reloadCategories={reloadCategories} readOnly={readOnly} />}
       {tab === "structure" && activeYear && <StructureTab activeYear={activeYear} categories={categories} grades={grades} examTypes={examTypes} readOnly={readOnly} />}
       {tab === "individual" && activeYear && <IndividualFeesTab activeYear={activeYear} categories={categories} grades={grades} readOnly={readOnly} />}
-      {tab === "discounts" && activeYear && <DiscountsTab activeYear={activeYear} categories={categories} grades={grades} readOnly={readOnly} />}
-      {tab === "collection" && activeYear && <CollectionTab activeYear={activeYear} grades={grades} initialStudentId={initialStudentId} />}
+      {tab === "discounts" && activeYear && <DiscountsTab activeYear={activeYear} grades={grades} readOnly={readOnly} />}
+      {tab === "collection" && activeYear && <CollectionTab activeYear={activeYear} grades={grades} initialStudentId={initialStudentId} readOnly={readOnly} />}
     </div>
   );
 }
@@ -187,10 +203,10 @@ function StructureTab({ activeYear, categories, grades, examTypes, readOnly }: {
             <thead><tr className="table-header"><th className="text-left px-4 py-2">Category</th><th className="w-28 px-4 py-2">Amount</th><th className="w-36 px-4 py-2">Frequency</th><th className="w-36 px-4 py-2">Exam</th><th className="w-28 text-right px-4 py-2">Annual</th><th className="w-12"></th></tr></thead>
             <tbody>{entries.map((entry, i) => (
               <tr key={i} className="border-t border-gray-100">
-                <td className="px-4 py-2"><select value={entry.feeCategoryId} onChange={(e) => handleEntryChange(i, "feeCategoryId", e.target.value)} className="w-full text-xs px-2 py-1.5 border border-gray-200 rounded"><option value="">Select</option>{categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select></td>
-                <td className="px-4 py-2"><input type="number" min={0} value={entry.amount || ""} onChange={(e) => handleEntryChange(i, "amount", parseFloat(e.target.value) || 0)} className="w-full text-xs px-2 py-1.5 border border-gray-200 rounded" /></td>
-                <td className="px-4 py-2"><select value={entry.frequency} onChange={(e) => handleEntryChange(i, "frequency", e.target.value)} className="w-full text-xs px-2 py-1.5 border border-gray-200 rounded">{frequencies.map((f) => <option key={f.value} value={f.value}>{f.label}</option>)}</select></td>
-                <td className="px-4 py-2">{entry.frequency === "PER_EXAM" ? <select value={entry.examTypeId || ""} onChange={(e) => handleEntryChange(i, "examTypeId", e.target.value)} className="w-full text-xs px-2 py-1.5 border border-gray-200 rounded"><option value="">Select</option>{examTypes.map((et) => <option key={et.id} value={et.id}>{et.name}</option>)}</select> : <span className="text-xs text-gray-400">—</span>}</td>
+                <td className="px-4 py-2"><select disabled={readOnly} value={entry.feeCategoryId} onChange={(e) => handleEntryChange(i, "feeCategoryId", e.target.value)} className="w-full text-xs px-2 py-1.5 border border-gray-200 rounded"><option value="">Select</option>{categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select></td>
+                <td className="px-4 py-2"><input disabled={readOnly} type="number" min={0} value={entry.amount || ""} onChange={(e) => handleEntryChange(i, "amount", parseFloat(e.target.value) || 0)} className="w-full text-xs px-2 py-1.5 border border-gray-200 rounded" /></td>
+                <td className="px-4 py-2"><select disabled={readOnly} value={entry.frequency} onChange={(e) => handleEntryChange(i, "frequency", e.target.value)} className="w-full text-xs px-2 py-1.5 border border-gray-200 rounded">{frequencies.map((f) => <option key={f.value} value={f.value}>{f.label}</option>)}</select></td>
+                <td className="px-4 py-2">{entry.frequency === "PER_EXAM" ? <select disabled={readOnly} value={entry.examTypeId || ""} onChange={(e) => handleEntryChange(i, "examTypeId", e.target.value)} className="w-full text-xs px-2 py-1.5 border border-gray-200 rounded"><option value="">Select</option>{examTypes.map((et) => <option key={et.id} value={et.id}>{et.name}</option>)}</select> : <span className="text-xs text-gray-400">—</span>}</td>
                 <td className="px-4 py-2 text-right font-semibold text-primary">Rs {calcAnnual(entry).toLocaleString()}</td>
                 <td className="px-4 py-2">{!readOnly && <button onClick={() => handleRemoveRow(i)} className="p-1 hover:bg-red-50 rounded text-gray-300 hover:text-red-600"><Trash2 size={12} /></button>}</td>
               </tr>))}</tbody>
@@ -266,58 +282,167 @@ function IndividualFeesTab({ activeYear, categories, grades, readOnly }: { activ
 
 // ─── DISCOUNTS TAB ──────────────────────────────────────
 
-function DiscountsTab({ activeYear, categories, grades, readOnly }: { activeYear: any; categories: FeeCategory[]; grades: Grade[]; readOnly?: boolean }) {
+interface Scholarship {
+  id: string;
+  feeCategory: FeeCategory;
+  discountType: "PERCENTAGE" | "FLAT";
+  overrideAmount: number;
+  discountPercent: number | null;
+  reason: string | null;
+}
+
+const blankScholarship = { feeCategoryId: "", discountType: "PERCENTAGE", amount: "", reason: "" };
+
+function DiscountsTab({ activeYear, grades, readOnly }: { activeYear: { id: string }; grades: Grade[]; readOnly?: boolean }) {
   const [selectedGrade, setSelectedGrade] = useState("");
   const [selectedSection, setSelectedSection] = useState("");
   const [selectedStudent, setSelectedStudent] = useState("");
-  const [form, setForm] = useState({ feeCategoryId: "", discountType: "PERCENTAGE", discountPercent: "", overrideAmount: "", reason: "" });
-
-  // Sections come from the grade list already in hand; students and overrides are
-  // keyed by the selection they belong to.
-  const sections = grades.find((g) => g.id === selectedGrade)?.sections ?? [];
-  const { data: studentsData } = useSWR<any[]>(
+  const [form, setForm] = useState(blankScholarship);
+  const [saving, setSaving] = useState(false);
+  const { mutate } = useSWRConfig();
+  const sections = grades.find((grade) => grade.id === selectedGrade)?.sections ?? [];
+  const { data: students = [] } = useSWR<{ id: string; name: string }[]>(
     selectedSection ? `/students?sectionId=${selectedSection}` : null
   );
-  const students = studentsData ?? [];
-  const { data: overridesData, mutate: reloadOverrides } = useSWR<any[]>(
+
+  const ledgerKey = selectedStudent ? studentLedgerPath(selectedStudent, activeYear.id) : null;
+  const ledger = useSWR<LedgerData>(ledgerKey);
+  const overrides = useSWR<Scholarship[]>(
     selectedStudent ? `/fees/overrides?studentId=${selectedStudent}&academicYearId=${activeYear.id}` : null
   );
-  const overrides = overridesData ?? [];
+  const categories = ledger.data?.scholarshipCategories ?? [];
+  const unapplied = new Set(ledger.data?.unappliedScholarships?.map(({ id }) => id));
+  const percent = form.discountType === "PERCENTAGE";
 
-  const handleGradeChange = (id: string) => { setSelectedGrade(id); setSelectedSection(""); setSelectedStudent(""); };
-  const handleSectionChange = (id: string) => { setSelectedSection(id); setSelectedStudent(""); };
-  const handleStudentChange = (id: string) => { setSelectedStudent(id); };
-  const handleAdd = async () => { if (!selectedStudent || !form.feeCategoryId) return; try { await api.post("/fees/overrides", { studentId: selectedStudent, feeCategoryId: form.feeCategoryId, academicYearId: activeYear.id, discountType: form.discountType, overrideAmount: form.discountType === "FLAT" ? parseFloat(form.overrideAmount) || 0 : 0, discountPercent: form.discountType === "PERCENTAGE" ? parseFloat(form.discountPercent) || 0 : undefined, reason: form.reason || undefined }); toast.success("Applied"); setForm({ feeCategoryId: "", discountType: "PERCENTAGE", discountPercent: "", overrideAmount: "", reason: "" }); reloadOverrides(); } catch (e: any) { toast.error(e.message); } };
-  const handleRemove = async (id: string) => { try { await api.delete(`/fees/overrides/${id}`); toast.success("Removed"); reloadOverrides(); } catch (e: any) { toast.error(e.message); } };
+  function resetStudent(id = "") {
+    setSelectedStudent(id);
+    setForm(blankScholarship);
+  }
+
+  async function refreshScholarships() {
+    await Promise.all([
+      overrides.mutate(),
+      ledger.mutate(),
+      mutate(key => {
+        if (typeof key !== "string") return false;
+        const [route, query] = key.split("?");
+        const affected = ["/fees/section-overview", "/accountant-reports/defaulters", "/accountant-reports/monthly-summary"];
+        const params = new URLSearchParams(query);
+        return affected.includes(route) && params.get("academicYearId") === activeYear.id;
+      }, undefined, { revalidate: true }),
+    ]);
+  }
+
+  async function save(action: () => Promise<unknown>, success: string) {
+    if (saving) return;
+    setSaving(true);
+    try {
+      await action();
+      await refreshScholarships();
+      toast.success(success);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Could not update scholarship");
+    } finally {
+      setSaving(false);
+    }
+  }
 
   return (
     <div>
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-4">
-        <div><label className="label">Grade</label><select className="input" value={selectedGrade} onChange={(e) => handleGradeChange(e.target.value)}><option value="">Select</option>{grades.map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}</select></div>
-        <div><label className="label">Section</label><select className="input" value={selectedSection} onChange={(e) => handleSectionChange(e.target.value)}><option value="">Select</option>{sections.map((s: any) => <option key={s.id} value={s.id}>Section {s.name}</option>)}</select></div>
-        <div><label className="label">Student</label><select className="input" value={selectedStudent} onChange={(e) => handleStudentChange(e.target.value)}><option value="">Select</option>{students.map((s: any) => <option key={s.id} value={s.id}>{s.name}</option>)}</select></div>
+      <div className="mb-4 grid gap-4 sm:grid-cols-3">
+        <label className="label">Grade<select className="input" disabled={saving} value={selectedGrade} onChange={e => {
+          setSelectedGrade(e.target.value); setSelectedSection(""); resetStudent();
+        }}><option value="">Select</option>{grades.map(grade => <option key={grade.id} value={grade.id}>{grade.name}</option>)}</select></label>
+        <label className="label">Section<select className="input" disabled={saving} value={selectedSection} onChange={e => {
+          setSelectedSection(e.target.value); resetStudent();
+        }}><option value="">Select</option>{sections.map(section => <option key={section.id} value={section.id}>Section {section.name}</option>)}</select></label>
+        <label className="label">Student<select className="input" disabled={saving} value={selectedStudent} onChange={e => resetStudent(e.target.value)}>
+          <option value="">Select</option>{students.map(student => <option key={student.id} value={student.id}>{student.name}</option>)}
+        </select></label>
       </div>
-      {selectedStudent && (<>
-        {!readOnly && (<div className="card p-4 mb-4"><h3 className="text-sm font-semibold text-primary mb-3">Add Discount</h3>
-          <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 items-end">
-            <div><label className="label">Category</label><select className="input" value={form.feeCategoryId} onChange={(e) => setForm({ ...form, feeCategoryId: e.target.value })}><option value="">Select</option>{categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select></div>
-            <div><label className="label">Type</label><select className="input" value={form.discountType} onChange={(e) => setForm({ ...form, discountType: e.target.value })}><option value="PERCENTAGE">Percentage</option><option value="FLAT">Flat Amount</option></select></div>
-            <div>{form.discountType === "PERCENTAGE" ? <><label className="label">%</label><input className="input" type="number" min={0} max={100} value={form.discountPercent} onChange={(e) => setForm({ ...form, discountPercent: e.target.value })} /></> : <><label className="label">Rs</label><input className="input" type="number" min={0} value={form.overrideAmount} onChange={(e) => setForm({ ...form, overrideAmount: e.target.value })} /></>}</div>
-            <div><label className="label">Reason</label><input className="input" value={form.reason} onChange={(e) => setForm({ ...form, reason: e.target.value })} placeholder="Merit" /></div>
-            <button onClick={handleAdd} className="btn-primary text-xs">Apply</button>
-          </div>
-        </div>)}
-        {overrides.length > 0 && (<div className="card overflow-hidden"><div className="overflow-x-auto"><table className="w-full text-sm"><thead><tr className="table-header"><th className="text-left px-4 py-2">Category</th><th className="text-center px-4 py-2">Type</th><th className="text-center px-4 py-2">Discount</th><th className="text-left px-4 py-2">Reason</th>{!readOnly && <th className="w-12"></th>}</tr></thead><tbody>{overrides.map((o: any) => (<tr key={o.id} className="border-t border-gray-100"><td className="px-4 py-2 font-medium text-primary">{o.feeCategory.name}</td><td className="px-4 py-2 text-center"><span className={`text-xs px-2 py-0.5 rounded-full ${o.discountType === "PERCENTAGE" ? "bg-blue-50 text-blue-700" : "bg-emerald-50 text-emerald-700"}`}>{o.discountType}</span></td><td className="px-4 py-2 text-center font-semibold">{o.discountType === "PERCENTAGE" ? `${o.discountPercent}%` : `Rs ${o.overrideAmount}`}</td><td className="px-4 py-2 text-gray-500">{o.reason || "—"}</td>{!readOnly && <td className="px-4 py-2"><button onClick={() => handleRemove(o.id)} className="p-1.5 hover:bg-red-50 rounded text-gray-400 hover:text-red-600"><Trash2 size={14} /></button></td>}</tr>))}</tbody></table></div></div>)}
-        {overrides.length === 0 && <div className="card p-6 text-center text-gray-400 text-sm">No discounts.</div>}
-      </>)}
-      {!selectedStudent && <div className="card p-8 text-center text-gray-400">Select grade, section, and student.</div>}
+
+      {!selectedStudent ? <div className="card p-8 text-center text-slate-600">Select a grade, section, and student.</div> : (
+        <>
+          {ledger.error && <p role="alert" className="mb-3 text-sm text-red-700">Could not load the student’s billable fees. <button type="button" className="underline" onClick={() => void ledger.mutate()}>Retry</button></p>}
+          {!readOnly && (
+            <form className="card mb-4 p-4" onSubmit={event => {
+              event.preventDefault();
+              if (!categories.some(category => category.id === form.feeCategoryId) || form.amount.trim() === "") return;
+              const value = Number(form.amount);
+              void save(async () => {
+                await api.post("/fees/overrides", {
+                  studentId: selectedStudent, feeCategoryId: form.feeCategoryId, academicYearId: activeYear.id,
+                  discountType: form.discountType, reason: form.reason.trim() || undefined,
+                  ...(percent ? { discountPercent: value } : { overrideAmount: value }),
+                });
+                setForm(blankScholarship);
+              }, "Scholarship applied.");
+            }}>
+              <h3 className="mb-3 text-sm font-semibold text-primary">Apply Scholarship</h3>
+              <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+                <label className="label">Fee to discount<select className="input mt-1" value={form.feeCategoryId} required onChange={e => setForm({ ...form, feeCategoryId: e.target.value })}>
+                  <option value="">Choose a billed fee</option>
+                  {categories.map(category => <option key={category.id} value={category.id}>{category.name}</option>)}
+                </select></label>
+                <label className="label">Type<select className="input mt-1" value={form.discountType} onChange={e => setForm({ ...form, discountType: e.target.value, amount: "" })}>
+                  <option value="PERCENTAGE">Percentage discount</option>
+                  <option value="FLAT">Set a reduced fee</option>
+                </select></label>
+                <label className="label">{percent ? "Discount (%)" : "Fee after scholarship (Rs)"}
+                  <input className="input mt-1" type="number" required step="0.01" min={percent ? 0.01 : 0} max={percent ? 100 : 500000}
+                    value={form.amount} onChange={e => setForm({ ...form, amount: e.target.value })} />
+                </label>
+                <label className="label">Reason<input className="input mt-1" value={form.reason} maxLength={500} onChange={e => setForm({ ...form, reason: e.target.value })} /></label>
+              </div>
+              {ledger.isLoading && <p role="status" className="mt-2 text-xs text-slate-600">Loading billed fees…</p>}
+              {ledger.data && !categories.length && <p className="mt-2 text-xs text-slate-600">This student has no fees to discount.</p>}
+              <button className="btn-primary mt-3 text-xs" disabled={saving || Boolean(ledger.error) || !categories.some(category => category.id === form.feeCategoryId)}>
+                {saving ? "Saving…" : "Apply Scholarship"}
+              </button>
+            </form>
+          )}
+
+          {overrides.error ? (
+            <p role="alert" className="text-sm text-red-700">Could not load scholarships. <button type="button" className="underline" onClick={() => void overrides.mutate()}>Retry</button></p>
+          ) : overrides.isLoading ? <p role="status" className="text-sm text-slate-600">Loading scholarships…</p>
+            : !overrides.data?.length ? <div className="card p-6 text-center text-sm text-slate-600">No scholarships.</div>
+            : (
+              <div className="card overflow-x-auto">
+                <table className="w-full text-sm">
+                  <thead><tr className="table-header">
+                    <th scope="col" className="px-4 py-2 text-left">Fee category</th>
+                    <th scope="col" className="px-4 py-2 text-left">Scholarship</th>
+                    <th scope="col" className="px-4 py-2 text-left">Reason</th>
+                    {!readOnly && <th scope="col" className="px-4 py-2"><span className="sr-only">Action</span></th>}
+                  </tr></thead>
+                  <tbody>{overrides.data.map(entry => (
+                    <tr key={entry.id} className="border-t border-slate-100">
+                      <td className="px-4 py-2 font-medium text-primary">{entry.feeCategory.name}
+                        {unapplied.has(entry.feeCategory.id) && <span className="block text-xs text-amber-800">Unapplied · this fee is not billed to the student</span>}
+                      </td>
+                      <td className="px-4 py-2">{entry.discountType === "PERCENTAGE" ? `${entry.discountPercent}% off` : `Fee set to Rs ${entry.overrideAmount.toLocaleString()}`}</td>
+                      <td className="px-4 py-2 text-slate-600">{entry.reason || "—"}</td>
+                      {!readOnly && <td className="px-4 py-2 text-right">
+                        <button type="button" aria-label={`Remove scholarship for ${entry.feeCategory.name}`}
+                          disabled={saving} className="rounded p-1.5 text-red-700 hover:bg-red-50"
+                          onClick={() => void save(() => api.delete(`/fees/overrides/${entry.id}`), "Scholarship removed.")}>
+                          <Trash2 size={14} />
+                        </button>
+                      </td>}
+                    </tr>
+                  ))}</tbody>
+                </table>
+              </div>
+            )}
+        </>
+      )}
     </div>
   );
 }
 
 // ─── COLLECTION TAB (Redesigned) ────────────────────────
 
-function CollectionTab({ activeYear, grades, initialStudentId }: { activeYear: any; grades: Grade[]; initialStudentId: string | null }) {
+function CollectionTab({ activeYear, grades, initialStudentId, readOnly }: { activeYear: any; grades: Grade[]; initialStudentId: string | null; readOnly: boolean }) {
   const [selectedGrade, setSelectedGrade] = useState("");
   const [selectedSection, setSelectedSection] = useState("");
   const [currentMonth, setCurrentMonth] = useState(getCurrentBSMonthName);
@@ -348,7 +473,7 @@ function CollectionTab({ activeYear, grades, initialStudentId }: { activeYear: a
   // student closes the window where a payment could be taken against the student
   // the operator had just navigated away from.
   const { data: ledger, error: ledgerError, isLoading: loadingLedger, mutate: reloadLedger } = useSWR<LedgerData>(
-    openStudentId ? `/fees/student-ledger/${encodeURIComponent(openStudentId)}?academicYearId=${activeYear.id}` : null
+    openStudentId ? studentLedgerPath(openStudentId, activeYear.id) : null
   );
 
   // Payment date defaults to today in Nepal, seeded once per student so a
@@ -404,7 +529,7 @@ function CollectionTab({ activeYear, grades, initialStudentId }: { activeYear: a
   const selectedFixed = payFixed.flatMap(({ categoryId }) => {
     const fee = ledger?.fixedFees.find((item) => item.categoryId === categoryId);
     const amount = fee ? fee.amount - fee.paid : 0;
-    return amount > 0 ? [{ label: fee.categoryName, feeCategoryId: categoryId, amount }] : [];
+    return fee && amount > 0 ? [{ label: fee.categoryName, feeCategoryId: categoryId, amount }] : [];
   });
   const items = [
     ...selectedMonths.flatMap((month) => month.items),
@@ -413,7 +538,7 @@ function CollectionTab({ activeYear, grades, initialStudentId }: { activeYear: a
   const paymentTotal = items.reduce((sum, item) => sum + item.amount, 0);
 
   const handleCollect = async () => {
-    if (!ledger || !paymentDate || loadingLedger || saving) return;
+    if (readOnly || !ledger || !paymentDate || loadingLedger || saving) return;
     if (items.length === 0) { toast.error("Select months or fees to collect"); return; }
 
     setSaving(true);
@@ -471,16 +596,22 @@ function CollectionTab({ activeYear, grades, initialStudentId }: { activeYear: a
           <div className="card p-4 mb-4">
             <div className="flex items-center justify-between">
               <div><h2 className="font-display font-bold text-primary text-lg">{ledger.student.name}</h2><p className="text-sm text-gray-500">{ledger.student.className} — Section {ledger.student.section} {ledger.student.rollNo ? `• Roll ${ledger.student.rollNo}` : ""}</p></div>
-              <div className="text-right"><p className="text-xs text-gray-500">Payment Total</p><p className="text-lg font-bold text-primary">Rs {paymentTotal.toLocaleString()}</p></div>
+              {!readOnly && <div className="text-right"><p className="text-xs text-gray-500">Payment Total</p><p className="text-lg font-bold text-primary">Rs {paymentTotal.toLocaleString()}</p></div>}
             </div>
           </div>
 
-          <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_19rem]">
+          {Boolean(ledger.unappliedScholarships?.length) && (
+            <p className="mb-4 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
+              Unapplied scholarship for {ledger.unappliedScholarships?.map(({ name }) => name).join(", ")}. That fee category is not billed to this student.
+            </p>
+          )}
+
+          <div className={`grid items-start gap-4 ${readOnly ? "" : "lg:grid-cols-[minmax(0,1fr)_19rem]"}`}>
             <div className="min-w-0 space-y-4">
               <section className="card overflow-hidden">
                 <div className="border-b bg-gray-50 px-4 py-3">
                   <h3 className="text-sm font-semibold text-primary">Monthly Fees</h3>
-                  <p className="mt-1 text-xs text-slate-600">Select unpaid months, including future months in this academic year.</p>
+                  {!readOnly && <p className="mt-1 text-xs text-slate-600">Select unpaid months, including future months in this academic year.</p>}
                 </div>
                 <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-4">
                   {ledger.monthGrid.map((entry) => {
@@ -490,14 +621,17 @@ function CollectionTab({ activeYear, grades, initialStudentId }: { activeYear: a
                     const label = !remaining ? (entry.totalDue > 0 ? "Paid" : "No fee") : isFuture ? "Advance payment" : entry.monthIndex === calendarMonthIndex ? "Due this month" : "Overdue";
                     const statusColor = !remaining ? "text-emerald-700" : isFuture ? "text-blue-700" : entry.monthIndex === calendarMonthIndex ? "text-amber-800" : "text-red-700";
                     return (
-                      <button key={entry.month} type="button" disabled={!remaining || saving} aria-pressed={isSelected}
+                      <button key={entry.month} type="button" disabled={readOnly || !remaining || saving} aria-pressed={isSelected}
                         onClick={() => togglePayMonth(entry.month)}
                         className={`relative space-y-1 border-b border-r border-slate-100 p-3 text-left focus-visible:z-10 focus-visible:outline-2 focus-visible:outline-primary disabled:cursor-default ${isSelected ? "bg-blue-50 ring-2 ring-inset ring-primary" : remaining ? "bg-white hover:bg-slate-50" : "bg-slate-50"}`}>
                         <span className="flex items-center justify-between gap-1 text-sm font-semibold text-primary">{entry.month}{isSelected && <Check size={14} aria-hidden />}</span>
                         <span className={`block text-xs font-medium ${statusColor}`}>{label}</span>
                         {remaining > 0 && <span className="block text-sm font-bold text-slate-900">Rs {remaining.toLocaleString()}</span>}
                         {entry.categories.map((category, index) => (
-                          <span key={`${category.categoryId}-${index}`} className="block text-xs text-slate-600">{category.categoryName} · Rs {category.amount.toLocaleString()}</span>
+                          <span key={`${category.categoryId}-${index}`} className="block text-xs text-slate-600">
+                            {category.categoryName} · Rs {category.amount.toLocaleString()}
+                            <ScholarshipReduction fee={category} />
+                          </span>
                         ))}
                       </button>
                     );
@@ -514,10 +648,10 @@ function CollectionTab({ activeYear, grades, initialStudentId }: { activeYear: a
                       const isSelected = payFixed.some(({ categoryId }) => categoryId === fee.categoryId);
                       return (
                         <li key={fee.categoryId}>
-                          <button type="button" disabled={remaining <= 0 || saving} aria-pressed={isSelected}
+                          <button type="button" disabled={readOnly || remaining <= 0 || saving} aria-pressed={isSelected}
                             onClick={() => togglePayFixed(fee.categoryId, remaining)}
                             className={`flex w-full justify-between gap-2 px-4 py-2.5 text-left text-sm ${isSelected ? "bg-blue-50 ring-2 ring-inset ring-primary" : "enabled:hover:bg-slate-50"}`}>
-                            <span className="font-medium">{fee.categoryName}</span>
+                            <span className="font-medium">{fee.categoryName}<ScholarshipReduction fee={fee} /></span>
                             <span className={remaining > 0 ? "font-semibold text-primary" : "font-semibold text-emerald-700"}>{remaining > 0 ? `Rs ${remaining.toLocaleString()}` : "Paid"}</span>
                           </button>
                         </li>
@@ -528,7 +662,7 @@ function CollectionTab({ activeYear, grades, initialStudentId }: { activeYear: a
               )}
             </div>
 
-            <aside className="card p-4 lg:sticky lg:top-4">
+            {!readOnly && <aside className="card p-4 lg:sticky lg:top-4">
               <h3 className="text-sm font-semibold text-primary">Payment Summary</h3>
               {items.length === 0 ? (
                 <p className="mt-2 text-sm text-slate-600">Select months or fees to collect.</p>
@@ -563,10 +697,10 @@ function CollectionTab({ activeYear, grades, initialStudentId }: { activeYear: a
                   </div>
                 </>
               )}
-            </aside>
+            </aside>}
           </div>
 
-          {items.length > 0 && (
+          {!readOnly && items.length > 0 && (
             <div className="sticky bottom-0 z-10 mt-3 flex items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white p-3 shadow-sm lg:hidden">
               <div><p className="text-xs text-slate-600">Payment Total</p><strong className="text-lg text-primary">Rs {paymentTotal.toLocaleString()}</strong></div>
               <button type="button" onClick={handleCollect} disabled={saving || !paymentDate} className="btn-primary text-sm">

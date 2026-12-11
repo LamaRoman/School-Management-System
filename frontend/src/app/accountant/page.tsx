@@ -10,6 +10,7 @@ import {
 } from "lucide-react";
 import toast from "react-hot-toast";
 import { api } from "@/lib/api";
+import { useAuth } from "@/hooks/useAuth";
 import { groupReceipts, type Payment } from "@/lib/accountantReceipts";
 import { BS_MONTH_NAMES, formatBSDateLong } from "@/lib/bsDate";
 
@@ -184,12 +185,12 @@ function Trend({ values }: { values: Collections["trend"] }) {
 
 const reportUrl = (report: string) => `/accountant/reports?report=${report}`;
 const quickActions = [
-  { title: "Collect Fee", href: "/accountant/fees", icon: Banknote, tone: "text-emerald-600" },
+  { title: "Collect Fee", financeWrite: true, href: "/accountant/fees", icon: Banknote, tone: "text-emerald-600" },
   { title: "New Admission", href: "/accountant/admissions", icon: UserPlus, tone: "text-blue-700" },
   { title: "Find Student", href: "/accountant/students", icon: Search, tone: "text-blue-700" },
   { title: "Fee Defaulters", href: reportUrl("defaulters"), icon: AlertTriangle, tone: "text-red-600" },
-  { title: "Create Receipt", href: "/accountant/fees", icon: Receipt, tone: "text-blue-700" },
-  { title: "Reports", href: "/accountant/reports", icon: BarChart3, tone: "text-blue-700" },
+  { title: "Create Receipt", financeWrite: true, href: "/accountant/fees", icon: Receipt, tone: "text-blue-700" },
+  { title: "Fee Reports", href: "/accountant/reports", icon: BarChart3, tone: "text-blue-700" },
 ];
 
 async function printReceipt(receiptNumber: string) {
@@ -251,6 +252,7 @@ function FindReceipt() {
 const reportLinkClass = "inline-flex items-center gap-1 text-sm font-medium text-blue-700 hover:underline";
 
 export default function AccountantDashboardPage() {
+  const { user } = useAuth();
   const year = useSWR<{ id: string; yearBS: string } | null>("/academic-years/active");
   const collections = useSWR<Collections>("/accountant-reports/dashboard-collections", { refreshInterval: 60_000 });
   const [selectedMonth, setSelectedMonth] = useState("");
@@ -377,7 +379,7 @@ export default function AccountantDashboardPage() {
 
         <Panel title="Quick Actions" icon={Zap}>
           <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-            {quickActions.map(({ title, href, icon: Icon, tone }) => (
+            {quickActions.filter(action => !action.financeWrite || user?.role === "ACCOUNTANT").map(({ title, href, icon: Icon, tone }) => (
               <Link key={title} href={href} className="flex min-h-[4.5rem] flex-col items-center justify-center gap-2 rounded-xl border border-slate-200 bg-slate-50 p-2 text-center text-xs font-medium text-primary transition-colors hover:bg-blue-50 sm:text-sm">
                 <Icon size={20} className={tone} aria-hidden />{title}
               </Link>

@@ -62,6 +62,7 @@ function TeacherTabs() {
 }
 
 function AccountantTabs() {
+  const { user } = useAuth();
   const insets = useSafeAreaInsets();
   return (
     <Tab.Navigator screenOptions={makeOptions({
@@ -71,7 +72,7 @@ function AccountantTabs() {
       Profile: ['person', 'person-outline'],
     }, insets.bottom)}>
       <Tab.Screen name="Home" component={AccountantDashboard} options={{ title: 'Dashboard' }} />
-      <Tab.Screen name="Collect" component={FeeCollectionScreen} options={{ title: 'Fee Collection' }} />
+      <Tab.Screen name="Collect" component={FeeCollectionScreen} options={{ title: user?.role === 'ACCOUNTANT' ? 'Fee Collection' : 'Fee Overview' }} />
       <Tab.Screen name="Notices" component={NoticesScreen} />
       <Tab.Screen name="Profile" component={ProfileScreen} />
     </Tab.Navigator>

@@ -75,7 +75,8 @@ const navGroups: NavGroup[] = [
   {
     label: "Finance",
     items: [
-      { href: "/accountant/fees", label: "Fee Management", icon: Receipt },
+      { href: "/accountant/fees", label: "Fee Overview", icon: Receipt },
+      { href: "/accountant/accounting", label: "Accounting Overview", icon: BookOpen },
       { href: "/admin/notices", label: "Notice Board", icon: Megaphone },
     ],
   },

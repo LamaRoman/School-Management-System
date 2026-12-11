@@ -13,6 +13,7 @@ import {
   KeyboardAvoidingView,
   Platform,
 } from 'react-native';
+import { useAuth } from '../../hooks/useAuth';
 import { api, getErrorMessage } from '../../api/client';
 import { Card, Button, EmptyState, LoadingScreen } from '../../components/ui';
 import { Colors, Spacing, Radius, FontSize, FontWeight } from '../../theme';
@@ -107,6 +108,8 @@ const frow = StyleSheet.create({
 // ─── Main Screen ──────────────────────────────────────────────────────────────
 
 export default function FeeCollectionScreen() {
+  const { user } = useAuth();
+  const canCollect = user?.role === 'ACCOUNTANT';
   // Reference data
   const [grades, setGrades] = useState<Grade[]>([]);
   const [sections, setSections] = useState<Section[]>([]);
@@ -264,7 +267,7 @@ export default function FeeCollectionScreen() {
   // ── Collect ───────────────────────────────────────────────────────────────
 
   const handleCollect = useCallback(async () => {
-    if (!invoice || !selectedStudent || !activeYear) return;
+    if (!canCollect || !invoice || !selectedStudent || !activeYear) return;
 
     if (!/^\d{4}\/\d{2}\/\d{2}$/.test(paidDateBS.trim())) {
       Alert.alert('Error', 'Enter a valid payment date in YYYY/MM/DD format.');
@@ -315,7 +318,7 @@ export default function FeeCollectionScreen() {
     } finally {
       setPaying(false);
     }
-  }, [invoice, selectedStudent, activeYear, paidDateBS, advanceItems, grandTotal]);
+  }, [canCollect, invoice, selectedStudent, activeYear, paidDateBS, advanceItems, grandTotal]);
 
   // ── Derived ───────────────────────────────────────────────────────────────
 
@@ -439,7 +442,7 @@ export default function FeeCollectionScreen() {
             {!hasAnythingDue && advanceCount === 0 && (
               <Card>
                 <Text style={s.allPaid}>✅ All fees paid for {invoice.month}</Text>
-                {invoice.advanceMonths.length > 0 && (
+                {canCollect && invoice.advanceMonths.length > 0 && (
                   <Text style={s.hint}>You can still collect advance fees below.</Text>
                 )}
               </Card>
@@ -481,7 +484,7 @@ export default function FeeCollectionScreen() {
             )}
 
             {/* Advance stepper */}
-            {invoice.advanceMonths.length > 0 && (
+            {canCollect && invoice.advanceMonths.length > 0 && (
               <Card>
                 <SectionHeader title="Advance Payment" total={advanceTotal} color={Colors.success} />
                 <Text style={s.advanceSub}>Collect fees for upcoming months in advance.</Text>
@@ -541,6 +544,7 @@ export default function FeeCollectionScreen() {
                   {advanceTotal > 0 && <Text style={s.breakdown}>Advance ({advanceCount} month{advanceCount > 1 ? 's' : ''}): Rs {advanceTotal.toLocaleString()}</Text>}
                 </View>
 
+                {canCollect && <>
                 <Text style={s.fieldLbl}>Payment Date (BS) *</Text>
                 <TextInput
                   style={s.dateInput}
@@ -558,6 +562,7 @@ export default function FeeCollectionScreen() {
                   loading={paying}
                   style={{ marginTop: Spacing.md }}
                 />
+                </>}
               </Card>
             )}
           </View>

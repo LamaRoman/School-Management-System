@@ -8,10 +8,11 @@ let other: string;
 beforeAll(async () => {
   await cleanDatabase();
   const context = await seedSchoolContext({ schoolCode: "INV", adminEmail: "admin@inventory.test" });
-  await seedSchoolContext({ schoolCode: "ISO", adminEmail: "other@inventory.test" });
+  const outsideSchool = await seedSchoolContext({ schoolCode: "ISO", adminEmail: "other@inventory.test" });
+  await createTestUser(outsideSchool.school.id, "ACCOUNTANT", { email: "other-accountant@inventory.test" });
   await createTestUser(context.school.id, "ACCOUNTANT", { email: "accountant@inventory.test" });
   auth = authHeader((await loginAs("accountant@inventory.test")).token);
-  other = authHeader((await loginAs("other@inventory.test")).token);
+  other = authHeader((await loginAs("other-accountant@inventory.test")).token);
 });
 
 afterAll(async () => {

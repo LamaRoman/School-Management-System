@@ -9,6 +9,7 @@ import { assertPostingDate, createJournal, journalSelect, lockBooks } from "../s
 
 const router = Router();
 router.use(authenticate, authorize("ADMIN", "ACCOUNTANT"));
+const financeWrite = authorize("ACCOUNTANT");
 
 const starterLedgers = [
   { code: "1000", name: "Cash", group: LedgerGroup.CASH_IN_HAND },
@@ -66,7 +67,7 @@ router.get("/ledgers", async (req, res) => {
   }) });
 });
 
-router.post("/ledgers/starter", async (req, res) => {
+router.post("/ledgers/starter", financeWrite, async (req, res) => {
   const schoolId = getSchoolId(req);
   const result = await prisma.accountingLedger.createMany({
     data: starterLedgers.map(ledger => ({ ...ledger, schoolId })),
@@ -75,7 +76,7 @@ router.post("/ledgers/starter", async (req, res) => {
   res.status(201).json({ data: { created: result.count } });
 });
 
-router.post("/ledgers", async (req, res) => {
+router.post("/ledgers", financeWrite, async (req, res) => {
   const { code, name, group } = ledgerInput.parse(req.body);
   const ledger = await prisma.accountingLedger.create({
     data: { code, name, group, schoolId: getSchoolId(req) },
@@ -208,7 +209,7 @@ router.get("/ledger-statement", async (req, res) => {
   res.json({ data });
 });
 
-router.post("/journals", async (req, res) => {
+router.post("/journals", financeWrite, async (req, res) => {
   const input = posting.parse(req.body);
   const schoolId = getSchoolId(req);
   assertPostingDate(input.postingDate);
