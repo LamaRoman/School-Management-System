@@ -1,3 +1,4 @@
+import type { Prisma } from "@prisma/client";
 import { Router } from "express";
 import { z } from "zod";
 import prisma from "../utils/prisma";
@@ -46,25 +47,22 @@ router.get("/:id", authenticate, async (req, res) => {
   res.json({ data: year });
 });
 
+async function deactivateCurrentYears(tx: Prisma.TransactionClient, schoolId: string) {
+  // Lock the school even if it has no academic years yet, so concurrent
+  // activations for that school cannot both finish with an active year.
+  await tx.$queryRaw`SELECT id FROM schools WHERE id = ${schoolId} FOR NO KEY UPDATE`;
+  await tx.academicYear.updateMany({ where: { schoolId, isActive: true }, data: { isActive: false } });
+}
+
 // POST /api/academic-years
 router.post("/", authenticate, authorize("ADMIN"), async (req, res) => {
   const schoolId = getSchoolId(req);
   const data = yearSchema.parse(req.body);
-  if (data.isActive) {
-    // Only deactivate this school's years
-    await prisma.academicYear.updateMany({
-      where: { schoolId },
-      data: { isActive: false },
+  const year = await prisma.$transaction(async tx => {
+    if (data.isActive) await deactivateCurrentYears(tx, schoolId);
+    return tx.academicYear.create({
+      data: { schoolId, yearBS: data.yearBS, startDate: data.startDate, endDate: data.endDate, isActive: data.isActive },
     });
-  }
-  const year = await prisma.academicYear.create({
-    data: {
-      schoolId,
-      yearBS: data.yearBS,
-      startDate: data.startDate,
-      endDate: data.endDate,
-      isActive: data.isActive,
-    },
   });
   res.status(201).json({ data: year });
 });
@@ -74,18 +72,10 @@ router.put("/:id", authenticate, authorize("ADMIN"), async (req, res) => {
   const schoolId = getSchoolId(req);
   const data = yearSchema.partial().parse(req.body);
 
-  // Verify ownership
-  await prisma.academicYear.findFirstOrThrow({
-    where: { id: req.params.id, schoolId },
+  const year = await prisma.$transaction(async tx => {
+    if (data.isActive) await deactivateCurrentYears(tx, schoolId);
+    return tx.academicYear.update({ where: { id: req.params.id, schoolId }, data });
   });
-
-  if (data.isActive) {
-    await prisma.academicYear.updateMany({
-      where: { schoolId },
-      data: { isActive: false },
-    });
-  }
-  const year = await prisma.academicYear.update({ where: { id: req.params.id }, data });
   res.json({ data: year });
 });
 
