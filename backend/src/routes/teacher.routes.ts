@@ -4,7 +4,7 @@ import { z } from "zod";
 import { emailField } from "../utils/email";
 import { Prisma } from "@prisma/client";
 import prisma from "../utils/prisma";
-import { authenticate, authorize, invalidateUserCache, getSchoolId } from "../middleware/auth";
+import { authenticate, authorize, getSchoolId } from "../middleware/auth";
 import { AppError } from "../middleware/errorHandler";
 import { afterAdminPasswordReset } from "../utils/passwordReset";
 import { mangleEmail, unmangleEmail } from "../utils/deactivatedEmail";
@@ -224,12 +224,6 @@ router.put("/:id", authenticate, authorize("ADMIN"), async (req, res) => {
     });
   });
 
-  // After commit — this clears an in-memory cache, not database state. Busted in
-  // both directions: the cache holds a 60s active/inactive verdict, so skipping
-  // it on reactivation left a stale "inactive" that 401s a teacher who has just
-  // been let back in and can log in perfectly well.
-  if (linkedUserId && data.isActive !== undefined) invalidateUserCache(linkedUserId);
-
   res.json({ data: updated });
 });
 
@@ -355,9 +349,6 @@ router.delete("/:id", authenticate, authorize("ADMIN"), async (req, res) => {
     }
   });
 
-  // After commit — this clears an in-memory cache, not database state.
-  if (teacher.user) invalidateUserCache(teacher.user.id);
-
   res.json({ data: { message: `${teacher.name} deactivated` } });
 });
 
@@ -386,7 +377,6 @@ router.delete("/:id/permanent", authenticate, authorize("ADMIN"), async (req, re
     if (teacher.user?.isActive) await tx.user.update({ where: { id: teacher.user.id }, data: { isActive: false } });
     await tx.teacher.delete({ where: { id: teacher.id } }); // cascades assignments; user.teacherId -> null
   });
-  if (teacher.user) invalidateUserCache(teacher.user.id);
 
   res.json({ data: { message: `${teacher.name} permanently deleted` } });
 });

@@ -17,6 +17,9 @@ const quantity = z.string().regex(/^\d{1,9}(?:\.\d{1,3})?$/).transform(value => 
   .refine(value => value.greaterThan(0), "Quantity must be positive");
 const price = z.string().regex(/^\d{1,11}(?:\.\d{1,2})?$/).transform(value => new Prisma.Decimal(value))
   .refine(value => value.greaterThan(0), "Unit price must be positive");
+const vatRateInput = z.string().regex(/^\d{1,3}(?:\.\d{1,2})?$/).transform(value => new Prisma.Decimal(value))
+  .refine(value => value.greaterThan(0) && value.lessThanOrEqualTo(100), "Enter a VAT rate between 0 and 100 percent.");
+const vatAmountInput = z.string().regex(/^\d{1,14}(?:\.\d{1,2})?$/).transform(value => new Prisma.Decimal(value));
 const header = z.object({
   postingDate: z.string().regex(/^\d{4}\/\d{2}\/\d{2}$/),
   narration: z.string().trim().min(1).max(500),
@@ -26,7 +29,11 @@ const header = z.object({
 const invoiceSchema = header.extend({
   kind: z.enum(["PURCHASE", "SALE"]),
   partyLedgerId: id,
-  lines: z.array(z.object({ itemId: id, quantity, unitPrice: price })).min(1).max(50),
+  lines: z.array(z.object({
+    itemId: id, quantity, unitPrice: price, vatRate: vatRateInput.optional(), vatAmount: vatAmountInput.optional(),
+  })).min(1).max(50),
+}).refine(input => input.lines.every(line => input.kind === "PURCHASE" ? line.vatRate === undefined : line.vatAmount === undefined), {
+  message: "Enter the VAT amount from a purchase invoice or a VAT rate on a sale.",
 });
 const returnSchema = header.extend({
   kind: z.enum(["DEBIT_NOTE", "CREDIT_NOTE"]),
@@ -47,14 +54,14 @@ const maxQuantity = new Prisma.Decimal("9999999999999.999");
 const rounded = (amount: Prisma.Decimal) => amount.toDecimalPlaces(2, Prisma.Decimal.ROUND_HALF_UP);
 
 const documentSelect = {
-  id: true, kind: true, total: true, externalRef: true,
+  id: true, kind: true, total: true, vatAmount: true, externalRef: true,
   journal: { select: { number: true, postingDate: true, narration: true } },
   partyLedger: { select: { id: true, code: true, name: true } },
   original: { select: { id: true, kind: true, journal: { select: { number: true } } } },
   lines: {
     orderBy: { position: "asc" },
     select: {
-      id: true, originalLineId: true, quantity: true, unitPrice: true, amount: true, cost: true,
+      id: true, originalLineId: true, quantity: true, unitPrice: true, amount: true, cost: true, vatRate: true, vatAmount: true,
       item: { select: { id: true, code: true, name: true, unit: true } },
       returns: { select: { quantity: true } },
     },
@@ -132,11 +139,17 @@ const systemLedgers = [
   { role: InventoryLedgerRole.PURCHASE_RETURN_VARIANCE, code: "INV-VARIANCE", name: "Purchase Return Variance", group: LedgerGroup.DIRECT_EXPENSES },
 ];
 
-async function ensureSystemLedgers(tx: Prisma.TransactionClient, schoolId: string) {
+const vatLedgers = {
+  INPUT_VAT: { role: InventoryLedgerRole.INPUT_VAT, code: "VAT-INPUT", name: "Input VAT", group: LedgerGroup.DUTIES_AND_TAXES },
+  OUTPUT_VAT: { role: InventoryLedgerRole.OUTPUT_VAT, code: "VAT-OUTPUT", name: "Output VAT", group: LedgerGroup.DUTIES_AND_TAXES },
+};
+
+async function ensureSystemLedgers(tx: Prisma.TransactionClient, schoolId: string, vatRole?: keyof typeof vatLedgers) {
   const existing = await tx.accountingLedger.findMany({ where: { schoolId }, select: { id: true, code: true, inventoryRole: true } });
   const byRole = new Map(existing.map(ledger => [ledger.inventoryRole, ledger.id]));
   const occupied = new Set(existing.map(ledger => ledger.code));
-  for (const { role, code, name, group } of systemLedgers) {
+  const required = vatRole ? [...systemLedgers, vatLedgers[vatRole]] : systemLedgers;
+  for (const { role, code, name, group } of required) {
     if (byRole.has(role)) continue;
     let available = code;
     for (let suffix = 2; occupied.has(available); suffix++) available = `${code}-${suffix}`;
@@ -154,6 +167,8 @@ type DocumentLine = {
   unitPrice: Prisma.Decimal;
   amount: Prisma.Decimal;
   cost: Prisma.Decimal;
+  vatRate?: Prisma.Decimal | null;
+  vatAmount: Prisma.Decimal;
   originalLineId?: string;
 };
 
@@ -168,11 +183,13 @@ async function invoiceLines(tx: Prisma.TransactionClient, schoolId: string, inpu
   const stocks = await tx.stockItem.findMany({ where: { schoolId, id: { in: ids } } });
   if (stocks.length !== ids.length) throw new AppError("Choose stock items from this school.");
   const byId = new Map(stocks.map(stock => [stock.id, stock]));
-  return input.lines.map(({ itemId, quantity, unitPrice }): DocumentLine => {
+  return input.lines.map(({ itemId, quantity, unitPrice, vatRate, vatAmount }): DocumentLine => {
     const stock = byId.get(itemId)!;
     const amount = rounded(quantity.mul(unitPrice));
     if (amount.equals(0) || amount.greaterThan(maxValue)) throw new AppError("Each invoice line must have a supported positive value.");
-    return { stock, quantity, unitPrice, amount, cost: input.kind === "PURCHASE" ? amount : outgoingCost(stock, quantity) };
+    const tax = vatAmount ?? (vatRate ? rounded(amount.mul(vatRate).div(100)) : zero);
+    if (tax.greaterThan(amount)) throw new AppError("VAT cannot exceed the line amount.");
+    return { stock, quantity, unitPrice, amount, vatRate, vatAmount: tax, cost: input.kind === "PURCHASE" ? amount : outgoingCost(stock, quantity) };
   });
 }
 
@@ -196,13 +213,14 @@ async function returnLines(tx: Prisma.TransactionClient, schoolId: string, input
       .minus(rounded(value.mul(alreadyReturned).div(line.quantity)));
     return {
       stock: line.item, quantity, unitPrice: line.unitPrice, amount: proration(line.amount), originalLineId,
+      vatRate: line.vatRate, vatAmount: proration(line.vatAmount),
       cost: input.kind === "DEBIT_NOTE" ? outgoingCost(line.item, quantity) : proration(line.cost),
     };
   });
   return { original, lines };
 }
 
-router.post("/documents", financeWrite, async (req, res) => {
+router.post(["/documents", "/documents/with-vat"], financeWrite, async (req, res) => {
   const input = postingSchema.parse(req.body);
   const schoolId = getSchoolId(req);
   assertPostingDate(input.postingDate);
@@ -241,12 +259,16 @@ router.post("/documents", financeWrite, async (req, res) => {
       partyLedgerId = party.id;
       lines = await invoiceLines(tx, schoolId, input);
     }
-    const total = lines.reduce((sum, line) => sum.plus(line.amount), zero);
+    const subtotal = lines.reduce((sum, line) => sum.plus(line.amount), zero);
+    const vatAmount = lines.reduce((sum, line) => sum.plus(line.vatAmount), zero);
+    const total = subtotal.plus(vatAmount);
     const cost = lines.reduce((sum, line) => sum.plus(line.cost), zero);
     if (total.greaterThan(maxValue) || cost.greaterThan(maxValue)) throw new AppError("Document value exceeds the supported amount.");
     if (total.equals(0) && cost.equals(0)) throw new AppError("Choose quantities that produce a nonzero return value.");
 
-    const system = await ensureSystemLedgers(tx, schoolId);
+    const purchaseSide = input.kind === "PURCHASE" || input.kind === "DEBIT_NOTE";
+    const vatRole = vatAmount.isZero() ? undefined : purchaseSide ? "INPUT_VAT" : "OUTPUT_VAT";
+    const system = await ensureSystemLedgers(tx, schoolId, vatRole);
     const stockLedger = system.get(InventoryLedgerRole.STOCK)!;
     const salesLedger = system.get(InventoryLedgerRole.SALES)!;
     const costLedger = system.get(InventoryLedgerRole.COST_OF_SALES)!;
@@ -256,18 +278,23 @@ router.post("/documents", financeWrite, async (req, res) => {
       credit: signedDebit.lessThan(0) ? signedDebit.negated() : zero,
     });
     const journalByKind = {
-      PURCHASE: () => [postLine(stockLedger, total), postLine(partyLedgerId, total.negated())],
-      SALE: () => [postLine(partyLedgerId, total), postLine(salesLedger, total.negated()), postLine(costLedger, cost), postLine(stockLedger, cost.negated())],
-      DEBIT_NOTE: () => [postLine(partyLedgerId, total), postLine(stockLedger, cost.negated()), postLine(varianceLedger, cost.minus(total))],
-      CREDIT_NOTE: () => [postLine(salesLedger, total), postLine(partyLedgerId, total.negated()), postLine(stockLedger, cost), postLine(costLedger, cost.negated())],
+      PURCHASE: () => [postLine(stockLedger, subtotal), postLine(partyLedgerId, total.negated())],
+      SALE: () => [postLine(partyLedgerId, total), postLine(salesLedger, subtotal.negated()), postLine(costLedger, cost), postLine(stockLedger, cost.negated())],
+      DEBIT_NOTE: () => [postLine(partyLedgerId, total), postLine(stockLedger, cost.negated()), postLine(varianceLedger, cost.minus(subtotal))],
+      CREDIT_NOTE: () => [postLine(salesLedger, subtotal), postLine(partyLedgerId, total.negated()), postLine(stockLedger, cost), postLine(costLedger, cost.negated())],
     };
+    const journalLines = journalByKind[input.kind]();
+    if (vatRole) {
+      const taxDebit = input.kind === "PURCHASE" || input.kind === "CREDIT_NOTE" ? vatAmount : vatAmount.negated();
+      journalLines.push(postLine(system.get(vatRole)!, taxDebit));
+    }
     const journal = await createJournal(tx, {
       schoolId, kind: input.kind, postingDate: input.postingDate, narration: input.narration,
       createdById: req.user!.userId, requestKey, requestHash,
-      lines: journalByKind[input.kind]().filter(line => !line.debit.equals(0) || !line.credit.equals(0)),
+      lines: journalLines.filter(line => !line.debit.equals(0) || !line.credit.equals(0)),
     });
     const document = await tx.stockDocument.create({
-      data: { schoolId, journalId: journal.id, kind: input.kind, partyLedgerId, originalId, externalRef: input.externalRef || null, total },
+      data: { schoolId, journalId: journal.id, kind: input.kind, partyLedgerId, originalId, externalRef: input.externalRef || null, total, vatAmount },
     });
 
     const incoming = input.kind === "PURCHASE" || input.kind === "CREDIT_NOTE";
@@ -278,8 +305,8 @@ router.post("/documents", financeWrite, async (req, res) => {
       await tx.stockItem.update({ where: { id: stock.id }, data: { quantity: balance, stockValue: value } });
     }
     await tx.stockDocumentLine.createMany({
-      data: lines.map(({ stock, quantity, unitPrice, amount, cost, originalLineId }, position) => ({
-        schoolId, documentId: document.id, itemId: stock.id, quantity, unitPrice, amount, cost, originalLineId, position,
+      data: lines.map(({ stock, quantity, unitPrice, amount, cost, vatRate, vatAmount, originalLineId }, position) => ({
+        schoolId, documentId: document.id, itemId: stock.id, quantity, unitPrice, amount, cost, vatRate, vatAmount, originalLineId, position,
       })),
     });
     return {

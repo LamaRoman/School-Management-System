@@ -129,3 +129,52 @@ it("supports an earlier cutoff and a school-scoped, read-only report", async () 
   await request(app).get(endpoint).set("Authorization", accountant).query({ from: to, to: prior }).expect(400);
   await request(app).get(endpoint).set("Authorization", accountant).query({ from, to: "2083/13/01" }).expect(400);
 });
+
+it("reconciles cash flow to cash and bank ledgers without counting transfers or credit transactions", async () => {
+  const cashFlow = (authorization: string, start: string, end: string) =>
+    request(app).get("/accounting/cash-flow").set("Authorization", authorization).query({ from: start, to: end });
+  const lookup = (data: { sections: { section: string }[] }, name: string) => data.sections.find(row => row.section === name);
+  const term = (await cashFlow(admin, from, to).expect(200)).body.data;
+  expect(term).toMatchObject({ openingBalance: "5100.00", netChange: "1130.42", closingBalance: "6230.42", unclassifiedVouchers: [] });
+  expect(lookup(term, "operating")).toMatchObject({ inflows: "1250.67", outflows: "120.25", net: "1130.42" });
+  expect(lookup(term, "investing")).toMatchObject({ inflows: "0.00", outflows: "0.00", net: "0.00" });
+  expect(lookup(term, "openingEntries")).toMatchObject({ net: "0.00" });
+
+  const empty = (await cashFlow(other, from, to).expect(200)).body.data;
+  expect(empty).toMatchObject({ openingBalance: "0.00", netChange: "0.00", closingBalance: "0.00", unclassifiedVouchers: [] });
+  await cashFlow(teacher, from, to).expect(403);
+  await cashFlow(admin, to, prior).expect(400);
+
+  const chart = (await request(app).get("/accounting/ledgers").set("Authorization", accountant)
+    .query({ asOf: to }).expect(200)).body.data;
+  const bank = chart.find(ledger => ledger.name === "Bank").id;
+  const openingEquity = chart.find(ledger => ledger.name === "Opening Balance Equity").id;
+  const post = async (path: string, data: object) =>
+    (await request(app).post(path).set("Authorization", accountant).send(data).expect(201)).body.data;
+  const equipment = await post("/accounting/ledgers", { code: "1500", name: "Equipment", group: "FIXED_ASSETS" });
+  const capital = await post("/accounting/ledgers", { code: "3100", name: "Contributed Capital", group: "CAPITAL_ACCOUNT" });
+  const liability = await post("/accounting/ledgers", { code: "2200", name: "Other Liability", group: "CURRENT_LIABILITIES" });
+  const postingDate = addDaysBS(to, 1);
+  const voucher = (data: object) => post("/accounting/journals", {
+    postingDate, narration: "Cash flow fixture", requestKey: randomUUID(), ...data,
+  });
+  await voucher({ kind: "PAYMENT", fromLedgerId: bank, toLedgerId: equipment.id, amount: "112.34" });
+  await voucher({ kind: "RECEIPT", fromLedgerId: capital.id, toLedgerId: bank, amount: "85.67" });
+  await voucher({ kind: "RECEIPT", fromLedgerId: liability.id, toLedgerId: bank, amount: "10.12" });
+  await voucher({ kind: "JOURNAL", lines: [
+    { ledgerId: bank, debit: "20.11", credit: "0" },
+    { ledgerId: openingEquity, debit: "0", credit: "20.11" },
+  ] });
+  const next = (await cashFlow(accountant, postingDate, postingDate).expect(200)).body.data;
+  expect(next).toMatchObject({ openingBalance: "6230.42", netChange: "2.56", closingBalance: "6232.98" });
+  expect(lookup(next, "investing")).toMatchObject({ net: "-112.34" });
+  expect(lookup(next, "financing")).toMatchObject({ net: "85.67" });
+  expect(lookup(next, "openingEntries")).toMatchObject({ net: "20.11" });
+  expect(next.unclassifiedVouchers).toMatchObject([{ date: postingDate, amount: "10.12" }]);
+  const balance = (await request(app).get(endpoint).set("Authorization", admin)
+    .query({ from: postingDate, to: postingDate }).expect(200)).body.data.balanceSheet;
+  expect(balance.assets).toEqual(expect.arrayContaining([
+    expect.objectContaining({ name: "Bank", amount: "5932.98" }),
+    expect.objectContaining({ name: "Petty Cash", amount: "300.00" }),
+  ]));
+});

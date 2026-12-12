@@ -3,7 +3,7 @@ import { z } from "zod";
 import { emailField } from "../utils/email";
 import bcrypt from "bcryptjs";
 import prisma from "../utils/prisma";
-import { authenticate, authorize, getSchoolId, invalidateUserCache } from "../middleware/auth";
+import { authenticate, authorize, getSchoolId } from "../middleware/auth";
 import { AppError } from "../middleware/errorHandler";
 import { afterAdminPasswordReset } from "../utils/passwordReset";
 
@@ -55,7 +55,6 @@ router.put("/:id/toggle", authenticate, authorize("ADMIN"), async (req, res) => 
     data: { isActive: !user.isActive },
     select: { id: true, email: true, role: true, isActive: true },
   });
-  invalidateUserCache(user.id);
   res.json({ data: updated });
 });
 

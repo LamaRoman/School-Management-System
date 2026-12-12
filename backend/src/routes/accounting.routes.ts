@@ -8,6 +8,7 @@ import prisma from "../utils/prisma";
 import { assertPostingDate, createJournal, journalSelect, lockBooks } from "../services/accounting.service";
 import { todayInNepalBS } from "../services/feeReceiptDate.service";
 import { financialStatements } from "../services/financialStatements.service";
+import { cashFlowStatement } from "../services/cashFlow.service";
 
 const router = Router();
 router.use(authenticate, authorize("ADMIN", "ACCOUNTANT"));
@@ -49,6 +50,8 @@ const manualJournal = header.extend({
   })).min(2).max(30),
 });
 const posting = z.union([voucher, manualJournal]);
+const isStockManaged = (ledger: { inventoryRole: string | null }) =>
+  ledger.inventoryRole !== null && ledger.inventoryRole !== "INPUT_VAT" && ledger.inventoryRole !== "OUTPUT_VAT";
 const liquidGroups: ReadonlySet<LedgerGroup> = new Set([LedgerGroup.CASH_IN_HAND, LedgerGroup.BANK_ACCOUNTS]);
 const reportingDate = z.string().regex(/^\d{4}\/\d{2}\/\d{2}$/);
 
@@ -69,7 +72,7 @@ router.get("/ledgers", async (req, res) => {
     const total = totalsByLedger.get(id);
     const debit = total?.debit ?? new Prisma.Decimal(0);
     const credit = total?.credit ?? new Prisma.Decimal(0);
-    return { id, code, name, group, managedByStock: inventoryRole !== null, debit: debit.toFixed(2), credit: credit.toFixed(2), balance: debit.minus(credit).toFixed(2) };
+    return { id, code, name, group, managedByStock: isStockManaged({ inventoryRole }), debit: debit.toFixed(2), credit: credit.toFixed(2), balance: debit.minus(credit).toFixed(2) };
   }) });
 });
 
@@ -129,7 +132,7 @@ router.get("/day-book", async (req, res) => {
           lines: {
             orderBy: { position: "asc" },
             select: {
-              quantity: true, unitPrice: true, amount: true,
+              quantity: true, unitPrice: true, amount: true, vatAmount: true,
               item: { select: { name: true, unit: true } },
             },
           },
@@ -166,12 +169,22 @@ router.get("/day-book", async (req, res) => {
   });
 });
 
-router.get("/financial-statements", async (req, res) => {
-  const { from, to } = z.object({ from: reportingDate, to: reportingDate }).parse(req.query);
+function statementRange(query: unknown) {
+  const { from, to } = z.object({ from: reportingDate, to: reportingDate }).parse(query);
   assertPostingDate(from);
   assertPostingDate(to);
   if (from > to) throw new AppError("The start date must be on or before the end date.");
+  return { from, to };
+}
+
+router.get("/financial-statements", async (req, res) => {
+  const { from, to } = statementRange(req.query);
   res.json({ data: await financialStatements(getSchoolId(req), from, to) });
+});
+
+router.get("/cash-flow", async (req, res) => {
+  const { from, to } = statementRange(req.query);
+  res.json({ data: await cashFlowStatement(getSchoolId(req), from, to) });
 });
 
 router.get("/ledger-statement", async (req, res) => {
@@ -354,7 +367,7 @@ router.post("/journals", financeWrite, async (req, res) => {
       select: { id: true, group: true, inventoryRole: true },
     });
     if (ledgers.length !== ledgerIds.length) throw new AppError("Choose ledgers from this school’s chart of accounts.");
-    if (ledgers.some(ledger => ledger.inventoryRole)) throw new AppError("Post to inventory system ledgers through Purchases, Sales, or their returns.");
+    if (ledgers.some(isStockManaged)) throw new AppError("Post to inventory system ledgers through Purchases, Sales, or their returns.");
     if (input.kind !== "JOURNAL") {
       const groups = new Map(ledgers.map(ledger => [ledger.id, ledger.group]));
       const fromLiquid = liquidGroups.has(groups.get(input.fromLedgerId)!);

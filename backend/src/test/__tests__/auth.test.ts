@@ -355,8 +355,6 @@ describe("POST /auth/logout", () => {
     expect(res.body.data.message).toMatch(/logged out/i);
 
     // Token should now be revoked — /me should fail
-    // Note: there's a 30s negative cache on the blocklist, but since we just
-    // wrote the entry AND invalidated the cache, this should work immediately.
     await request(app)
       .get("/auth/me")
       .set("Authorization", authHeader(token))
