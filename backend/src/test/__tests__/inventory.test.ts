@@ -216,3 +216,46 @@ it("posts optional VAT under Duties and Taxes and reverses the original amounts 
   expect(await balances()).toMatchObject({ "VAT Supplier": "-536.16", "VAT Customer": "0.00", "Output VAT": "0.00" });
   expect((await catalog()).items).toContainEqual(expect.objectContaining({ id: item.id, quantity: "5", stockValue: "500.15" }));
 });
+
+it("reports VAT cash movements when paid while keeping unpaid VAT invoices out of cash flow", async () => {
+  const bank = (await create("/accounting/ledgers", { name: "Bank", code: "1100", group: "BANK_ACCOUNTS" })).id;
+  const group = await create("/inventory/groups", { name: "Cash Flow Supplies" });
+  const category = await create("/inventory/categories", { name: "Cash Flow Items", groupId: group.id });
+  const item = await create("/inventory/items", { name: "Notebook", code: "CF-VAT", categoryId: category.id, unit: "piece" });
+  const supplier = await create("/accounting/ledgers", { name: "Cash Flow Supplier", code: "2105", group: "CURRENT_LIABILITIES" });
+  const customer = await create("/accounting/ledgers", { name: "Cash Flow Customer", code: "1205", group: "CURRENT_ASSETS" });
+  await post({
+    kind: "PURCHASE", partyLedgerId: supplier.id, lines: [{ itemId: item.id, quantity: "2", unitPrice: "45", vatAmount: "11.70" }],
+  }).expect(201);
+  await post({
+    kind: "SALE", partyLedgerId: customer.id, lines: [{ itemId: item.id, quantity: "2", unitPrice: "100", vatRate: "13" }],
+  }).expect(201);
+
+  const cashFlow = async (date: string) =>
+    (await request(app).get("/accounting/cash-flow").set("Authorization", auth).query({ from: date, to: date }).expect(200)).body.data;
+  expect(await cashFlow("2083/08/24")).toMatchObject({ netChange: "0.00", closingBalance: "0.00" });
+
+  const ledgers = (await request(app).get("/accounting/ledgers").set("Authorization", auth).expect(200)).body.data;
+  const ledger = (name: string) => ledgers.find(entry => entry.name === name).id;
+  const inputVAT = ledger("Input VAT");
+  const outputVAT = ledger("Output VAT");
+  const settle = (narration: string, data: object) => create("/accounting/journals", {
+    postingDate: "2083/08/25", narration, requestKey: randomUUID(), ...data,
+  });
+  await settle("Apply input VAT credit", { kind: "JOURNAL", lines: [
+    { ledgerId: outputVAT, debit: "11.70", credit: "0" },
+    { ledgerId: inputVAT, debit: "0", credit: "11.70" },
+  ] });
+  await settle("Collect customer invoice", { kind: "RECEIPT", fromLedgerId: customer.id, toLedgerId: bank, amount: "226" });
+  await settle("Pay supplier invoice", { kind: "PAYMENT", fromLedgerId: bank, toLedgerId: supplier.id, amount: "101.70" });
+  await settle("Remit net VAT", { kind: "PAYMENT", fromLedgerId: bank, toLedgerId: outputVAT, amount: "14.30" });
+
+  const paid = await cashFlow("2083/08/25");
+  expect(paid).toMatchObject({ openingBalance: "0.00", netChange: "110.00", closingBalance: "110.00" });
+  expect(paid.sections).toEqual(expect.arrayContaining([
+    { section: "operating", inflows: "0.00", outflows: "14.30", net: "-14.30" },
+    { section: "unclassified", inflows: "226.00", outflows: "101.70", net: "124.30" },
+  ]));
+  expect(paid.unclassifiedVouchers).toMatchObject([{ amount: "226.00" }, { amount: "-101.70" }]);
+  expect(await balances()).toMatchObject({ Bank: "110.00", "Cash Flow Supplier": "0.00", "Cash Flow Customer": "0.00" });
+});

@@ -8,6 +8,7 @@ import prisma from "../utils/prisma";
 import { assertPostingDate, createJournal, journalSelect, lockBooks } from "../services/accounting.service";
 import { todayInNepalBS } from "../services/feeReceiptDate.service";
 import { financialStatements } from "../services/financialStatements.service";
+import { cashFlowStatement } from "../services/cashFlow.service";
 
 const router = Router();
 router.use(authenticate, authorize("ADMIN", "ACCOUNTANT"));
@@ -168,12 +169,22 @@ router.get("/day-book", async (req, res) => {
   });
 });
 
-router.get("/financial-statements", async (req, res) => {
-  const { from, to } = z.object({ from: reportingDate, to: reportingDate }).parse(req.query);
+function statementRange(query: unknown) {
+  const { from, to } = z.object({ from: reportingDate, to: reportingDate }).parse(query);
   assertPostingDate(from);
   assertPostingDate(to);
   if (from > to) throw new AppError("The start date must be on or before the end date.");
+  return { from, to };
+}
+
+router.get("/financial-statements", async (req, res) => {
+  const { from, to } = statementRange(req.query);
   res.json({ data: await financialStatements(getSchoolId(req), from, to) });
+});
+
+router.get("/cash-flow", async (req, res) => {
+  const { from, to } = statementRange(req.query);
+  res.json({ data: await cashFlowStatement(getSchoolId(req), from, to) });
 });
 
 router.get("/ledger-statement", async (req, res) => {
