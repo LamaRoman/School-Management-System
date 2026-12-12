@@ -21,7 +21,8 @@ export async function cashFlowStatement(schoolId: string, from: string, to: stri
              line.debit - line.credit AS balance,
              CASE
                WHEN ledger."group" IN ('CASH_IN_HAND', 'BANK_ACCOUNTS') THEN NULL
-               WHEN ledger.fee_role IN ('RECEIPTS_CLEARING', 'DEPOSITS_IN_TRANSIT') THEN 'operating'
+               WHEN ledger.fee_role IN ('RECEIPTS_CLEARING', 'DEPOSITS_IN_TRANSIT')
+                 OR ledger.inventory_role IN ('INPUT_VAT', 'OUTPUT_VAT') THEN 'operating'
                WHEN ledger."group" IN ('DIRECT_INCOME', 'INDIRECT_INCOME', 'DIRECT_EXPENSES', 'INDIRECT_EXPENSES') THEN 'operating'
                WHEN ledger."group" = 'FIXED_ASSETS' THEN 'investing'
                WHEN ledger."group" = 'CAPITAL_ACCOUNT' AND ledger.code = '3000'
