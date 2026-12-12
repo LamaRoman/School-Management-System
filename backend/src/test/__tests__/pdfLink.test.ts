@@ -210,3 +210,16 @@ describe("the normal permission rules still apply", () => {
     await request(app).get(url).expect(401);
   });
 });
+
+it("revokes a report card download link at sign-out and allows a new link after login", async () => {
+  const { token } = await loginAs(ctx.admin.email);
+  const before = await linkFor(token, termPath()).expect(200);
+  await request(app).get(before.body.data.url).expect(200);
+
+  await request(app).post("/auth/logout").set("Authorization", authHeader(token)).expect(200);
+  await request(app).get(before.body.data.url).expect(401);
+
+  const fresh = await loginAs(ctx.admin.email);
+  const after = await linkFor(fresh.token, termPath()).expect(200);
+  await request(app).get(after.body.data.url).expect(200);
+});

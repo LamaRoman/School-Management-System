@@ -457,6 +457,7 @@ model User {
   isActive  Boolean  @default(true) @map("is_active")
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @updatedAt @map("updated_at")
+  sessionVersion Int @default(0) @map("session_version")
 
   school         School?  @relation(fields: [schoolId], references: [id], onDelete: Cascade)
   student Student? @relation(fields: [studentId], references: [id], onDelete: SetNull)
@@ -1006,6 +1007,7 @@ model RefreshToken {
   // for REFRESH_GRACE_MS so a client whose refresh response was lost (weak mobile
   // network) can retry; after that it is rejected and swept.
   rotatedAt DateTime? @map("rotated_at")
+  sessionVersion Int @default(0) @map("session_version")
 
   user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
 

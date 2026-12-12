@@ -4,7 +4,7 @@ import bcrypt from "bcryptjs";
 import jwt, { SignOptions } from "jsonwebtoken";
 import { z } from "zod";
 import prisma from "../utils/prisma";
-import { authenticate, invalidateBlocklistCache, isRetiredLoginRole } from "../middleware/auth";
+import { authenticate, isRetiredLoginRole } from "../middleware/auth";
 import { AppError } from "../middleware/errorHandler";
 import logger from "../utils/logger";
 import { emailField } from "../utils/email";
@@ -89,23 +89,25 @@ function hashToken(raw: string): string {
 // a replay after this window is rejected exactly as before.
 export const REFRESH_GRACE_MS = 30_000;
 
-async function createRefreshToken(userId: string): Promise<string> {
+async function createRefreshToken(userId: string, sessionVersion: number): Promise<string> {
   const raw = randomBytes(48).toString("base64url"); // 48 bytes = 64 chars
   const tokenHash = hashToken(raw);
   await prisma.refreshToken.create({
     data: {
       tokenHash,
       userId,
+      sessionVersion,
       expiresAt: new Date(Date.now() + REFRESH_TOKEN_MS),
     },
   });
   return raw;
 }
 
-function signAccessToken(user: { id: string; email: string; role: string; schoolId: string | null }): string {
+function signAccessToken(user: { id: string; email: string; role: string; schoolId: string | null; sessionVersion: number }): string {
   return jwt.sign(
     {
       jti: randomUUID(),
+      sessionVersion: user.sessionVersion,
       userId: user.id,
       email: user.email,
       role: user.role,
@@ -195,7 +197,7 @@ router.post("/login", async (req, res) => {
 
   // Issue tokens
   const accessToken = signAccessToken(user);
-  const refreshToken = await createRefreshToken(user.id);
+  const refreshToken = await createRefreshToken(user.id, user.sessionVersion);
 
   // Clear stale cookies from previous sessions (handles option mismatches
   // from earlier deployments).
@@ -222,7 +224,7 @@ router.post("/login", async (req, res) => {
 
 // ─── POST /api/auth/refresh ──────────────────────────────
 // Accepts refresh token from HttpOnly cookie (web) or request body (mobile).
-// Rotates the refresh token on every use (old one is deleted).
+// Rotates the refresh token and keeps the old one for the retry grace period.
 router.post("/refresh", async (req, res) => {
   const raw =
     (req as any).cookies?.refreshToken ||
@@ -238,10 +240,8 @@ router.post("/refresh", async (req, res) => {
   const tokenHash = hashToken(raw);
   const stored = await prisma.refreshToken.findUnique({ where: { tokenHash } });
 
-  if (!stored || stored.expiresAt < new Date()) {
-    if (stored) {
-      await prisma.refreshToken.deleteMany({ where: { userId: stored.userId } });
-    }
+  if (!stored || stored.expiresAt <= new Date()) {
+    if (stored) await prisma.refreshToken.deleteMany({ where: { tokenHash } });
     // Clear all cookies so stale tokens don't persist
     clearAccessCookie(res);
     clearRefreshCookie(res);
@@ -259,7 +259,7 @@ router.post("/refresh", async (req, res) => {
   // Verify user is still active
   const user = await prisma.user.findUnique({
     where: { id: stored.userId },
-    select: { id: true, email: true, role: true, schoolId: true, isActive: true },
+    select: { id: true, email: true, role: true, schoolId: true, isActive: true, sessionVersion: true },
   });
   if (!user || !user.isActive || isRetiredLoginRole(user.role)) {
     await prisma.refreshToken.deleteMany({ where: { userId: stored.userId } });
@@ -268,11 +268,18 @@ router.post("/refresh", async (req, res) => {
     throw new AppError("Account has been deactivated", 401);
   }
 
+  if (stored.sessionVersion !== user.sessionVersion) {
+    await prisma.refreshToken.deleteMany({ where: { tokenHash } });
+    clearAccessCookie(res);
+    clearRefreshCookie(res);
+    throw new AppError("Invalid or expired refresh token", 401);
+  }
+
   // Rotate: keep the old row, marked, for the grace window (see REFRESH_GRACE_MS);
   // updateMany so a concurrent refresh does not throw "record not found".
   await prisma.refreshToken.updateMany({ where: { tokenHash, rotatedAt: null }, data: { rotatedAt: new Date() } });
   const newAccessToken = signAccessToken(user);
-  const newRefreshToken = await createRefreshToken(user.id);
+  const newRefreshToken = await createRefreshToken(user.id, user.sessionVersion);
 
   // Set cookies
   res.cookie("zs_access_token", newAccessToken, accessCookieOptions());
@@ -329,25 +336,18 @@ router.post("/change-password", authenticate, async (req, res) => {
 });
 
 // ─── POST /api/auth/logout ───────────────────────────────
-// Blocklists the access token, deletes ALL refresh tokens for this user
-// (logs out all devices), and clears both cookies.
+// Signs the account out on all devices and clears both browser cookies.
 router.post("/logout", authenticate, async (req, res) => {
-  const { jti, exp } = req.user!;
-
-  // Blocklist the current access token
-  if (jti && exp) {
-    await prisma.tokenBlocklist.create({
-      data: {
-        jti,
-        userId: req.user!.userId,
-        expiresAt: new Date(exp * 1000),
-      },
+  const { userId, sessionVersion = 0 } = req.user!;
+  await prisma.$transaction(async (tx) => {
+    const revoked = await tx.user.updateMany({
+      where: { id: userId, sessionVersion },
+      data: { sessionVersion: { increment: 1 } },
     });
-    invalidateBlocklistCache(jti);
-  }
-
-  // Delete all refresh tokens for this user
-  await prisma.refreshToken.deleteMany({ where: { userId: req.user!.userId } });
+    if (revoked.count) {
+      await tx.refreshToken.deleteMany({ where: { userId, sessionVersion } });
+    }
+  });
 
   // Clear cookies (same dual-options pattern as login/refresh)
   clearAccessCookie(res);

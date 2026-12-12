@@ -13,7 +13,8 @@ export interface AuthPayload {
   email: string;
   role: UserRole;
   schoolId: string | null;
-  jti?: string; // present on tokens issued after Finding 5 change
+  jti?: string;
+  sessionVersion?: number;
   exp?: number; // JWT standard expiry (epoch seconds)
   iat?: number; // JWT standard issued-at (epoch seconds)
 }
@@ -26,64 +27,6 @@ declare global {
     }
   }
 }
-
-// ─── isActive cache (unchanged) ──────────────────────────
-const activeCache = new Map<string, { active: boolean; expiresAt: number }>();
-const CACHE_TTL_MS = 60_000;
-
-async function isUserActive(userId: string): Promise<boolean> {
-  const cached = activeCache.get(userId);
-  if (cached && cached.expiresAt > Date.now()) return cached.active;
-
-  const user = await prisma.user.findUnique({
-    where: { id: userId },
-    select: { isActive: true },
-  });
-  const active = user?.isActive ?? false;
-  activeCache.set(userId, { active, expiresAt: Date.now() + CACHE_TTL_MS });
-  return active;
-}
-
-/** Call this when deactivating a user to immediately invalidate their cache entry. */
-export function invalidateUserCache(userId: string): void {
-  activeCache.delete(userId);
-}
-
-// ─── Token blocklist cache ───────────────────────────────
-const blocklistCache = new Map<string, { blocked: boolean; expiresAt: number }>();
-const BLOCKLIST_CACHE_TTL_MS = 30_000;
-
-async function isTokenBlocked(jti: string): Promise<boolean> {
-  const cached = blocklistCache.get(jti);
-  if (cached && cached.expiresAt > Date.now()) return cached.blocked;
-
-  const entry = await prisma.tokenBlocklist.findUnique({ where: { jti } });
-  const blocked = !!entry;
-  blocklistCache.set(jti, { blocked, expiresAt: Date.now() + BLOCKLIST_CACHE_TTL_MS });
-  return blocked;
-}
-
-/** Force-evict a jti from the negative cache after a logout writes to the DB. */
-export function invalidateBlocklistCache(jti: string): void {
-  blocklistCache.delete(jti);
-}
-
-// ─── In-memory cache sweep ──────────────────────────────
-// Both caches use short TTLs (30–60s), but expired entries are only evicted on
-// the next lookup for that key. Over time the maps accumulate stale entries from
-// users and tokens that are never seen again. This sweep runs every 5 minutes
-// and drops anything past its TTL, keeping memory flat.
-const SWEEP_INTERVAL_MS = 5 * 60_000;
-function sweepCaches(): void {
-  const now = Date.now();
-  for (const [k, v] of activeCache) {
-    if (v.expiresAt <= now) activeCache.delete(k);
-  }
-  for (const [k, v] of blocklistCache) {
-    if (v.expiresAt <= now) blocklistCache.delete(k);
-  }
-}
-setInterval(sweepCaches, SWEEP_INTERVAL_MS).unref();
 
 // ─── Periodic cleanup ────────────────────────────────────
 export async function cleanupExpiredAuthRecords(): Promise<void> {
@@ -118,37 +61,40 @@ export async function authenticate(req: Request, _res: Response, next: NextFunct
     throw new AppError("Authentication required", 401);
   }
 
+  let payload: AuthPayload;
   try {
-    // Pin the algorithm — without this, jsonwebtoken accepts any algorithm the
-    // library supports, widening the attack surface (algorithm-confusion).
-    const payload = jwt.verify(token, process.env.JWT_SECRET!, {
+    payload = jwt.verify(token, process.env.JWT_SECRET!, {
       algorithms: ["HS256"],
     }) as AuthPayload;
-
-    if (isRetiredLoginRole(payload.role)) throw new AppError("Account has been deactivated", 401);
-
-    // Check if this token has been revoked (user logged out)
-    if (payload.jti) {
-      const blocked = await isTokenBlocked(payload.jti);
-      if (blocked) {
-        throw new AppError("Token has been revoked", 401);
-      }
-    }
-
-    req.user = payload;
-    if (payload.schoolId) {
-      req.schoolId = payload.schoolId;
-    }
-  } catch (err) {
-    if (err instanceof AppError) throw err;
+  } catch {
     throw new AppError("Invalid or expired token", 401);
   }
 
-  // Verify the user account is still active
-  const active = await isUserActive(req.user.userId);
-  if (!active) {
+  // Read the account on every request so revocation and permission changes
+  // apply across all server processes as soon as the database update commits.
+  const account = await prisma.user.findUnique({
+    where: { id: payload.userId },
+    select: { isActive: true, role: true, schoolId: true, email: true, sessionVersion: true },
+  });
+  if (!account?.isActive || isRetiredLoginRole(account.role)) {
     throw new AppError("Account has been deactivated", 401);
   }
+  if (
+    (payload.sessionVersion ?? 0) !== account.sessionVersion ||
+    payload.role !== account.role ||
+    payload.schoolId !== account.schoolId
+  ) {
+    throw new AppError("Session is no longer valid", 401);
+  }
+
+  // Honor revocations recorded before versioned access tokens were introduced.
+  if (payload.sessionVersion === undefined && payload.jti) {
+    const blocked = await prisma.tokenBlocklist.findUnique({ where: { jti: payload.jti } });
+    if (blocked) throw new AppError("Token has been revoked", 401);
+  }
+
+  req.user = { ...payload, email: account.email, sessionVersion: account.sessionVersion };
+  if (account.schoolId) req.schoolId = account.schoolId;
 
   next();
 }

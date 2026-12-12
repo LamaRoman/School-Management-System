@@ -2,7 +2,7 @@ import { Router } from "express";
 import { z } from "zod";
 import NepaliDate from "nepali-date-converter";
 import prisma from "../utils/prisma";
-import { authenticate, authorize, invalidateUserCache, getSchoolId } from "../middleware/auth";
+import { authenticate, authorize, getSchoolId } from "../middleware/auth";
 import { verifySection, verifyStudent, verifySubject } from "../utils/schoolScope";
 import { AppError } from "../middleware/errorHandler";
 import { Prisma } from "@prisma/client";
@@ -545,7 +545,7 @@ router.delete("/:id/permanent", authenticate, authorize("ADMIN"), async (req, re
     throw new AppError(`Type "${PERMANENT_DELETE_PHRASE}" to confirm`, 400);
   }
 
-  const { student, removedUserIds } = await prisma.$transaction(async tx => {
+  const student = await prisma.$transaction(async tx => {
     await lockBooks(tx, schoolId);
     const student = await tx.student.findFirstOrThrow({
       where: { id: req.params.id, section: { grade: { academicYear: { schoolId } } } },
@@ -556,14 +556,11 @@ router.delete("/:id/permanent", authenticate, authorize("ADMIN"), async (req, re
       throw new AppError("This student has fee history and must remain deactivated to preserve their receipts.", 409);
     }
 
-    const studentLogins = await tx.user.findMany({ where: { studentId: student.id }, select: { id: true } });
-    const removedUserIds = studentLogins.map(user => user.id);
-    if (removedUserIds.length) await tx.user.deleteMany({ where: { id: { in: removedUserIds } } });
+    await tx.user.deleteMany({ where: { studentId: student.id } });
     await tx.student.delete({ where: { id: student.id } });
-    return { student, removedUserIds };
+    return student;
   });
 
-  for (const id of removedUserIds) invalidateUserCache(id);
   if (student.photo) await deleteStudentPhoto(student.photo).catch((err) => logger.warn({ err }, "Photo cleanup failed"));
   logger.info({ studentId: student.id, by: req.user!.userId }, "Student permanently deleted");
 
