@@ -1,5 +1,6 @@
 import app from "./app";
 import { closeBrowser } from "./services/pdf.service";
+import { purgeDueSchools } from "./services/schoolDeletion.service";
 import { cleanupExpiredAuthRecords } from "./middleware/auth";
 import logger from "./utils/logger";
 
@@ -46,8 +47,21 @@ setInterval(() => {
   );
 }, 60 * 60 * 1000);
 
+// Run on startup to catch missed deadlines after downtime. Schedule the next
+// pass after this one finishes so a slow purge cannot overlap within a process.
+async function runSchoolDeletion(): Promise<void> {
+  try {
+    await purgeDueSchools();
+  } catch (err) {
+    logger.error({ err }, "Scheduled school deletion failed");
+  } finally {
+    if (!shuttingDown) setTimeout(() => void runSchoolDeletion(), 15 * 60 * 1000).unref();
+  }
+}
+
 const server = app.listen(PORT, () => {
   logger.info({ port: PORT }, "API server running");
+  void runSchoolDeletion();
 });
 
 // ─── Graceful shutdown ────────────────────────────────────

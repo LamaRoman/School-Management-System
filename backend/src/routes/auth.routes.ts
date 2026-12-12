@@ -145,9 +145,10 @@ const loginSchema = z.object({
  * which one is meant.
  */
 async function findUserForLogin(email: string) {
-  const exact = await prisma.user.findUnique({ where: { email } });
+  const include = { school: { select: { isActive: true } } } as const;
+  const exact = await prisma.user.findUnique({ where: { email }, include });
   if (exact) return exact;
-  const loose = await prisma.user.findMany({ where: { email: { equals: email, mode: "insensitive" } }, take: 2 });
+  const loose = await prisma.user.findMany({ where: { email: { equals: email, mode: "insensitive" } }, take: 2, include });
   if (loose.length > 1) logger.warn({ email }, "Login: several accounts differ only by email case; refusing to guess");
   return loose.length === 1 ? loose[0] : null;
 }
@@ -169,7 +170,7 @@ router.post("/login", async (req, res) => {
   }
 
   const user = await findUserForLogin(email);
-  if (!user || !user.isActive || isRetiredLoginRole(user.role)) {
+  if (!user || !user.isActive || user.school?.isActive === false || isRetiredLoginRole(user.role)) {
     // Dummy compare so this path takes ~the same time as a real password check.
     await bcrypt.compare(password, DUMMY_PASSWORD_HASH);
     // Unknown emails are counted towards the lockout exactly like real ones, on
@@ -259,9 +260,9 @@ router.post("/refresh", async (req, res) => {
   // Verify user is still active
   const user = await prisma.user.findUnique({
     where: { id: stored.userId },
-    select: { id: true, email: true, role: true, schoolId: true, isActive: true, sessionVersion: true },
+    select: { id: true, email: true, role: true, schoolId: true, isActive: true, sessionVersion: true, school: { select: { isActive: true } } },
   });
-  if (!user || !user.isActive || isRetiredLoginRole(user.role)) {
+  if (!user || !user.isActive || user.school?.isActive === false || isRetiredLoginRole(user.role)) {
     await prisma.refreshToken.deleteMany({ where: { userId: stored.userId } });
     clearAccessCookie(res);
     clearRefreshCookie(res);
