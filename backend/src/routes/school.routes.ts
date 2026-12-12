@@ -3,7 +3,7 @@ import { z } from "zod";
 import multer from "multer";
 import prisma from "../utils/prisma";
 import { authenticate, authorize, getSchoolId } from "../middleware/auth";
-import { uploadLogo, deleteLogo } from "../services/upload.service";
+import { replaceSchoolLogo, removeSchoolLogo } from "../services/schoolLogo.service";
 import { sanitizeSchool } from "../utils/sanitizeSchool";
 import { isAllowedWeeklyOff } from "../services/schoolDay.service";
 
@@ -96,30 +96,12 @@ router.post("/logo", authenticate, authorize("ADMIN"), upload.single("logo"), as
     return res.status(400).json({ error: "No file uploaded" });
   }
 
-  // Delete old logo from S3 if it exists
-  const existing = await prisma.school.findUnique({ where: { id: schoolId }, select: { logo: true } });
-  if (existing?.logo) {
-    await deleteLogo(existing.logo);
-  }
-
-  const result = await uploadLogo(req.file.buffer, req.file.mimetype, schoolId);
-
-  const school = await prisma.school.update({
-    where: { id: schoolId },
-    data: { logo: result.url },
-  });
-
-  res.json({ data: { logo: school.logo, storageType: result.storageType } });
+  res.json({ data: await replaceSchoolLogo(schoolId, req.file) });
 });
 
 // DELETE /api/school/logo — remove school logo
 router.delete("/logo", authenticate, authorize("ADMIN"), async (req, res) => {
-  const schoolId = getSchoolId(req);
-  const existing = await prisma.school.findUnique({ where: { id: schoolId }, select: { logo: true } });
-  if (existing?.logo) {
-    await deleteLogo(existing.logo);
-  }
-  await prisma.school.update({ where: { id: schoolId }, data: { logo: null } });
+  await removeSchoolLogo(getSchoolId(req));
   res.json({ data: { message: "Logo removed" } });
 });
 

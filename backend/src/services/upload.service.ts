@@ -9,6 +9,7 @@
  */
 
 import { S3Client, PutObjectCommand, DeleteObjectCommand, DeleteObjectsCommand, ListObjectVersionsCommand } from "@aws-sdk/client-s3";
+import { randomUUID } from "node:crypto";
 import sharp from "sharp";
 import logger from "../utils/logger";
 
@@ -58,7 +59,7 @@ export async function uploadLogo(
 
   if (s3Config) {
     const ext = mimetype.split("/")[1].replace(/\+.*/, "") || "png";
-    const key = `logos/${schoolId}/logo.${ext}`;
+    const key = `logos/${schoolId}/${randomUUID()}.${ext}`;
 
     await s3Config.client.send(
       new PutObjectCommand({
@@ -82,17 +83,19 @@ export async function uploadLogo(
 /**
  * Delete a logo from S3 (no-op for base64).
  */
-export async function deleteLogo(logoUrl: string): Promise<void> {
+export async function deleteLogo(logoUrl: string, schoolId: string): Promise<void> {
   const s3Config = getS3();
   if (!s3Config || !logoUrl.includes(".amazonaws.com/")) return;
 
   try {
-    const key = logoUrl.split(".amazonaws.com/")[1];
-    if (key) {
+    const url = new URL(logoUrl);
+    const key = decodeURIComponent(url.pathname.slice(1));
+    const isOwnedBucket = url.hostname.startsWith(`${s3Config.bucket}.s3.`) && url.hostname.endsWith(".amazonaws.com");
+    if (url.protocol === "https:" && isOwnedBucket && key.startsWith(`logos/${schoolId}/`)) {
       await s3Config.client.send(new DeleteObjectCommand({ Bucket: s3Config.bucket, Key: key }));
     }
   } catch (err) {
-    logger.warn({ err }, "Failed to delete old logo from S3");
+    logger.warn({ err, schoolId }, "Failed to delete old logo from S3");
   }
 }
 
