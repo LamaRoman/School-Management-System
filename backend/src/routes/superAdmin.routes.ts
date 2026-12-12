@@ -6,7 +6,7 @@ import multer from "multer";
 import prisma from "../utils/prisma";
 import { authenticate, authorize } from "../middleware/auth";
 import { AppError } from "../middleware/errorHandler";
-import { uploadLogo, deleteLogo } from "../services/upload.service";
+import { replaceSchoolLogo, removeSchoolLogo } from "../services/schoolLogo.service";
 import { invalidatePublicOriginsCache } from "../services/publicOrigins.service";
 import { sanitizeSchool } from "../utils/sanitizeSchool";
 import { scheduleSchoolDeletion } from "../services/schoolDeletion.service";
@@ -221,26 +221,12 @@ router.put("/schools/:id", async (req, res) => {
 router.post("/schools/:id/logo", upload.single("logo"), async (req, res) => {
   if (!req.file) throw new AppError("No file uploaded", 400);
 
-  const existing = await prisma.school.findUnique({ where: { id: req.params.id, deleteAfter: null }, select: { logo: true } });
-  if (!existing) throw new AppError("School not found", 404);
-  if (existing.logo) await deleteLogo(existing.logo);
-
-  const result = await uploadLogo(req.file.buffer, req.file.mimetype, req.params.id);
-
-  const school = await prisma.school.update({
-    where: { id: req.params.id, deleteAfter: null },
-    data: { logo: result.url },
-  });
-
-  res.json({ data: { logo: school.logo, storageType: result.storageType } });
+  res.json({ data: await replaceSchoolLogo(req.params.id, req.file) });
 });
 
 // DELETE /api/super-admin/schools/:id/logo — remove school logo
 router.delete("/schools/:id/logo", async (req, res) => {
-  const existing = await prisma.school.findUnique({ where: { id: req.params.id, deleteAfter: null }, select: { logo: true } });
-  if (!existing) throw new AppError("School not found", 404);
-  if (existing.logo) await deleteLogo(existing.logo);
-  await prisma.school.update({ where: { id: req.params.id, deleteAfter: null }, data: { logo: null } });
+  await removeSchoolLogo(req.params.id);
   res.json({ data: { message: "Logo removed" } });
 });
 
