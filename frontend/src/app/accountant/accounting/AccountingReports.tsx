@@ -17,7 +17,7 @@ interface BookVoucher {
   narration: string;
   amount: string;
   party: string | null;
-  items: { item: { name: string; unit: string }; quantity: string; unitPrice: string; amount: string }[];
+  items: { item: { name: string; unit: string }; quantity: string; unitPrice: string; amount: string; vatAmount?: string }[];
   lines: { ledger: { name: string }; debit: string; credit: string }[];
 }
 interface BookData {
@@ -74,12 +74,14 @@ function DayBook({ date }: { date: string }) {
                     <table className="w-full text-sm">
                       <thead className="text-left text-xs text-slate-600"><tr>
                         <th scope="col" className="py-1.5">Item</th><th scope="col" className="px-2">Quantity</th>
-                        <th scope="col" className="px-2">Unit price</th><th scope="col" className="text-right">Amount</th>
+                        <th scope="col" className="px-2">Unit price</th><th scope="col" className="text-right">Amount before VAT</th>
+                        <th scope="col" className="text-right">VAT</th>
                       </tr></thead>
                       <tbody className="divide-y divide-slate-100 border-t border-slate-100">
-                        {voucher.items.map(({ item, quantity, unitPrice, amount }, index) => <tr key={index}>
+                        {voucher.items.map(({ item, quantity, unitPrice, amount, vatAmount }, index) => <tr key={index}>
                           <td className="py-1.5">{item.name}</td><td className="whitespace-nowrap px-2">{quantity} {item.unit}</td>
                           <td className="whitespace-nowrap px-2">{formatMoney(unitPrice)}</td><td className="whitespace-nowrap text-right">{formatMoney(amount)}</td>
+                          <td className="whitespace-nowrap text-right">{formatMoney(vatAmount ?? "0")}</td>
                         </tr>)}
                       </tbody>
                     </table>
