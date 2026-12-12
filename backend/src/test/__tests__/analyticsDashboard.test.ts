@@ -217,8 +217,11 @@ describe("GET /analytics/dashboard — cost", () => {
     const warm = await captureQueries(() =>
       dashboard(adminToken, "?todayBS=2081/01/01").expect(200)
     );
-    // Active year, today's attendance, school day status, and pending admissions.
-    expect(warm.length).toBeLessThan(5);
+    // One current-account lookup for authorization, separate from the dashboard's
+    // active year, attendance, school day status, and pending admissions reads.
+    const accountLookups = warm.filter(query => query.includes('FROM "public"."users"'));
+    expect(accountLookups).toHaveLength(1);
+    expect(warm.length - accountLookups.length).toBeLessThan(5);
 
     // Attendance marked after the cache filled must still show up.
     await prisma.dailyAttendance.create({

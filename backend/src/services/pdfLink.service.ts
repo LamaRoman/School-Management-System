@@ -32,28 +32,28 @@ export function parsePdfPath(input: unknown): { route: string; mode: "color" | "
   return { route: m[1], mode: m[2] === "bw" ? "bw" : "color" };
 }
 
-export function signPdfLink(userId: string, route: string, mode: "color" | "bw"): string {
-  return jwt.sign({ purpose: PURPOSE, uid: userId, route, mode }, linkSecret(), {
+export function signPdfLink(userId: string, route: string, mode: "color" | "bw", sessionVersion = 0): string {
+  return jwt.sign({ purpose: PURPOSE, uid: userId, route, mode, sessionVersion }, linkSecret(), {
     algorithm: "HS256",
     expiresIn: PDF_LINK_TTL_SECONDS,
   });
 }
 
-export function verifyPdfLink(token: string): { userId: string; route: string; mode: "color" | "bw" } {
+export function verifyPdfLink(token: string) {
   try {
     const p = jwt.verify(token, linkSecret(), { algorithms: ["HS256"] }) as any;
     if (p.purpose !== PURPOSE || !p.uid || typeof p.route !== "string") throw new Error("bad claims");
     const parsed = parsePdfPath(`/pdf${p.route}?mode=${p.mode}`);
-    return { userId: p.uid, route: parsed.route, mode: parsed.mode };
+    return { userId: p.uid as string, route: parsed.route, mode: parsed.mode, sessionVersion: p.sessionVersion ?? 0 };
   } catch {
     throw new AppError("This download link has expired. Go back to the app and try again.", 401);
   }
 }
 
 /** A normal, very short access token for the user, used only to run the PDF route as them. */
-export function mintShortAccessToken(user: { id: string; email: string; role: string; schoolId: string | null }): string {
+export function mintShortAccessToken(user: { id: string; email: string; role: string; schoolId: string | null; sessionVersion: number }): string {
   return jwt.sign(
-    { jti: randomUUID(), userId: user.id, email: user.email, role: user.role, schoolId: user.schoolId || null },
+    { jti: randomUUID(), userId: user.id, email: user.email, role: user.role, schoolId: user.schoolId || null, sessionVersion: user.sessionVersion },
     process.env.JWT_SECRET!,
     { algorithm: "HS256", expiresIn: 120 },
   );

@@ -117,19 +117,21 @@ router.post("/link", authenticate, authorize("ADMIN", "TEACHER"), async (req, re
     await verifyStudentAccess(req.user!.userId, req.user!.role, id1);
   }
   res.json({
-    data: { url: `/pdf/dl/${signPdfLink(req.user!.userId, route, mode)}`, expiresInSeconds: PDF_LINK_TTL_SECONDS },
+    data: { url: `/pdf/dl/${signPdfLink(req.user!.userId, route, mode, req.user!.sessionVersion)}`, expiresInSeconds: PDF_LINK_TTL_SECONDS },
   });
 });
 
 // GET /api/pdf/dl/:token — no Authorization header (a browser opens it). Re-enters this
 // router as the linked user, so the real route below does all its own checks.
 router.get("/dl/:token", async (req, res, next) => {
-  const { userId, route, mode } = verifyPdfLink(req.params.token);
+  const { userId, route, mode, sessionVersion } = verifyPdfLink(req.params.token);
   const user = await prisma.user.findUnique({
     where: { id: userId },
-    select: { id: true, email: true, role: true, schoolId: true, isActive: true },
+    select: { id: true, email: true, role: true, schoolId: true, isActive: true, sessionVersion: true },
   });
-  if (!user || !user.isActive || isRetiredLoginRole(user.role)) throw new AppError("This download link is no longer valid.", 401);
+  if (!user?.isActive || isRetiredLoginRole(user.role) || user.sessionVersion !== sessionVersion) {
+    throw new AppError("This download link is no longer valid.", 401);
+  }
 
   delete (req as any).cookies?.zs_access_token; // the link's user, not whoever else is signed in in this browser
   req.headers.authorization = `Bearer ${mintShortAccessToken(user)}`;
