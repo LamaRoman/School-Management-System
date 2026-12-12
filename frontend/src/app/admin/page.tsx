@@ -3,6 +3,7 @@ import { useState, useEffect, useRef } from "react";
 import useSWR from "swr";
 import { getTodayBS, getCurrentBSMonthName, formatBSDateLong } from "@/lib/bsDate";
 import Link from "next/link";
+import SchoolSetupChecklist from "./SchoolSetupChecklist";
 import {
   Users, TrendingUp,
   Award, CalendarCheck,
@@ -154,7 +155,7 @@ export default function AdminDashboard() {
     return (
       <div>
         <h1 className="text-2xl font-display font-bold text-primary mb-4">{school?.name || "Dashboard"}</h1>
-        <div className="card p-8 text-center text-gray-400">No data available. Set up academic year and add students first.</div>
+        <SchoolSetupChecklist />
       </div>
     );
   }
@@ -269,6 +270,8 @@ export default function AdminDashboard() {
         </div>
       </div>
 
+      {s.totalStudents === 0 && <SchoolSetupChecklist />}
+
       <section aria-labelledby="today-attendance" className="card p-4 sm:p-5 mb-4">
         <div className="mb-4 flex flex-wrap items-baseline justify-between gap-2">
           <h2 id="today-attendance" className="flex items-center gap-2 font-display text-lg font-bold text-primary">
@@ -354,6 +357,8 @@ export default function AdminDashboard() {
           )}
         </section>
       </div>
+
+      {s.totalStudents > 0 && <SchoolSetupChecklist />}
 
       {/* ── Quick Actions ── */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-6">

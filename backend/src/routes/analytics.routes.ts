@@ -6,8 +6,13 @@ import {
   calculatePercentage,
 } from "../services/grading.service";
 import { getDayStatus, type DayStatus } from "../services/schoolDay.service";
+import { schoolSetupProgress } from "../services/schoolSetup.service";
 
 const router = Router();
+
+router.get("/school-setup", authenticate, authorize("ADMIN"), async (req, res) => {
+  res.json({ data: await schoolSetupProgress(getSchoolId(req)) });
+});
 
 // ─── Dashboard cache ──────────────────────────────────────
 // Academic analytics are cached across dashboard loads. Today's attendance
