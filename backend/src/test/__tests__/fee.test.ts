@@ -807,17 +807,20 @@ describe("Fee precision and overlapping assignments", () => {
       academicYearId, gradeId: school.grade.id, feeCategoryId: food.id, amount: 100.50, frequency: "MONTHLY",
     }).expect(201);
 
-    const [invoice, ledger, monthly, defaulters] = await Promise.all([
+    const [invoice, ledger, monthly, defaulters, dashboardDefaulters] = await Promise.all([
       request(app).get(`/fees/invoice/${studentId}`).query({ academicYearId, month: "Baisakh" }).set("Authorization", auth).expect(200),
       request(app).get(`/fees/student-ledger/${studentId}`).query({ academicYearId }).set("Authorization", auth).expect(200),
       request(app).get("/accountant-reports/monthly-summary").query({ academicYearId }).set("Authorization", auth).expect(200),
       request(app).get("/accountant-reports/defaulters").query({ academicYearId, currentMonth: "Baisakh" }).set("Authorization", auth).expect(200),
+      request(app).get("/accountant-reports/defaulters").query({ academicYearId, currentMonth: "Baisakh", summaryOnly: "true" })
+        .set("Authorization", auth).expect(200),
     ]);
     expect(invoice.body.data.currentItems).toMatchObject([{ category: "Food", amount: 100.5 }, { category: "Transport", amount: 100.49 }]);
     expect(invoice.body.data.totalCurrent).toBe(200.99);
     expect(ledger.body.data.monthGrid[0]).toMatchObject({ totalDue: 200.99 });
     expect(monthly.body.data.months[0]).toMatchObject({ expected: 200.99 });
     expect(defaulters.body.data.summary.totalDue).toBe(200.99);
+    expect(dashboardDefaulters.body.data).toEqual({ currentMonth: "Baisakh", summary: defaulters.body.data.summary });
     const pay = (amount: number) => request(app).post("/fees/payments/bulk").set("Authorization", auth).send({
       studentId, academicYearId, paymentDate: todayInNepalBS(),
       items: [{ feeCategoryId: food.id, amount, paidMonth: "Baisakh" }],
