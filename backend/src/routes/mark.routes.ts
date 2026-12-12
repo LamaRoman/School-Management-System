@@ -4,6 +4,7 @@ import prisma from "../utils/prisma";
 import { authenticate, authorize, getSchoolId } from "../middleware/auth";
 import { AppError } from "../middleware/errorHandler";
 import { verifySection, verifySubject, verifyExamType, verifyAcademicYear, verifyStudent } from "../utils/schoolScope";
+import { activeTeacherAssignment } from "../utils/teacherAssignmentScope";
 
 const router = Router();
 
@@ -57,16 +58,6 @@ router.post("/bulk", authenticate, authorize("ADMIN", "TEACHER"), async (req, re
   await verifyExamType(examTypeId, schoolId);
   await verifyAcademicYear(academicYearId, schoolId);
 
-  // If teacher (not admin), verify they are assigned to this subject
-  if (req.user!.role === "TEACHER") {
-    const teacher = await prisma.teacher.findFirst({ where: { user: { id: req.user!.userId } } });
-    if (!teacher) throw new AppError("Teacher profile not found", 403);
-    const assignment = await prisma.teacherAssignment.findFirst({
-      where: { teacherId: teacher.id, subjectId },
-    });
-    if (!assignment) throw new AppError("You are not assigned to this subject", 403);
-  }
-
   // Validate marks don't exceed full marks
   const subject = await prisma.subject.findUniqueOrThrow({ where: { id: subjectId } });
 
@@ -74,13 +65,14 @@ router.post("/bulk", authenticate, authorize("ADMIN", "TEACHER"), async (req, re
   // school. Without this, a teacher/admin could upsert marks for arbitrary
   // student ids — including students in another section or another school.
   const uniqueStudentIds = [...new Set(marks.map((m) => m.studentId))];
-  const validStudentCount = await prisma.student.count({
+  const students = await prisma.student.findMany({
     where: {
       id: { in: uniqueStudentIds },
       section: { grade: { id: subject.gradeId, academicYear: { schoolId } } },
     },
+    select: { sectionId: true },
   });
-  if (validStudentCount !== uniqueStudentIds.length) {
+  if (students.length !== uniqueStudentIds.length) {
     throw new AppError("One or more students do not belong to this subject's class", 400);
   }
 
@@ -109,10 +101,26 @@ router.post("/bulk", authenticate, authorize("ADMIN", "TEACHER"), async (req, re
     }
   }
 
-  // Upsert each mark
-  const results = await prisma.$transaction(
-    marks.map((m) =>
-      prisma.mark.upsert({
+  const results = await prisma.$transaction(async tx => {
+    if (req.user!.role === "TEACHER") {
+      const user = await tx.user.findUnique({ where: { id: req.user!.userId }, select: { teacherId: true } });
+      if (!user?.teacherId) throw new AppError("Teacher record not found", 403);
+      const sectionIds = [...new Set(students.map(student => student.sectionId))];
+      const assignments = await tx.teacherAssignment.findMany({
+        where: {
+          teacherId: user.teacherId, subjectId, sectionId: { in: sectionIds }, isClassTeacher: false,
+          ...activeTeacherAssignment(),
+        },
+        select: { sectionId: true },
+      });
+      if (assignments.length !== sectionIds.length) {
+        throw new AppError("An active subject assignment is required for each section to save marks", 403);
+      }
+    }
+
+    const saved = [];
+    for (const m of marks) {
+      saved.push(await tx.mark.upsert({
         where: {
           studentId_subjectId_examTypeId_academicYearId: {
             studentId: m.studentId,
@@ -135,9 +143,10 @@ router.post("/bulk", authenticate, authorize("ADMIN", "TEACHER"), async (req, re
           practicalMarks: m.isAbsent ? null : m.practicalMarks,
           isAbsent: m.isAbsent,
         },
-      })
-    )
-  );
+      }));
+    }
+    return saved;
+  }, { timeout: 15000 });
 
   res.json({ data: results });
 });

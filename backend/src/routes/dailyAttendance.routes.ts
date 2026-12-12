@@ -6,6 +6,7 @@ import { authenticate, authorize, getSchoolId } from "../middleware/auth";
 import { AppError } from "../middleware/errorHandler";
 import { verifySection, verifyAcademicYear, verifyStudent } from "../utils/schoolScope";
 import { getDayStatus } from "../services/schoolDay.service";
+import { activeTeacherAssignment } from "../utils/teacherAssignmentScope";
 
 const router = Router();
 
@@ -57,7 +58,7 @@ router.get("/day", authenticate, authorize("ADMIN", "TEACHER"), async (req, res)
 });
 
 // POST /api/daily-attendance/bulk — mark attendance for entire section
-// Only Admin and Teachers assigned to the section can mark attendance.
+// Only admins and the section’s current class teacher can mark attendance.
 router.post("/bulk", authenticate, authorize("ADMIN", "TEACHER"), async (req, res) => {
   const schema = z.object({
     sectionId: z.string().min(1),
@@ -89,15 +90,6 @@ router.post("/bulk", authenticate, authorize("ADMIN", "TEACHER"), async (req, re
     where: { id: req.user!.userId },
     select: { teacherId: true },
   });
-
-  // If teacher, verify they're assigned to this section
-  if (req.user!.role === "TEACHER") {
-    if (!user?.teacherId) throw new AppError("Teacher record not found", 403);
-    const assignment = await prisma.teacherAssignment.findFirst({
-      where: { teacherId: user.teacherId, sectionId },
-    });
-    if (!assignment) throw new AppError("You are not assigned to this section", 403);
-  }
 
   // Verify every studentId actually belongs to this section. Without this, a
   // teacher or admin could write attendance rows for arbitrary student ids —
@@ -146,6 +138,14 @@ router.post("/bulk", authenticate, authorize("ADMIN", "TEACHER"), async (req, re
   const toClear = [...new Set(clearStudentIds)].filter((id) => !markedIds.has(id));
 
   const saved = await prisma.$transaction(async (tx) => {
+    if (req.user!.role === "TEACHER") {
+      if (!user?.teacherId) throw new AppError("Teacher record not found", 403);
+      const assignment = await tx.teacherAssignment.findFirst({
+        where: { teacherId: user.teacherId, sectionId, isClassTeacher: true, ...activeTeacherAssignment() },
+        select: { id: true },
+      });
+      if (!assignment) throw new AppError("An active class teacher assignment is required to save attendance", 403);
+    }
     if (toClear.length > 0) {
       await tx.dailyAttendance.deleteMany({
         where: { studentId: { in: toClear }, date, academicYearId },

@@ -4,6 +4,7 @@ import prisma from "../utils/prisma";
 import { authenticate, authorize, getSchoolId } from "../middleware/auth";
 import { AppError } from "../middleware/errorHandler";
 import { verifyTeacher, verifySection, verifySubjectInSection } from "../utils/schoolScope";
+import { activeTeacherAssignment } from "../utils/teacherAssignmentScope";
 
 const router = Router();
 
@@ -11,20 +12,17 @@ const router = Router();
 router.get("/", authenticate, async (req, res) => {
   const schoolId = getSchoolId(req);
   const { sectionId, teacherId, gradeId } = req.query;
-  const where: any = { section: { grade: { academicYear: { schoolId } } } };
-  if (sectionId) where.sectionId = String(sectionId);
-  if (teacherId) where.teacherId = String(teacherId);
-  if (gradeId) where.section = { gradeId: String(gradeId) };
-
-  // Filter out expired temporary assignments
-  where.OR = [
-    { isTemporary: false },
-    { isTemporary: true, expiresAt: null },
-    { isTemporary: true, expiresAt: { gte: new Date() } },
-  ];
-
   const assignments = await prisma.teacherAssignment.findMany({
-    where,
+    where: {
+      teacherId: teacherId ? String(teacherId) : undefined,
+      sectionId: sectionId ? String(sectionId) : undefined,
+      teacher: { schoolId },
+      section: {
+        gradeId: gradeId ? String(gradeId) : undefined,
+        grade: { academicYear: { schoolId } },
+      },
+      ...activeTeacherAssignment(),
+    },
     include: {
       teacher: { select: { id: true, name: true, nameNp: true, phone: true, email: true } },
       section: { include: { grade: { select: { id: true, name: true } } } },
@@ -47,15 +45,13 @@ router.get("/my", authenticate, async (req, res) => {
     throw new AppError("No teacher profile linked to this account", 403);
   }
 
-  const now = new Date();
+  const schoolId = getSchoolId(req);
   const assignments = await prisma.teacherAssignment.findMany({
     where: {
       teacherId: user.teacherId,
-      OR: [
-        { isTemporary: false },
-        { isTemporary: true, expiresAt: null },
-        { isTemporary: true, expiresAt: { gte: now } },
-      ],
+      teacher: { schoolId },
+      section: { grade: { academicYear: { schoolId } } },
+      ...activeTeacherAssignment(),
     },
     include: {
       section: { include: { grade: { select: { id: true, name: true, academicYearId: true } } } },
