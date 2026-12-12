@@ -8,7 +8,7 @@
  * (dotenv.config() runs after imports in app.ts).
  */
 
-import { S3Client, PutObjectCommand, DeleteObjectCommand } from "@aws-sdk/client-s3";
+import { S3Client, PutObjectCommand, DeleteObjectCommand, DeleteObjectsCommand, ListObjectVersionsCommand } from "@aws-sdk/client-s3";
 import sharp from "sharp";
 import logger from "../utils/logger";
 
@@ -315,5 +315,27 @@ export async function deleteStudentPhoto(photoUrl: string): Promise<void> {
     }
   } catch {
     // best-effort
+  }
+}
+// Delete originals, older versions, and delete markers under this school's
+// application-owned prefixes. A single-object delete can leave earlier versions.
+export async function purgeSchoolUploads(schoolId: string, requiresStorage: boolean): Promise<void> {
+  const config = getS3();
+  if (!config) {
+    if (requiresStorage || process.env.AWS_S3_BUCKET) throw new Error("S3 credentials are required to delete school uploads");
+    return;
+  }
+  for (const folder of ["logos", "gallery", "announcements", "students"]) {
+    const prefix = `${folder}/${schoolId}/`;
+    while (true) {
+      const page = await config.client.send(new ListObjectVersionsCommand({ Bucket: config.bucket, Prefix: prefix }));
+      const objects = [...(page.Versions ?? []), ...(page.DeleteMarkers ?? [])]
+        .map(({ Key, VersionId }) => ({ Key, VersionId }));
+      if (!objects.length) break;
+      const result = await config.client.send(new DeleteObjectsCommand({
+        Bucket: config.bucket, Delete: { Objects: objects, Quiet: true },
+      }));
+      if (result.Errors?.length) throw new Error(`Unable to delete school uploads under ${prefix} (${result.Errors[0].Code ?? "unknown error"})`);
+    }
   }
 }

@@ -5,6 +5,7 @@ import toast from "react-hot-toast";
 import { api } from "@/lib/api";
 import { ArrowLeft, Plus, UserCheck, Upload, Copy, Check } from "lucide-react";
 import Link from "next/link";
+import { useConfirm } from "@/components/ui/ConfirmDialog";
 
 interface SchoolDetail {
   id: string;
@@ -20,6 +21,7 @@ interface SchoolDetail {
   websiteUrl?: string;
   hasWebsiteRevalidateSecret?: boolean;
   isActive: boolean;
+  deleteAfter?: string | null;
   _count: { users: number; teachers: number; academicYears: number };
 }
 
@@ -33,6 +35,8 @@ interface Admin {
 
 export default function SchoolDetailPage() {
   const { id } = useParams<{ id: string }>();
+  const confirm = useConfirm();
+  const [deleting, setDeleting] = useState(false);
   const [school, setSchool] = useState<SchoolDetail | null>(null);
   const [admins, setAdmins] = useState<Admin[]>([]);
   const [loading, setLoading] = useState(true);
@@ -119,21 +123,29 @@ export default function SchoolDetailPage() {
     }
   };
 
-  const handleToggleActive = async () => {
-    if (!school) return;
-    const msg = school.isActive
-      ? "Deactivate this school? All users will be locked out."
-      : "Reactivate this school?";
-    if (!confirm(msg)) return;
+  const handleDelete = async () => {
+    if (!school || school.deleteAfter || deleting) return;
+    const accepted = await confirm({
+      title: `Delete ${school.name}?`,
+      message: "School access will end immediately. The school and all its data will be permanently deleted after 14 days. This action cannot be undone.",
+      confirmLabel: "Schedule deletion",
+      typeToConfirm: "delete school",
+    });
+    if (!accepted) return;
+    setDeleting(true);
     try {
-      if (school.isActive) {
-        await api.delete(`/super-admin/schools/${id}`);
-      } else {
-        await api.put(`/super-admin/schools/${id}`, { isActive: true });
-      }
-      fetchData();
+      const { deleteAfter } = await api.delete<{ deleteAfter: string }>(
+        `/super-admin/schools/${id}`, { confirm: "delete school" },
+      );
+      setSchool(current => current ? { ...current, isActive: false, deleteAfter } : current);
+      setEditing(false);
+      setShowAddAdmin(false);
+      toast.success("School deletion scheduled");
+      void fetchData();
     } catch (err: any) {
-      toast.error(err.message);
+      toast.error(err.message || "Could not schedule school deletion");
+    } finally {
+      setDeleting(false);
     }
   };
 
@@ -187,26 +199,27 @@ export default function SchoolDetailPage() {
                 {school.address && <span>{school.address}</span>}
                 {school.phone && <span>{school.phone}</span>}
               </div>
-              <label className="mt-2 inline-flex items-center gap-1 text-xs text-primary cursor-pointer hover:underline">
+              {!school.deleteAfter && <label className="mt-2 inline-flex items-center gap-1 text-xs text-primary cursor-pointer hover:underline">
                 <Upload size={12} /> {uploading ? "Uploading..." : "Change Logo"}
                 <input type="file" accept="image/*" onChange={handleLogoUpload} disabled={uploading} className="hidden" />
-              </label>
+              </label>}
             </div>
           </div>
-          <div className="flex gap-2">
+          {!school.deleteAfter && <div className="flex flex-wrap gap-2">
             <button onClick={() => setEditing(!editing)} className="px-3 py-1.5 border rounded-lg text-sm text-gray-600 hover:bg-gray-50">
               {editing ? "Cancel" : "Edit"}
             </button>
             <button
-              onClick={handleToggleActive}
-              className={`px-3 py-1.5 rounded-lg text-sm text-white ${school.isActive ? "bg-red-500 hover:bg-red-600" : "bg-green-500 hover:bg-green-600"}`}
+              onClick={handleDelete}
+              disabled={deleting}
+              className="rounded-lg bg-red-600 px-3 py-1.5 text-sm text-white hover:bg-red-700 disabled:opacity-50"
             >
-              {school.isActive ? "Deactivate" : "Reactivate"}
+              {deleting ? "Scheduling…" : "Delete school"}
             </button>
-          </div>
+          </div>}
         </div>
 
-        {editing && (
+        {editing && !school.deleteAfter && (
           <div className="border-t pt-4 mt-4 space-y-3">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <input value={editForm.name} onChange={(e) => setEditForm({ ...editForm, name: e.target.value })} placeholder="Name" className="border rounded-lg px-3 py-2 text-sm" />
@@ -261,21 +274,27 @@ export default function SchoolDetailPage() {
           <span className="text-gray-500">Teachers: <strong className="text-gray-800">{school._count.teachers}</strong></span>
           <span className="text-gray-500">Academic Years: <strong className="text-gray-800">{school._count.academicYears}</strong></span>
           <span className={`px-2 py-0.5 rounded-full text-xs font-medium ${school.isActive ? "bg-green-100 text-green-700" : "bg-red-100 text-red-600"}`}>
-            {school.isActive ? "Active" : "Inactive"}
+            {school.deleteAfter ? "Deletion scheduled" : school.isActive ? "Active" : "Inactive"}
           </span>
         </div>
+        {school.deleteAfter && <p className="mt-3 text-sm text-red-700">
+          Access is disabled. Permanent deletion is scheduled for{" "}
+          <time dateTime={school.deleteAfter}>{new Intl.DateTimeFormat("en-NP", {
+            dateStyle: "long", timeStyle: "short", timeZone: "Asia/Kathmandu",
+          }).format(new Date(school.deleteAfter))}</time> Nepal time.
+        </p>}
       </div>
 
       {/* Admins Section */}
       <div className="bg-white rounded-xl shadow-sm border border-gray-100 p-6">
         <div className="flex items-center justify-between mb-4">
           <h2 className="font-semibold text-gray-800">School Admins</h2>
-          <button onClick={() => setShowAddAdmin(!showAddAdmin)} className="flex items-center gap-1 px-3 py-1.5 bg-gray-900 text-white rounded-lg text-sm hover:bg-gray-800">
+          {school.isActive && <button onClick={() => setShowAddAdmin(!showAddAdmin)} className="flex items-center gap-1 px-3 py-1.5 bg-gray-900 text-white rounded-lg text-sm hover:bg-gray-800">
             <Plus size={14} /> Add Admin
-          </button>
+          </button>}
         </div>
 
-        {showAddAdmin && (
+        {showAddAdmin && school.isActive && (
           <form onSubmit={handleAddAdmin} className="border rounded-lg p-4 mb-4 space-y-3 bg-gray-50">
             {error && <p className="text-red-500 text-sm">{error}</p>}
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">

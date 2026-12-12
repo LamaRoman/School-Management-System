@@ -12,6 +12,7 @@ interface SchoolItem {
   phone?: string;
   email?: string;
   isActive: boolean;
+  deleteAfter?: string | null;
   studentCount: number;
   _count: { users: number; teachers: number; academicYears: number };
 }
@@ -109,7 +110,7 @@ export default function SchoolsPage() {
                 <div>
                   <h3 className="font-semibold text-gray-800">{school.name}</h3>
                   <p className="text-xs text-gray-500">{school.address || "No address"}</p>
-                  {!school.isActive && <span className="text-[10px] bg-red-100 text-red-600 px-2 py-0.5 rounded-full font-medium">Inactive</span>}
+                  {!school.isActive && <span className="text-[10px] bg-red-100 text-red-600 px-2 py-0.5 rounded-full font-medium">{school.deleteAfter ? "Deletion scheduled" : "Inactive"}</span>}
                 </div>
               </div>
               <div className="flex items-center gap-6">

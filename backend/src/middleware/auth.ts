@@ -73,7 +73,7 @@ export async function authenticate(req: Request, _res: Response, next: NextFunct
   // Read the account on every request so revocation and permission changes
   // apply across all server processes as soon as the database update commits.
   const account = await prisma.user.findUnique({
-    where: { id: payload.userId },
+    where: { id: payload.userId, OR: [{ schoolId: null }, { school: { isActive: true } }] },
     select: { isActive: true, role: true, schoolId: true, email: true, sessionVersion: true },
   });
   if (!account?.isActive || isRetiredLoginRole(account.role)) {

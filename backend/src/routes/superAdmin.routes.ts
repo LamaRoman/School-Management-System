@@ -9,6 +9,7 @@ import { AppError } from "../middleware/errorHandler";
 import { uploadLogo, deleteLogo } from "../services/upload.service";
 import { invalidatePublicOriginsCache } from "../services/publicOrigins.service";
 import { sanitizeSchool } from "../utils/sanitizeSchool";
+import { scheduleSchoolDeletion } from "../services/schoolDeletion.service";
 
 const router = Router();
 const upload = multer({
@@ -177,7 +178,7 @@ const updateSchoolSchema = z.object({
   estdYear: z.string().optional(),
   motto: z.string().optional(),
   code: z.string().min(2).max(6).toUpperCase().optional(),
-  isActive: z.boolean().optional(),
+  isActive: z.never().optional(),
   websiteUrl: z.string().url().or(z.literal("")).optional(),
   websiteRevalidateSecret: z.string().or(z.literal("")).optional(),
 });
@@ -201,7 +202,7 @@ router.put("/schools/:id", async (req, res) => {
   // value means "keep the existing secret" rather than clearing it.
   const { websiteRevalidateSecret, ...rest } = data;
   const school = await prisma.school.update({
-    where: { id: req.params.id },
+    where: { id: req.params.id, deleteAfter: null },
     data: {
       ...rest,
       email: data.email === "" ? null : data.email,
@@ -210,18 +211,7 @@ router.put("/schools/:id", async (req, res) => {
     },
   });
 
-  if ("websiteUrl" in data || "isActive" in data) invalidatePublicOriginsCache();
-
-  // Reactivating a school must also unlock its users — Deactivate (the
-  // DELETE route) locks every user out, but this was the only path back to
-  // Active and it never restored them, leaving everyone permanently locked
-  // out even after the school showed as Active again.
-  if (data.isActive !== undefined) {
-    await prisma.user.updateMany({
-      where: { schoolId: req.params.id },
-      data: { isActive: data.isActive },
-    });
-  }
+  if ("websiteUrl" in data) invalidatePublicOriginsCache();
 
   res.json({ data: sanitizeSchool(school) });
 });
@@ -231,14 +221,14 @@ router.put("/schools/:id", async (req, res) => {
 router.post("/schools/:id/logo", upload.single("logo"), async (req, res) => {
   if (!req.file) throw new AppError("No file uploaded", 400);
 
-  const existing = await prisma.school.findUnique({ where: { id: req.params.id }, select: { logo: true } });
+  const existing = await prisma.school.findUnique({ where: { id: req.params.id, deleteAfter: null }, select: { logo: true } });
   if (!existing) throw new AppError("School not found", 404);
   if (existing.logo) await deleteLogo(existing.logo);
 
   const result = await uploadLogo(req.file.buffer, req.file.mimetype, req.params.id);
 
   const school = await prisma.school.update({
-    where: { id: req.params.id },
+    where: { id: req.params.id, deleteAfter: null },
     data: { logo: result.url },
   });
 
@@ -247,30 +237,18 @@ router.post("/schools/:id/logo", upload.single("logo"), async (req, res) => {
 
 // DELETE /api/super-admin/schools/:id/logo — remove school logo
 router.delete("/schools/:id/logo", async (req, res) => {
-  const existing = await prisma.school.findUnique({ where: { id: req.params.id }, select: { logo: true } });
+  const existing = await prisma.school.findUnique({ where: { id: req.params.id, deleteAfter: null }, select: { logo: true } });
   if (!existing) throw new AppError("School not found", 404);
   if (existing.logo) await deleteLogo(existing.logo);
-  await prisma.school.update({ where: { id: req.params.id }, data: { logo: null } });
+  await prisma.school.update({ where: { id: req.params.id, deleteAfter: null }, data: { logo: null } });
   res.json({ data: { message: "Logo removed" } });
 });
 
-// ─── DEACTIVATE SCHOOL ──────────────────────────────────────────────────────
-
+// ─── SCHEDULE SCHOOL DELETION ────────────────────────────────────────────
 router.delete("/schools/:id", async (req, res) => {
-  await prisma.school.update({
-    where: { id: req.params.id },
-    data: { isActive: false },
-  });
-
-  // Also deactivate all users in this school
-  await prisma.user.updateMany({
-    where: { schoolId: req.params.id },
-    data: { isActive: false },
-  });
-
-  invalidatePublicOriginsCache();
-
-  res.json({ data: { message: "School deactivated" } });
+  z.object({ confirm: z.literal("delete school") }).parse(req.body);
+  const deleteAfter = await scheduleSchoolDeletion(req.params.id);
+  res.status(202).json({ data: { deleteAfter } });
 });
 
 // ─── LIST SCHOOL ADMINS ─────────────────────────────────────────────────────
@@ -306,8 +284,10 @@ router.post("/schools/:id/admins", async (req, res) => {
   const existing = await prisma.user.findUnique({ where: { email: data.email } });
   if (existing) throw new AppError("Email already in use", 409);
 
-  const school = await prisma.school.findUnique({ where: { id: req.params.id } });
-  if (!school) throw new AppError("School not found", 404);
+  const school = await prisma.school.findFirst({
+    where: { id: req.params.id, isActive: true, deleteAfter: null }, select: { id: true },
+  });
+  if (!school) throw new AppError("Active school not found", 404);
 
   const hashed = await bcrypt.hash(data.password, 10);
   const user = await prisma.user.create({
