@@ -20,12 +20,12 @@ interface Item {
 interface Catalog { groups: Group[]; items: Item[] }
 interface PartyLedger { id: string; name: string; group: string; managedByStock: boolean }
 interface InvoiceLine {
-  id: string; quantity: string; unitPrice: string; amount: string; cost: string;
+  id: string; quantity: string; unitPrice: string; amount: string; cost: string; vatAmount: string;
   item: Pick<Item, "id" | "code" | "name" | "unit">;
   returns: { quantity: string }[];
 }
 interface Document {
-  id: string; kind: Kind; total: string; externalRef: string | null;
+  id: string; kind: Kind; total: string; vatAmount: string; externalRef: string | null;
   partyLedger: { name: string };
   journal: { number: number; postingDate: string; narration: string };
   original: { id: string; kind: Kind; journal: { number: number } } | null;
@@ -167,7 +167,7 @@ function StockCatalog({ catalog, onChange, readOnly }: { catalog: Catalog; onCha
   );
 }
 
-interface DraftItem { key: number; itemId: string; quantity: string; unitPrice: string }
+interface DraftItem { key: number; itemId: string; quantity: string; unitPrice: string; vat: string }
 
 function VoucherForm({ kind, catalog, ledgers, original, onPost, onClose, onChart }: {
   kind: Kind; catalog: Catalog; ledgers: PartyLedger[]; original?: Document;
@@ -177,7 +177,9 @@ function VoucherForm({ kind, catalog, ledgers, original, onPost, onClose, onChar
   const [narration, setNarration] = useState("");
   const [reference, setReference] = useState("");
   const [party, setParty] = useState("");
-  const [items, setItems] = useState<DraftItem[]>([{ key: 0, itemId: "", quantity: "", unitPrice: "" }]);
+  const [includeVAT, setIncludeVAT] = useState(false);
+  const purchase = kind === "PURCHASE";
+  const [items, setItems] = useState<DraftItem[]>([{ key: 0, itemId: "", quantity: "", unitPrice: "", vat: "" }]);
   const [returns, setReturns] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -185,10 +187,16 @@ function VoucherForm({ kind, catalog, ledgers, original, onPost, onClose, onChar
   const retry = useRef<{ fingerprint: string; key: string } | null>(null);
   const partyLedgers = ledgers.filter(ledger => !ledger.managedByStock && ledger.group === (kind === "PURCHASE" ? "CURRENT_LIABILITIES" : "CURRENT_ASSETS"));
   const hasSetup = original || (partyLedgers.length && catalog.items.length);
-  const totalPaisa = items.reduce((sum, item) => {
-    if (!/^\d{1,9}(?:\.\d{1,3})?$/.test(item.quantity) || !/^\d{1,11}(?:\.\d{1,2})?$/.test(item.unitPrice)) return sum;
-    return sum + ((minorUnits(item.quantity, 3) * minorUnits(item.unitPrice, 2) + BigInt(500)) / BigInt(1000));
-  }, BigInt(0));
+  let subtotalPaisa = BigInt(0);
+  let vatPaisa = BigInt(0);
+  for (const item of items) {
+    if (!/^\d{1,9}(?:\.\d{1,3})?$/.test(item.quantity) || !/^\d{1,11}(?:\.\d{1,2})?$/.test(item.unitPrice)) continue;
+    const line = (minorUnits(item.quantity, 3) * minorUnits(item.unitPrice, 2) + BigInt(500)) / BigInt(1000);
+    subtotalPaisa += line;
+    if (!includeVAT || !/^\d{1,14}(?:\.\d{1,2})?$/.test(item.vat)) continue;
+    const vat = minorUnits(item.vat, 2);
+    vatPaisa += purchase ? vat : (line * vat + BigInt(5000)) / BigInt(10000);
+  }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -205,13 +213,19 @@ function VoucherForm({ kind, catalog, ledgers, original, onPost, onClose, onChar
         return quantity && Number(quantity) > 0 ? [{ originalLineId: line.id, quantity }] : [];
       }),
     } : {
-      ...header, partyLedgerId: party, lines: items.map(({ itemId, quantity, unitPrice }) => ({ itemId, quantity, unitPrice })),
+      ...header, partyLedgerId: party, lines: items.map(({ itemId, quantity, unitPrice, vat }) => ({
+        itemId, quantity, unitPrice,
+        ...(includeVAT && vat && Number(vat) > 0 ? (purchase ? { vatAmount: vat } : { vatRate: vat }) : {}),
+      })),
     };
     const fingerprint = JSON.stringify(payload);
     if (retry.current?.fingerprint !== fingerprint) retry.current = { fingerprint, key: crypto.randomUUID() };
     setBusy(true);
     try {
-      const document = await api.post<Document>("/inventory/documents", { ...payload, requestKey: retry.current.key });
+      const carriesVAT = original ? minorUnits(original.vatAmount ?? "0", 2) > BigInt(0) : includeVAT;
+      // A backend that predates VAT must reject this request instead of ignoring the tax fields.
+      const path = carriesVAT ? "/inventory/documents/with-vat" : "/inventory/documents";
+      const document = await api.post<Document>(path, { ...payload, requestKey: retry.current.key });
       onPost(document);
     } catch (err) {
       setError(errorMessage(err));
@@ -246,6 +260,10 @@ function VoucherForm({ kind, catalog, ledgers, original, onPost, onClose, onChar
         </label>}
         <label className={nameClass}>External reference (optional)<input maxLength={100} className={inputClass} value={reference} onChange={event => setReference(event.target.value)} /></label>
       </div>
+      {!original && <label className="flex items-center gap-2 text-sm font-medium text-primary">
+        <input type="checkbox" checked={includeVAT} onChange={event => setIncludeVAT(event.target.checked)} />
+        {purchase ? "Record recoverable VAT shown on this invoice" : "Add VAT to this invoice"}
+      </label>}
       {original ? (
         <div className="space-y-2">
           {original.lines.map(line => {
@@ -266,7 +284,7 @@ function VoucherForm({ kind, catalog, ledgers, original, onPost, onClose, onChar
         <div className="space-y-2">
           {items.map((item, index) => {
             const update = (change: Partial<DraftItem>) => setItems(current => current.map(row => row.key === item.key ? { ...row, ...change } : row));
-            return <div key={item.key} className="grid items-end gap-2 rounded-lg border border-slate-200 p-3 sm:grid-cols-[minmax(0,2fr)_1fr_1fr_auto]">
+            return <div key={item.key} className={`grid items-end gap-2 rounded-lg border border-slate-200 p-3 ${includeVAT ? "sm:grid-cols-[minmax(0,2fr)_1fr_1fr_1fr_auto]" : "sm:grid-cols-[minmax(0,2fr)_1fr_1fr_auto]"}`}>
               <label className={nameClass}>Item {index + 1}<select className={inputClass} value={item.itemId} onChange={event => update({ itemId: event.target.value })} required>
                 <option value="">Choose an item</option>
                 {catalog.items.map(stock => <option key={stock.id} value={stock.id} disabled={items.some(row => row.key !== item.key && row.itemId === stock.id)}>
@@ -274,21 +292,32 @@ function VoucherForm({ kind, catalog, ledgers, original, onPost, onClose, onChar
                 </option>)}
               </select></label>
               <label className={nameClass}>Quantity<input className={inputClass} type="number" inputMode="decimal" min="0.001" step="0.001" value={item.quantity} onChange={event => update({ quantity: event.target.value })} required /></label>
-              <label className={nameClass}>Unit price (Rs)<input className={inputClass} type="number" inputMode="decimal" min="0.01" step="0.01" value={item.unitPrice} onChange={event => update({ unitPrice: event.target.value })} required /></label>
+              <label className={nameClass}>{includeVAT ? "Unit price before VAT (Rs)" : "Unit price (Rs)"}<input className={inputClass} type="number" inputMode="decimal" min="0.01" step="0.01" value={item.unitPrice} onChange={event => update({ unitPrice: event.target.value })} required /></label>
+              {includeVAT && <label className={nameClass}>{purchase ? "VAT amount (Rs)" : "VAT rate (%)"}
+                <input className={inputClass} type="number" inputMode="decimal" min="0" step="0.01"
+                  max={purchase ? undefined : 100} placeholder="Optional" value={item.vat}
+                  onChange={event => update({ vat: event.target.value })} />
+              </label>}
               <button type="button" className="btn-outline min-h-9" aria-label={`Remove item ${index + 1}`} disabled={items.length < 2}
                 onClick={() => setItems(items.filter(row => row.key !== item.key))}><Trash2 size={16} /></button>
             </div>;
           })}
           <button type="button" className="btn-outline text-sm" disabled={items.length >= 50} onClick={() => {
             const key = nextKey.current++;
-            setItems(current => [...current, { key, itemId: "", quantity: "", unitPrice: "" }]);
+            setItems(current => [...current, { key, itemId: "", quantity: "", unitPrice: "", vat: "" }]);
           }}><Plus size={15} /> Add Item</button>
         </div>
       )}
       <label className={`block ${nameClass}`}>Narration<textarea className={inputClass} rows={2} maxLength={500} required value={narration} onChange={event => setNarration(event.target.value)} /></label>
       {error && <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-800">{error}</p>}
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <span className="font-semibold text-primary">{original ? "Return value uses the original invoice price." : `Total Rs ${displayUnits(totalPaisa, 2)}`}</span>
+        {original ? <span className="text-sm text-slate-600">The return uses the original invoice price and VAT.</span> : (
+          <dl className="flex flex-wrap gap-x-4 gap-y-1 text-sm text-primary">
+            {includeVAT && <><div><dt>Subtotal</dt><dd>Rs {displayUnits(subtotalPaisa, 2)}</dd></div>
+              <div><dt>VAT</dt><dd>Rs {displayUnits(vatPaisa, 2)}</dd></div></>}
+            <div className="font-semibold"><dt>Total</dt><dd>Rs {displayUnits(subtotalPaisa + vatPaisa, 2)}</dd></div>
+          </dl>
+        )}
         <button className="btn-primary text-sm" disabled={busy || !hasSetup || !date}>{busy ? "Posting…" : `Post ${documentTypes[kind].label}`}</button>
       </div>
     </form>
@@ -299,12 +328,18 @@ function DocumentDetails({ doc, onReturn, onOriginal, returnAction }: {
   doc: Document; onReturn?: (doc: Document) => void; onOriginal: (number: number) => void; returnAction: string;
 }) {
   const original = doc.original;
+  const vat = minorUnits(doc.vatAmount ?? "0", 2);
   return (
     <details className="rounded-xl border border-slate-200 p-4">
       <summary className="cursor-pointer text-sm font-semibold text-primary">
         {voucherName(doc.kind, doc.journal.number)} · {doc.partyLedger.name} · {formatBSDateLong(doc.journal.postingDate)} · {amount(doc.total)}
       </summary>
       <p className="my-2 text-sm text-slate-600">{doc.journal.narration}{doc.externalRef && ` · Ref. ${doc.externalRef}`}</p>
+      {vat > BigInt(0) && <dl className="my-2 flex flex-wrap gap-x-5 gap-y-1 text-sm">
+        <div><dt>Subtotal</dt><dd>Rs {displayUnits(minorUnits(doc.total, 2) - vat, 2)}</dd></div>
+        <div><dt>VAT</dt><dd>{amount(doc.vatAmount)}</dd></div>
+        <div><dt>Total</dt><dd>{amount(doc.total)}</dd></div>
+      </dl>}
       {original && <p className="my-2 text-sm font-medium text-primary">Original invoice{" "}
         <button type="button" className="text-blue-700 underline" onClick={() => onOriginal(original.journal.number)}>
           {voucherName(original.kind, original.journal.number)}
@@ -313,12 +348,13 @@ function DocumentDetails({ doc, onReturn, onOriginal, returnAction }: {
       <div className="overflow-x-auto">
         <table className="w-full text-sm">
           <thead className="text-left text-xs text-slate-600"><tr>
-            {["Item", "Quantity", "Unit price", "Amount", ...(!doc.original ? ["Available to return"] : [])].map(label => <th key={label} scope="col" className="whitespace-nowrap px-2 py-2">{label}</th>)}
+            {["Item", "Quantity", "Unit price", ...(vat > BigInt(0) ? ["Before VAT", "VAT"] : ["Amount"]), ...(!doc.original ? ["Available to return"] : [])].map(label => <th key={label} scope="col" className="whitespace-nowrap px-2 py-2">{label}</th>)}
           </tr></thead>
           <tbody className="divide-y divide-slate-100 border-y border-slate-100">
             {doc.lines.map(line => <tr key={line.id}>
               <td className="px-2 py-2 font-medium text-primary">{line.item.name}</td><td className="whitespace-nowrap px-2 py-2">{line.quantity} {line.item.unit}</td>
               <td className="whitespace-nowrap px-2 py-2">{amount(line.unitPrice)}</td><td className="whitespace-nowrap px-2 py-2">{amount(line.amount)}</td>
+              {vat > BigInt(0) && <td className="whitespace-nowrap px-2 py-2">{amount(line.vatAmount)}</td>}
               {!doc.original && <td className="px-2 py-2">{displayUnits(availableReturn(line), 3, true)}</td>}
             </tr>)}
           </tbody>

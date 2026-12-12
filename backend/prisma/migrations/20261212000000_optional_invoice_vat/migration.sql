@@ -1,0 +1,8 @@
+ALTER TYPE "LedgerGroup" ADD VALUE 'DUTIES_AND_TAXES';
+ALTER TYPE "InventoryLedgerRole" ADD VALUE 'INPUT_VAT';
+ALTER TYPE "InventoryLedgerRole" ADD VALUE 'OUTPUT_VAT';
+
+ALTER TABLE "stock_documents" ADD COLUMN "vat_amount" DECIMAL(16,2) NOT NULL DEFAULT 0;
+ALTER TABLE "stock_document_lines"
+  ADD COLUMN "vat_rate" DECIMAL(5,2),
+  ADD COLUMN "vat_amount" DECIMAL(16,2) NOT NULL DEFAULT 0;
