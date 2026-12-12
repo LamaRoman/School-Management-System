@@ -1020,6 +1020,7 @@ enum LedgerGroup {
   CURRENT_ASSETS
   FIXED_ASSETS
   CURRENT_LIABILITIES
+  DUTIES_AND_TAXES
   CAPITAL_ACCOUNT
   DIRECT_INCOME
   INDIRECT_INCOME
@@ -1139,6 +1140,8 @@ enum InventoryLedgerRole {
   SALES
   COST_OF_SALES
   PURCHASE_RETURN_VARIANCE
+  INPUT_VAT
+  OUTPUT_VAT
 }
 
 enum StockDocumentKind {
@@ -1205,6 +1208,7 @@ model StockDocument {
   kind            StockDocumentKind
   externalRef     String?           @map("external_ref")
   total           Decimal           @db.Decimal(16, 2)
+  vatAmount       Decimal           @default(0) @map("vat_amount") @db.Decimal(16, 2)
 
   school      School              @relation(fields: [schoolId], references: [id], onDelete: Cascade)
   journal     AccountingJournal   @relation(fields: [schoolId, journalId], references: [schoolId, id], onDelete: NoAction)
@@ -1230,6 +1234,8 @@ model StockDocumentLine {
   unitPrice      Decimal @map("unit_price") @db.Decimal(16, 2)
   amount         Decimal @db.Decimal(16, 2)
   cost           Decimal @db.Decimal(16, 2)
+  vatRate        Decimal? @map("vat_rate") @db.Decimal(5, 2)
+  vatAmount      Decimal  @default(0) @map("vat_amount") @db.Decimal(16, 2)
 
   document     StockDocument        @relation(fields: [schoolId, documentId], references: [schoolId, id], onDelete: Cascade)
   item         StockItem            @relation(fields: [schoolId, itemId], references: [schoolId, id], onDelete: NoAction)

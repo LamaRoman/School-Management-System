@@ -156,3 +156,63 @@ it("prevents concurrent sales from consuming the same stock", async () => {
   expect((await catalog()).items).toContainEqual(expect.objectContaining({ id: item.id, quantity: "1", stockValue: "9.95" }));
   expect(await balances()).toMatchObject({ "Pen Customer": "31.00" });
 });
+
+it("posts optional VAT under Duties and Taxes and reverses the original amounts on returns", async () => {
+  const group = await create("/inventory/groups", { name: "Classroom Supplies" });
+  const category = await create("/inventory/categories", { name: "Classroom", groupId: group.id });
+  const item = await create("/inventory/items", { name: "Marker", code: "VAT-01", categoryId: category.id, unit: "piece" });
+  const untaxed = await create("/inventory/items", { name: "Sample Book", code: "VAT-02", categoryId: category.id, unit: "piece" });
+  const supplier = await create("/accounting/ledgers", { name: "VAT Supplier", code: "2104", group: "CURRENT_LIABILITIES" });
+  const customer = await create("/accounting/ledgers", { name: "VAT Customer", code: "1204", group: "CURRENT_ASSETS" });
+  const buy = (data: object) => ({
+    kind: "PURCHASE", partyLedgerId: supplier.id, lines: [{ itemId: item.id, quantity: "3", unitPrice: "100.03", ...data }],
+  });
+  const plain = (await post(buy({})).expect(201)).body.data;
+  expect(plain).toMatchObject({ total: "300.09", vatAmount: "0" });
+  expect(await balances()).not.toHaveProperty("Input VAT");
+
+  const purchase = await create("/inventory/documents/with-vat", {
+    ...buy({ vatAmount: "39.01" }), postingDate: "2083/08/24", narration: "VAT supplier invoice", requestKey: randomUUID(),
+    lines: [
+      { itemId: item.id, quantity: "3", unitPrice: "100.03", vatAmount: "39.01" },
+      { itemId: untaxed.id, quantity: "1", unitPrice: "10" },
+    ],
+  });
+  expect(purchase).toMatchObject({ total: "349.1", vatAmount: "39.01" });
+  expect(purchase.lines[1]).toMatchObject({ amount: "10", vatAmount: "0" });
+
+  const salePayload = {
+    kind: "SALE", partyLedgerId: customer.id, requestKey: randomUUID(),
+    lines: [{ itemId: item.id, quantity: "2", unitPrice: "150.05", vatRate: "13" }],
+  };
+  const sale = (await post(salePayload).expect(201)).body.data;
+  expect(sale).toMatchObject({ total: "339.11", vatAmount: "39.01" });
+  await post(salePayload).expect(200);
+  await post({ ...salePayload, lines: [{ ...salePayload.lines[0], vatRate: "12" }] }).expect(409);
+
+  const debit = (await post({
+    kind: "DEBIT_NOTE", originalId: purchase.id, lines: [{ originalLineId: purchase.lines[0].id, quantity: "1" }],
+  }).expect(201)).body.data;
+  expect(debit).toMatchObject({ total: "113.03", vatAmount: "13" });
+
+  const credit = () => post({
+    kind: "CREDIT_NOTE", originalId: sale.id, lines: [{ originalLineId: sale.lines[0].id, quantity: "1" }],
+  }).expect(201);
+  expect((await credit()).body.data).toMatchObject({ total: "169.56", vatAmount: "19.51" });
+
+  const chart = (await request(app).get("/accounting/ledgers").set("Authorization", auth).expect(200)).body.data;
+  expect(chart).toEqual(expect.arrayContaining([
+    expect.objectContaining({ group: "DUTIES_AND_TAXES", name: "Input VAT", balance: "26.01" }),
+    expect.objectContaining({ group: "DUTIES_AND_TAXES", name: "Output VAT", balance: "-19.50" }),
+  ]));
+  const statements = (await request(app).get("/accounting/financial-statements").set("Authorization", auth)
+    .query({ from: "2083/08/24", to: "2083/08/24" }).expect(200)).body.data;
+  expect(statements.trialBalance.difference).toBe("0.00");
+  expect(statements.balanceSheet.difference).toBe("0.00");
+  expect(statements.balanceSheet.assets).toContainEqual(expect.objectContaining({ name: "Input VAT", amount: "26.01" }));
+  expect(statements.balanceSheet.liabilities).toContainEqual(expect.objectContaining({ name: "Output VAT", amount: "19.50" }));
+
+  expect((await credit()).body.data).toMatchObject({ total: "169.55", vatAmount: "19.5" });
+  expect(await balances()).toMatchObject({ "VAT Supplier": "-536.16", "VAT Customer": "0.00", "Output VAT": "0.00" });
+  expect((await catalog()).items).toContainEqual(expect.objectContaining({ id: item.id, quantity: "5", stockValue: "500.15" }));
+});

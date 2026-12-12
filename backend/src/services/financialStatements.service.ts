@@ -18,6 +18,7 @@ const classes = {
   CURRENT_ASSETS: "assets",
   FIXED_ASSETS: "assets",
   CURRENT_LIABILITIES: "liabilities",
+  DUTIES_AND_TAXES: "liabilities",
   CAPITAL_ACCOUNT: "equity",
   DIRECT_INCOME: "income",
   INDIRECT_INCOME: "income",
@@ -65,7 +66,7 @@ export async function financialStatements(schoolId: string, from: string, to: st
     totalDebit = totalDebit.plus(closingDebit);
     totalCredit = totalCredit.plus(closingCredit);
 
-    const kind = classes[group];
+    const kind = group === "DUTIES_AND_TAXES" && balance.isPositive() ? "assets" : classes[group];
     const isProfitAndLoss = kind === "income" || kind === "expenses";
     if (isProfitAndLoss) accumulatedResult = accumulatedResult.minus(balance);
     const reportBalance = isProfitAndLoss ? periodDebit.minus(periodCredit) : balance;

@@ -18,6 +18,7 @@ const groups = {
   CURRENT_ASSETS: "Current Assets",
   FIXED_ASSETS: "Fixed Assets",
   CURRENT_LIABILITIES: "Current Liabilities",
+  DUTIES_AND_TAXES: "Duties and Taxes",
   CAPITAL_ACCOUNT: "Capital Account",
   DIRECT_INCOME: "Direct Income",
   INDIRECT_INCOME: "Indirect Income",
