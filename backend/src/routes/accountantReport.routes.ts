@@ -309,6 +309,7 @@ router.get("/defaulters", authenticate, ADMIN_OR_ACCOUNTANT, async (req, res) =>
     return res.status(400).json({ error: "academicYearId is required" });
   }
 
+  const summaryOnly = req.query.summaryOnly === "true";
   const yearId = String(academicYearId);
   await verifyAcademicYear(yearId, schoolId);
   const monthName = String(currentMonth);
@@ -332,14 +333,19 @@ router.get("/defaulters", authenticate, ADMIN_OR_ACCOUNTANT, async (req, res) =>
 
   const students = await prisma.student.findMany({
     where: studentWhere,
-    include: {
-      section: { select: { id: true, name: true, gradeId: true, grade: { select: { id: true, name: true } } } },
+    select: {
+      id: true,
+      name: !summaryOnly,
+      rollNo: !summaryOnly,
+      guardianPhone: !summaryOnly,
+      section: { select: { gradeId: true, name: !summaryOnly, grade: !summaryOnly && { select: { name: true } } } },
     },
-    orderBy: [{ section: { grade: { displayOrder: "asc" } } }, { section: { name: "asc" } }, { rollNo: "asc" }],
+    orderBy: summaryOnly ? undefined
+      : [{ section: { grade: { displayOrder: "asc" } } }, { section: { name: "asc" } }, { rollNo: "asc" }],
   });
 
   if (students.length === 0) {
-    return res.json({ data: { defaulters: [], summary: { totalStudents: 0, totalDefaulters: 0, totalDue: 0, monthlyArrears: 0 } } });
+    return res.json({ data: { ...(summaryOnly ? {} : { defaulters: [] }), summary: { totalStudents: 0, totalDefaulters: 0, totalDue: 0, monthlyArrears: 0 } } });
   }
 
   const gradeIds = [...new Set(students.map(student => student.section.gradeId))];
@@ -351,7 +357,10 @@ router.get("/defaulters", authenticate, ADMIN_OR_ACCOUNTANT, async (req, res) =>
       where: { gradeId: { in: gradeIds } },
       select: { gradeId: true, examTypeId: true, examDate: true },
     }),
-    prisma.feePayment.findMany({ where: { ...studentScope, deletedAt: null } }),
+    prisma.feePayment.findMany({
+      where: { ...studentScope, deletedAt: null },
+      select: { studentId: true, feeCategoryId: true, paidMonth: true, amount: true },
+    }),
     prisma.studentFeeOverride.findMany({ where: studentScope }),
     prisma.studentFeeAssignment.findMany({ where: studentScope }),
   ]);
@@ -364,6 +373,8 @@ router.get("/defaulters", authenticate, ADMIN_OR_ACCOUNTANT, async (req, res) =>
   const assignmentsByStudent = groupByKey(assignments, entry => entry.studentId);
 
   const defaulters = [];
+  let totalDefaulters = 0;
+  let totalDue = 0;
   let monthlyArrears = 0;
   for (const student of students) {
     const gradeId = student.section.gradeId;
@@ -377,7 +388,11 @@ router.get("/defaulters", authenticate, ADMIN_OR_ACCOUNTANT, async (req, res) =>
     const due = summarizeObligations(obligations, paymentsByStudent.get(student.id) ?? [], monthIndex);
     monthlyArrears += feeMinorUnits(due.monthlyArrears);
 
-    if (due.balance > 0) {
+    if (due.balance <= 0) continue;
+    totalDefaulters++;
+    totalDue += feeMinorUnits(due.balance);
+
+    if (!summaryOnly) {
       defaulters.push({
         studentId: student.id,
         studentName: student.name,
@@ -395,12 +410,12 @@ router.get("/defaulters", authenticate, ADMIN_OR_ACCOUNTANT, async (req, res) =>
 
   res.json({
     data: {
-      defaulters,
+      ...(summaryOnly ? {} : { defaulters }),
       currentMonth: monthName,
       summary: {
         totalStudents: students.length,
-        totalDefaulters: defaulters.length,
-        totalDue: sumFeeAmounts(defaulters, entry => entry.balance),
+        totalDefaulters,
+        totalDue: feeRupees(totalDue),
         monthlyArrears: feeRupees(monthlyArrears),
       },
     },

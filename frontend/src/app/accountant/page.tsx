@@ -276,7 +276,7 @@ export default function AccountantDashboardPage() {
     ? `/accountant-reports/monthly-summary?${yearQuery}&month=${encodeURIComponent(monthName)}`
     : null);
   const defaulters = useSWR<{ summary: DefaulterSummary }>(yearQuery && currentMonth
-    ? `/accountant-reports/defaulters?${yearQuery}&currentMonth=${encodeURIComponent(currentMonth)}`
+    ? `/accountant-reports/defaulters?${yearQuery}&currentMonth=${encodeURIComponent(currentMonth)}&summaryOnly=true`
     : null);
   const history = useSWR<{ payments: Payment[] }>("/accountant-reports/payment-history?dashboard=true&limit=10");
 
