@@ -713,6 +713,8 @@ model FeeCategory {
   studentAssignments StudentFeeAssignment[]
   feePayments       FeePayment[]
 
+  incomeLedgers AccountingLedger[]
+
   @@unique([name, schoolId])
   @@map("fee_categories")
 }
@@ -727,6 +729,7 @@ model FeeStructure {
   examTypeId      String?  @map("exam_type_id")
   createdAt       DateTime @default(now()) @map("created_at")
   updatedAt       DateTime @updatedAt @default(now()) @map("updated_at")
+  monthChanges    Json?    @map("month_changes")
 
   feeCategory   FeeCategory  @relation(fields: [feeCategoryId], references: [id], onDelete: Cascade)
   grade         Grade        @relation(fields: [gradeId], references: [id], onDelete: Cascade)
@@ -748,6 +751,7 @@ model StudentFeeOverride {
   reason          String?
   createdAt       DateTime @default(now()) @map("created_at")
   updatedAt       DateTime @updatedAt @default(now()) @map("updated_at")
+  monthChanges    Json?    @map("month_changes")
 
   student       Student      @relation(fields: [studentId], references: [id], onDelete: Cascade)
   feeCategory   FeeCategory  @relation(fields: [feeCategoryId], references: [id], onDelete: Cascade)
@@ -768,21 +772,27 @@ model FeePayment {
   paymentDate     String   @map("payment_date")   // BS date
   paymentMethod   String?  @map("payment_method")  // CASH, BANK, ONLINE
   remarks         String?
+  receivedFrom    String?  @map("received_from")
   createdAt       DateTime @default(now()) @map("created_at")
   deletedAt           DateTime? @map("deleted_at")
   correctionDate      String?   @map("correction_date")
   receiptCategoryName String?   @map("receipt_category_name")
   receiptStudent      Json?     @map("receipt_student")
   receiptSchool       Json?     @map("receipt_school")
+  recognitionJournalId String? @map("recognition_journal_id")
 
   student       Student      @relation(fields: [studentId], references: [id], onDelete: Restrict)
   feeCategory   FeeCategory  @relation(fields: [feeCategoryId], references: [id], onDelete: Restrict)
   academicYear  AcademicYear @relation(fields: [academicYearId], references: [id], onDelete: Restrict)
 
+  recognitionJournal AccountingJournal? @relation(fields: [recognitionJournalId], references: [id], onDelete: SetNull)
+
   // fee_payments had no index at all beyond its primary key.
   @@index([studentId, academicYearId])
   @@index([academicYearId, paymentDate])
+  @@index([academicYearId, receiptNumber])
   @@index([academicYearId, correctionDate])
+  @@index([academicYearId, paidMonth, recognitionJournalId], map: "fee_payments_recognition_period_idx")
   @@map("fee_payments")
 }
 
@@ -936,6 +946,7 @@ model StudentFeeAssignment {
   frequency       String   @default("MONTHLY")  // MONTHLY, ANNUAL, ONE_TIME
   createdAt       DateTime @default(now()) @map("created_at")
   updatedAt       DateTime @updatedAt @default(now()) @map("updated_at")
+  monthChanges    Json?    @map("month_changes")
 
   student       Student      @relation(fields: [studentId], references: [id], onDelete: Cascade)
   feeCategory   FeeCategory  @relation(fields: [feeCategoryId], references: [id], onDelete: Cascade)
@@ -1030,6 +1041,8 @@ enum LedgerGroup {
   INDIRECT_INCOME
   DIRECT_EXPENSES
   INDIRECT_EXPENSES
+  SUNDRY_CREDITORS
+  SUNDRY_DEBTORS
 }
 
 enum VoucherKind {
@@ -1058,6 +1071,8 @@ model AccountingLedger {
   group     LedgerGroup
   inventoryRole InventoryLedgerRole? @map("inventory_role")
   feeRole   FeeLedgerRole? @map("fee_role")
+  feeIncomeCategoryId String? @map("fee_income_category_id")
+  feeIncomeCategory FeeCategory? @relation(fields: [feeIncomeCategoryId], references: [id], onDelete: SetNull)
   createdAt DateTime    @default(now()) @map("created_at")
 
   school School           @relation(fields: [schoolId], references: [id], onDelete: Cascade)
@@ -1067,6 +1082,7 @@ model AccountingLedger {
 
   @@unique([schoolId, id])
   @@unique([schoolId, code])
+  @@unique([schoolId, feeIncomeCategoryId])
   @@unique([schoolId, inventoryRole])
   @@unique([schoolId, feeRole])
   @@map("accounting_ledgers")
@@ -1090,6 +1106,8 @@ model AccountingJournal {
   lines     AccountingLine[]
   stockDocuments StockDocument[]
   bankReconciliationMatches BankReconciliationMatch[]
+
+  recognizedFeePayments FeePayment[]
 
   @@unique([schoolId, id])
   @@unique([schoolId, number])
@@ -1162,6 +1180,7 @@ model StockGroup {
 
   school     School          @relation(fields: [schoolId], references: [id], onDelete: Cascade)
   categories StockCategory[]
+  items      StockItem[]
 
   @@unique([schoolId, id])
   @@unique([schoolId, name])
@@ -1186,15 +1205,19 @@ model StockCategory {
 model StockItem {
   id         String  @id @default(cuid())
   schoolId   String  @map("school_id")
-  categoryId String  @map("category_id")
+  // Group-only items store a group here. Categorized items inherit their category’s group.
+  categoryId String? @map("category_id")
+  groupId    String? @map("group_id")
   code       String
   name       String
-  unit       String
+  unit       String?
   quantity   Decimal @default(0) @db.Decimal(16, 3)
   stockValue Decimal @default(0) @map("stock_value") @db.Decimal(16, 2)
+  openingDate String? @map("opening_date")
 
   school   School              @relation(fields: [schoolId], references: [id], onDelete: Cascade)
-  category StockCategory       @relation(fields: [schoolId, categoryId], references: [schoolId, id], onDelete: NoAction)
+  category StockCategory?      @relation(fields: [schoolId, categoryId], references: [schoolId, id], onDelete: NoAction)
+  group    StockGroup?         @relation(fields: [schoolId, groupId], references: [schoolId, id], onDelete: NoAction)
   lines    StockDocumentLine[]
 
   @@unique([schoolId, id])
@@ -1208,6 +1231,7 @@ model StockDocument {
   schoolId        String            @map("school_id")
   journalId       String            @unique @map("journal_id")
   partyLedgerId   String            @map("party_ledger_id")
+  partyName       String?           @map("party_name")
   originalId      String?           @map("original_id")
   kind            StockDocumentKind
   externalRef     String?           @map("external_ref")
@@ -1223,6 +1247,7 @@ model StockDocument {
 
   @@unique([schoolId, id])
   @@index([schoolId, kind])
+  @@index([schoolId, partyLedgerId])
   @@index([schoolId, originalId])
   @@map("stock_documents")
 }
@@ -1232,6 +1257,7 @@ model StockDocumentLine {
   schoolId       String  @map("school_id")
   documentId     String  @map("document_id")
   itemId         String  @map("item_id")
+  itemName       String? @map("item_name")
   originalLineId String? @map("original_line_id")
   position       Int
   quantity       Decimal @db.Decimal(16, 3)
@@ -1249,5 +1275,6 @@ model StockDocumentLine {
   @@unique([schoolId, id])
   @@unique([documentId, position])
   @@index([schoolId, originalLineId])
+  @@index([schoolId, itemId])
   @@map("stock_document_lines")
 }

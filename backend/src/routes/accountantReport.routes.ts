@@ -1,3 +1,4 @@
+import { rowsAtMonth } from "../services/feeTimeline.service";
 import { Router } from "express";
 import { Prisma } from "@prisma/client";
 import { receiptStudentDetails, receiptStudentSelect } from "../services/feeReceiptSnapshot.service";
@@ -378,7 +379,7 @@ router.get("/defaulters", authenticate, ADMIN_OR_ACCOUNTANT, async (req, res) =>
   let monthlyArrears = 0;
   for (const student of students) {
     const gradeId = student.section.gradeId;
-    const studentOverrides = new Map((overridesByStudent.get(student.id) ?? []).map(entry => [entry.feeCategoryId, entry]));
+    const studentOverrides = overridesByStudent.get(student.id) ?? [];
     const obligations = feeObligations(
       structuresByGrade.get(gradeId) ?? [],
       assignmentsByStudent.get(student.id) ?? [],
@@ -433,7 +434,7 @@ router.get("/discounts", authenticate, ADMIN_OR_ACCOUNTANT, async (req, res) => 
   }
   await verifyAcademicYear(String(academicYearId), schoolId);
 
-  const overrides = await prisma.studentFeeOverride.findMany({
+  const savedOverrides = await prisma.studentFeeOverride.findMany({
     where: { academicYearId: String(academicYearId) },
     include: {
       student: {
@@ -446,6 +447,8 @@ router.get("/discounts", authenticate, ADMIN_OR_ACCOUNTANT, async (req, res) => 
     },
     orderBy: { createdAt: "desc" },
   });
+
+  const overrides = rowsAtMonth(savedOverrides, Number(todayInNepalBS().split("/")[1]));
 
   // Summary by type
   const typeSummary = { PERCENTAGE: 0, FLAT: 0 };
@@ -574,7 +577,7 @@ router.get("/monthly-summary", authenticate, ADMIN_OR_ACCOUNTANT, async (req, re
     const examMonths = buildExamMonthMap(routinesByGrade.get(grade.id) ?? []);
     for (const section of grade.sections) {
       for (const student of section.students) {
-        const studentOverrides = new Map((overridesByStudent.get(student.id) ?? []).map(entry => [entry.feeCategoryId, entry]));
+        const studentOverrides = overridesByStudent.get(student.id) ?? [];
         const obligations = feeObligations(
           grade.feeStructures, assignmentsByStudent.get(student.id) ?? [], studentOverrides, examMonths,
         );

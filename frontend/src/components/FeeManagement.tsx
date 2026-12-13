@@ -23,7 +23,7 @@ interface MonthEntry {
 }
 interface LedgerData {
   student: { id: string; name: string; rollNo?: number; className: string; section: string };
-  monthGrid: MonthEntry[]; fixedFees: FeeLedgerLine[]; recentPayments: any[];
+  monthGrid: MonthEntry[]; fixedFees: (FeeLedgerLine & { dueMonth?: string })[]; recentPayments: any[];
   scholarshipCategories?: FeeCategory[];
   unappliedScholarships?: FeeCategory[];
 }
@@ -117,10 +117,29 @@ function CategoriesTab({ categories, reloadCategories, readOnly }: { categories:
   );
 }
 
+function EffectiveMonthSelect({ value, onChange, disabled }: {
+  value: string; onChange: (month: string) => void; disabled?: boolean;
+}) {
+  return (
+    <div className="mb-4">
+      <label className="label">
+        Effective from
+        <select className="input mt-1 max-w-xs" value={value} onChange={event => onChange(event.target.value)} disabled={disabled}>
+          {nepaliMonths.map(month => <option key={month}>{month}</option>)}
+        </select>
+      </label>
+      <p className="mt-1 text-xs text-slate-600">Changes apply from this month until the next scheduled change. Earlier months keep their existing fees.</p>
+      {nepaliMonths.indexOf(value) < nepaliMonths.indexOf(getCurrentBSMonthName()) &&
+        <p className="mt-1 text-xs text-amber-800">You selected a past month. Saving can change balances from that month onward.</p>}
+    </div>
+  );
+}
+
 // ─── STRUCTURE TAB ──────────────────────────────────────
 
 function StructureTab({ activeYear, categories, grades, examTypes, readOnly }: { activeYear: any; categories: FeeCategory[]; grades: Grade[]; examTypes: ExamType[]; readOnly?: boolean }) {
   const showConfirm = useConfirm();
+  const [effectiveMonth, setEffectiveMonth] = useState(getCurrentBSMonthName);
   const [selectedGrade, setSelectedGrade] = useState("");
   const [entries, setEntries] = useState<{ feeCategoryId: string; amount: number; frequency: string; examTypeId?: string }[]>([]);
   const [saving, setSaving] = useState(false);
@@ -129,7 +148,7 @@ function StructureTab({ activeYear, categories, grades, examTypes, readOnly }: {
   // writes them to every grade in the year — a superseded response here misprices
   // a whole school. Keyed by grade, a response can only populate its own grade.
   const structureKey = selectedGrade
-    ? `/fees/structure?academicYearId=${activeYear.id}&gradeId=${selectedGrade}`
+    ? `/fees/structure?academicYearId=${activeYear.id}&gradeId=${selectedGrade}&effectiveMonth=${effectiveMonth}`
     : null;
   const { data: structure, isLoading: loadingEntries, mutate: reloadStructure } = useSWR<FeeStructure[]>(structureKey);
 
@@ -155,11 +174,11 @@ function StructureTab({ activeYear, categories, grades, examTypes, readOnly }: {
   const handleRemoveRow = (i: number) => { setEntries((p) => p.filter((_, idx) => idx !== i)); };
   const validEntries = entries.filter(entry => entry.feeCategoryId && entry.amount > 0);
   const handleSave = async () => {
-    if (!selectedGrade || loadingEntries || !structure || saving) return;
+    if (!selectedGrade || loadingEntries || !structure || seededFor.current !== structureKey || saving) return;
     if (validEntries.length === 0 && structure.length > 0) {
       const confirmed = await showConfirm({
         title: "Clear this grade’s fee structure?",
-        message: "All scheduled fees for this grade and academic year will be removed.",
+        message: `Remove this grade’s fees from ${effectiveMonth}. Later scheduled changes still apply.`,
         confirmLabel: "Clear fee structure",
         variant: "warning",
       });
@@ -167,7 +186,7 @@ function StructureTab({ activeYear, categories, grades, examTypes, readOnly }: {
     }
     setSaving(true);
     try {
-      await api.post("/fees/structure/bulk", { academicYearId: activeYear.id, gradeId: selectedGrade, entries: validEntries });
+      await api.post("/fees/structure/bulk", { academicYearId: activeYear.id, gradeId: selectedGrade, entries: validEntries, effectiveMonth });
       await reloadStructure();
       toast.success(validEntries.length > 0 ? "Saved" : "Cleared");
     } catch (error) {
@@ -177,13 +196,13 @@ function StructureTab({ activeYear, categories, grades, examTypes, readOnly }: {
     }
   };
   const handleCopyToAll = async () => {
-    if (!selectedGrade || loadingEntries || !structure || saving || validEntries.length === 0) return;
-    if (!await showConfirm({ title: "Copy to all grades", message: "This fee structure will be copied to all other grades in the active year.", confirmLabel: "Copy", variant: "warning" })) return;
+    if (!selectedGrade || loadingEntries || !structure || seededFor.current !== structureKey || saving || validEntries.length === 0) return;
+    if (!await showConfirm({ title: "Copy to all grades", message: `Copy this fee structure to all other grades from ${effectiveMonth}.`, confirmLabel: "Copy", variant: "warning" })) return;
     setSaving(true);
     try {
       for (const grade of grades) {
         if (grade.id !== selectedGrade) {
-          await api.post("/fees/structure/bulk", { academicYearId: activeYear.id, gradeId: grade.id, entries: validEntries });
+          await api.post("/fees/structure/bulk", { academicYearId: activeYear.id, gradeId: grade.id, entries: validEntries, effectiveMonth });
         }
       }
       toast.success(`Copied to ${grades.length - 1} grades`);
@@ -197,11 +216,12 @@ function StructureTab({ activeYear, categories, grades, examTypes, readOnly }: {
 
   return (
     <div>
+      <EffectiveMonthSelect value={effectiveMonth} onChange={setEffectiveMonth} disabled={saving} />
       <div className="mb-4"><label className="label">Grade</label><select className="input max-w-xs" value={selectedGrade} onChange={(e) => setSelectedGrade(e.target.value)}><option value="">Select</option>{grades.map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}</select></div>
-      {selectedGrade && entries.length > 0 && (
+      {selectedGrade && seededFor.current === structureKey && entries.length > 0 && (
         <div className="card overflow-hidden mb-4">
           <div className="overflow-x-auto"><table className="w-full text-sm">
-            <thead><tr className="table-header"><th className="text-left px-4 py-2">Category</th><th className="w-28 px-4 py-2">Amount</th><th className="w-36 px-4 py-2">Frequency</th><th className="w-36 px-4 py-2">Exam</th><th className="w-28 text-right px-4 py-2">Annual</th><th className="w-12"></th></tr></thead>
+            <thead><tr className="table-header"><th className="text-left px-4 py-2">Category</th><th className="w-28 px-4 py-2">Amount</th><th className="w-36 px-4 py-2">Frequency</th><th className="w-36 px-4 py-2">Exam</th><th className="w-28 text-right px-4 py-2">Annualized</th><th className="w-12"></th></tr></thead>
             <tbody>{entries.map((entry, i) => (
               <tr key={i} className="border-t border-gray-100">
                 <td className="px-4 py-2"><select disabled={readOnly} value={entry.feeCategoryId} onChange={(e) => handleEntryChange(i, "feeCategoryId", e.target.value)} className="w-full text-xs px-2 py-1.5 border border-gray-200 rounded"><option value="">Select</option>{categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select></td>
@@ -211,7 +231,7 @@ function StructureTab({ activeYear, categories, grades, examTypes, readOnly }: {
                 <td className="px-4 py-2 text-right font-semibold text-primary">Rs {formatFeeAmount(calcAnnual(entry))}</td>
                 <td className="px-4 py-2">{!readOnly && <button onClick={() => handleRemoveRow(i)} className="p-1 hover:bg-red-50 rounded text-gray-300 hover:text-red-600"><Trash2 size={12} /></button>}</td>
               </tr>))}</tbody>
-            <tfoot><tr className="border-t-2 border-primary"><td colSpan={4} className="px-4 py-2 text-right font-bold text-primary">Total Annual</td><td className="px-4 py-2 text-right font-bold text-primary">Rs {formatFeeAmount(sumFeeAmounts(entries, calcAnnual))}</td><td></td></tr></tfoot>
+            <tfoot><tr className="border-t-2 border-primary"><td colSpan={4} className="px-4 py-2 text-right font-bold text-primary">Total Annualized</td><td className="px-4 py-2 text-right font-bold text-primary">Rs {formatFeeAmount(sumFeeAmounts(entries, calcAnnual))}</td><td></td></tr></tfoot>
           </table></div>
         </div>
       )}
@@ -224,17 +244,21 @@ function StructureTab({ activeYear, categories, grades, examTypes, readOnly }: {
 
 // ─── INDIVIDUAL FEES TAB (Hostel, Food, etc.) ──────────
 
+const emptyIndividualFee = { feeCategoryId: "", amount: "", frequency: "MONTHLY" };
+
 function IndividualFeesTab({ activeYear, categories, grades, readOnly }: { activeYear: any; categories: FeeCategory[]; grades: Grade[]; readOnly?: boolean }) {
+  const [effectiveMonth, setEffectiveMonth] = useState(getCurrentBSMonthName);
   const [selectedGrade, setSelectedGrade] = useState("");
   const [selectedSection, setSelectedSection] = useState("");
   const [selectedStudent, setSelectedStudent] = useState("");
-  const [form, setForm] = useState({ feeCategoryId: "", amount: "", frequency: "MONTHLY" });
+  const [form, setForm] = useState(emptyIndividualFee);
+  const [saving, setSaving] = useState(false);
 
   // The grade list already carries its sections, so picking a grade needs no
   // fetch at all — this used to refetch every grade in the year to read one.
   const sections = grades.find((g) => g.id === selectedGrade)?.sections ?? [];
   const { data: gradeStructures } = useSWR<FeeStructure[]>(
-    selectedGrade ? `/fees/structure?gradeId=${selectedGrade}&academicYearId=${activeYear.id}` : null
+    selectedGrade ? `/fees/structure?gradeId=${selectedGrade}&academicYearId=${activeYear.id}&effectiveMonth=${effectiveMonth}` : null
   );
   const gradeCategoryIds = (gradeStructures ?? []).map((s) => s.feeCategoryId);
   const { data: studentsData } = useSWR<any[]>(
@@ -242,38 +266,78 @@ function IndividualFeesTab({ activeYear, categories, grades, readOnly }: { activ
   );
   const students = studentsData ?? [];
   const { data: assignmentsData, mutate: reloadAssignments } = useSWR<any[]>(
-    selectedStudent ? `/fees/assignments?studentId=${selectedStudent}&academicYearId=${activeYear.id}` : null
+    selectedStudent ? `/fees/assignments?studentId=${selectedStudent}&academicYearId=${activeYear.id}&effectiveMonth=${effectiveMonth}` : null
   );
   const assignments = assignmentsData ?? [];
 
-  const handleGradeChange = (id: string) => { setSelectedGrade(id); setSelectedSection(""); setSelectedStudent(""); };
-  const handleSectionChange = (id: string) => { setSelectedSection(id); setSelectedStudent(""); };
-  const handleStudentChange = (id: string) => { setSelectedStudent(id); };
-  const handleAssign = async () => { if (!selectedStudent || !form.feeCategoryId || !form.amount) return; try { await api.post("/fees/assignments", { studentId: selectedStudent, feeCategoryId: form.feeCategoryId, academicYearId: activeYear.id, amount: parseFloat(form.amount) || 0, frequency: form.frequency }); toast.success("Fee assigned"); setForm({ feeCategoryId: "", amount: "", frequency: "MONTHLY" }); reloadAssignments(); } catch (e: any) { toast.error(e.message); } };
-  const handleRemove = async (id: string) => { try { await api.delete(`/fees/assignments/${id}`); toast.success("Removed"); reloadAssignments(); } catch (e: any) { toast.error(e.message); } };
+  function handleStudentChange(id: string) {
+    setSelectedStudent(id);
+    setForm(emptyIndividualFee);
+  }
 
-  // Only show categories NOT already in grade-level structure and NOT already assigned
-  const assignedCategoryIds = assignments.map((a: any) => a.feeCategoryId);
-  const availableCategories = categories.filter((c) => !gradeCategoryIds.includes(c.id) && !assignedCategoryIds.includes(c.id));
+  function handleGradeChange(id: string) {
+    setSelectedGrade(id);
+    setSelectedSection("");
+    handleStudentChange("");
+  }
+
+  function handleSectionChange(id: string) {
+    setSelectedSection(id);
+    handleStudentChange("");
+  }
+
+  async function saveIndividualFee(action: () => Promise<unknown>, message: string) {
+    if (saving) return;
+    setSaving(true);
+    try {
+      await action();
+      await reloadAssignments();
+      setForm(emptyIndividualFee);
+      toast.success(message);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Could not update individual fee");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  function handleAssign() {
+    if (!selectedStudent || !form.feeCategoryId || !form.amount) return;
+    void saveIndividualFee(() => api.post("/fees/assignments", {
+      studentId: selectedStudent, academicYearId: activeYear.id, feeCategoryId: form.feeCategoryId,
+      amount: Number(form.amount), frequency: form.frequency, effectiveMonth,
+    }), "Individual fee saved");
+  }
+
+  function handleRemove(id: string) {
+    void saveIndividualFee(() => api.delete(`/fees/assignments/${id}`, { effectiveMonth }), "Individual fee removed");
+  }
+
+  const availableCategories = categories.filter(c => !gradeCategoryIds.includes(c.id));
 
   return (
     <div>
+      <EffectiveMonthSelect value={effectiveMonth} onChange={month => { setEffectiveMonth(month); setForm(emptyIndividualFee); }} disabled={saving} />
       <p className="text-sm text-gray-500 mb-4">Assign fees that apply to specific students only — like hostel, food, or transport. These appear automatically in the student's collection ledger.</p>
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-4">
-        <div><label className="label">Grade</label><select className="input" value={selectedGrade} onChange={(e) => handleGradeChange(e.target.value)}><option value="">Select</option>{grades.map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}</select></div>
-        <div><label className="label">Section</label><select className="input" value={selectedSection} onChange={(e) => handleSectionChange(e.target.value)}><option value="">Select</option>{sections.map((s: any) => <option key={s.id} value={s.id}>Section {s.name}</option>)}</select></div>
-        <div><label className="label">Student</label><select className="input" value={selectedStudent} onChange={(e) => handleStudentChange(e.target.value)}><option value="">Select</option>{students.map((s: any) => <option key={s.id} value={s.id}>{s.name}</option>)}</select></div>
+        <div><label className="label">Grade</label><select className="input" disabled={saving} value={selectedGrade} onChange={(e) => handleGradeChange(e.target.value)}><option value="">Select</option>{grades.map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}</select></div>
+        <div><label className="label">Section</label><select className="input" disabled={saving} value={selectedSection} onChange={(e) => handleSectionChange(e.target.value)}><option value="">Select</option>{sections.map((s: any) => <option key={s.id} value={s.id}>Section {s.name}</option>)}</select></div>
+        <div><label className="label">Student</label><select className="input" disabled={saving} value={selectedStudent} onChange={(e) => handleStudentChange(e.target.value)}><option value="">Select</option>{students.map((s: any) => <option key={s.id} value={s.id}>{s.name}</option>)}</select></div>
       </div>
       {selectedStudent && (<>
-        {!readOnly && (<div className="card p-4 mb-4"><h3 className="text-sm font-semibold text-primary mb-3">Assign Fee</h3>
+        {!readOnly && (<div className="card p-4 mb-4"><h3 className="text-sm font-semibold text-primary mb-3">Individual Fee</h3>
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 items-end">
-            <div><label className="label">Category</label><select className="input" value={form.feeCategoryId} onChange={(e) => setForm({ ...form, feeCategoryId: e.target.value })}><option value="">Select</option>{availableCategories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select></div>
-            <div><label className="label">Amount (Rs)</label><input className="input" type="number" min={0} step="0.01" value={form.amount} onChange={(e) => setForm({ ...form, amount: e.target.value })} placeholder="2000" /></div>
-            <div><label className="label">Frequency</label><select className="input" value={form.frequency} onChange={(e) => setForm({ ...form, frequency: e.target.value })}><option value="MONTHLY">Monthly</option><option value="ANNUAL">Annual</option><option value="ONE_TIME">One-Time</option></select></div>
-            <button onClick={handleAssign} className="btn-primary text-xs">Assign</button>
+            <div><label className="label">Category</label><select className="input" disabled={saving} value={form.feeCategoryId} onChange={event => {
+              const feeCategoryId = event.target.value;
+              const existing = assignments.find(fee => fee.feeCategoryId === feeCategoryId);
+              setForm({ feeCategoryId, amount: existing ? String(existing.amount) : "", frequency: existing?.frequency ?? "MONTHLY" });
+            }}><option value="">Select</option>{availableCategories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select></div>
+            <div><label className="label">Amount (Rs)</label><input className="input" disabled={saving} type="number" min={0} step="0.01" value={form.amount} onChange={(e) => setForm({ ...form, amount: e.target.value })} placeholder="2000" /></div>
+            <div><label className="label">Frequency</label><select className="input" disabled={saving} value={form.frequency} onChange={(e) => setForm({ ...form, frequency: e.target.value })}><option value="MONTHLY">Monthly</option><option value="ANNUAL">Annual</option><option value="ONE_TIME">One-Time</option></select></div>
+            <button onClick={handleAssign} disabled={saving || !assignmentsData || !form.feeCategoryId || !form.amount} className="btn-primary text-xs">Save Fee</button>
           </div>
         </div>)}
-        {assignments.length > 0 && (<div className="card overflow-hidden"><div className="overflow-x-auto"><table className="w-full text-sm"><thead><tr className="table-header"><th className="text-left px-4 py-2">Category</th><th className="text-center px-4 py-2">Amount</th><th className="text-center px-4 py-2">Frequency</th>{!readOnly && <th className="w-12"></th>}</tr></thead><tbody>{assignments.map((a: any) => (<tr key={a.id} className="border-t border-gray-100"><td className="px-4 py-2 font-medium text-primary">{a.feeCategory.name}</td><td className="px-4 py-2 text-center font-semibold">Rs {formatFeeAmount(a.amount)}</td><td className="px-4 py-2 text-center"><span className="text-xs px-2 py-0.5 rounded-full bg-purple-50 text-purple-700">{a.frequency}</span></td>{!readOnly && <td className="px-4 py-2"><button onClick={() => handleRemove(a.id)} className="p-1.5 hover:bg-red-50 rounded text-gray-400 hover:text-red-600"><Trash2 size={14} /></button></td>}</tr>))}</tbody></table></div></div>)}
+        {assignments.length > 0 && (<div className="card overflow-hidden"><div className="overflow-x-auto"><table className="w-full text-sm"><thead><tr className="table-header"><th className="text-left px-4 py-2">Category</th><th className="text-center px-4 py-2">Amount</th><th className="text-center px-4 py-2">Frequency</th>{!readOnly && <th className="w-12"></th>}</tr></thead><tbody>{assignments.map((a: any) => (<tr key={a.id} className="border-t border-gray-100"><td className="px-4 py-2 font-medium text-primary">{a.feeCategory.name}</td><td className="px-4 py-2 text-center font-semibold">Rs {formatFeeAmount(a.amount)}</td><td className="px-4 py-2 text-center"><span className="text-xs px-2 py-0.5 rounded-full bg-purple-50 text-purple-700">{a.frequency}</span></td>{!readOnly && <td className="px-4 py-2"><button onClick={() => handleRemove(a.id)} disabled={saving} aria-label={`Remove ${a.feeCategory.name}`} className="p-1.5 hover:bg-red-50 rounded text-gray-400 hover:text-red-600"><Trash2 size={14} /></button></td>}</tr>))}</tbody></table></div></div>)}
         {assignments.length === 0 && <div className="card p-6 text-center text-gray-400 text-sm">No individual fees assigned.</div>}
       </>)}
       {!selectedStudent && <div className="card p-8 text-center text-gray-400">Select grade, section, and student to assign individual fees.</div>}
@@ -295,6 +359,7 @@ interface Scholarship {
 const blankScholarship = { feeCategoryId: "", discountType: "PERCENTAGE", amount: "", reason: "" };
 
 function DiscountsTab({ activeYear, grades, readOnly }: { activeYear: { id: string }; grades: Grade[]; readOnly?: boolean }) {
+  const [effectiveMonth, setEffectiveMonth] = useState(getCurrentBSMonthName);
   const [selectedGrade, setSelectedGrade] = useState("");
   const [selectedSection, setSelectedSection] = useState("");
   const [selectedStudent, setSelectedStudent] = useState("");
@@ -306,10 +371,10 @@ function DiscountsTab({ activeYear, grades, readOnly }: { activeYear: { id: stri
     selectedSection ? `/students?sectionId=${selectedSection}` : null
   );
 
-  const ledgerKey = selectedStudent ? studentLedgerPath(selectedStudent, activeYear.id) : null;
+  const ledgerKey = selectedStudent ? `${studentLedgerPath(selectedStudent, activeYear.id)}&effectiveMonth=${effectiveMonth}` : null;
   const ledger = useSWR<LedgerData>(ledgerKey);
   const overrides = useSWR<Scholarship[]>(
-    selectedStudent ? `/fees/overrides?studentId=${selectedStudent}&academicYearId=${activeYear.id}` : null
+    selectedStudent ? `/fees/overrides?studentId=${selectedStudent}&academicYearId=${activeYear.id}&effectiveMonth=${effectiveMonth}` : null
   );
   const categories = ledger.data?.scholarshipCategories ?? [];
   const unapplied = new Set(ledger.data?.unappliedScholarships?.map(({ id }) => id));
@@ -350,6 +415,7 @@ function DiscountsTab({ activeYear, grades, readOnly }: { activeYear: { id: stri
 
   return (
     <div>
+      <EffectiveMonthSelect value={effectiveMonth} onChange={month => { setEffectiveMonth(month); setForm(blankScholarship); }} disabled={saving} />
       <div className="mb-4 grid gap-4 sm:grid-cols-3">
         <label className="label">Grade<select className="input" disabled={saving} value={selectedGrade} onChange={e => {
           setSelectedGrade(e.target.value); setSelectedSection(""); resetStudent();
@@ -373,7 +439,7 @@ function DiscountsTab({ activeYear, grades, readOnly }: { activeYear: { id: stri
               void save(async () => {
                 await api.post("/fees/overrides", {
                   studentId: selectedStudent, feeCategoryId: form.feeCategoryId, academicYearId: activeYear.id,
-                  discountType: form.discountType, reason: form.reason.trim() || undefined,
+                  effectiveMonth, discountType: form.discountType, reason: form.reason.trim() || undefined,
                   ...(percent ? { discountPercent: value } : { overrideAmount: value }),
                 });
                 setForm(blankScholarship);
@@ -426,7 +492,7 @@ function DiscountsTab({ activeYear, grades, readOnly }: { activeYear: { id: stri
                       {!readOnly && <td className="px-4 py-2 text-right">
                         <button type="button" aria-label={`Remove scholarship for ${entry.feeCategory.name}`}
                           disabled={saving} className="rounded p-1.5 text-red-700 hover:bg-red-50"
-                          onClick={() => void save(() => api.delete(`/fees/overrides/${entry.id}`), "Scholarship removed.")}>
+                          onClick={() => void save(() => api.delete(`/fees/overrides/${entry.id}`, { effectiveMonth }), "Scholarship removed.")}>
                           <Trash2 size={14} />
                         </button>
                       </td>}
@@ -453,6 +519,7 @@ function CollectionTab({ activeYear, grades, initialStudentId, readOnly }: { act
   const [payFixed, setPayFixed] = useState<{ categoryId: string; amount: number }[]>([]);
   const [paymentDate, setPaymentDate] = useState("");
   const [paymentMethod, setPaymentMethod] = useState("CASH");
+  const [receivedFrom, setReceivedFrom] = useState("");
   const [saving, setSaving] = useState(false);
   const [receipt, setReceipt] = useState<{ receiptNumber: string; totalAmount: number; studentName: string; paymentDate: string } | null>(null);
   const paymentRequest = useRef<{ signature: string; key: string } | null>(null);
@@ -495,6 +562,7 @@ function CollectionTab({ activeYear, grades, initialStudentId, readOnly }: { act
     }
     setPayMonths([]); setPayFixed([]);
     setPaymentDate(getTodayBS());
+    setReceivedFrom("");
     seededFor.current = openStudentId;
   }, [openStudentId, ledger]);
 
@@ -546,7 +614,7 @@ function CollectionTab({ activeYear, grades, initialStudentId, readOnly }: { act
     if (readOnly || !ledger || !paymentDate || loadingLedger || paymentPending.current) return;
     if (items.length === 0) { toast.error("Select months or fees to collect"); return; }
 
-    const payload = { studentId: ledger.student.id, academicYearId: activeYear.id, paymentDate, paymentMethod, items };
+    const payload = { studentId: ledger.student.id, academicYearId: activeYear.id, paymentDate, paymentMethod, receivedFrom: receivedFrom.trim(), items };
     const signature = JSON.stringify(payload);
     if (paymentRequest.current?.signature !== signature) {
       paymentRequest.current = { signature, key: crypto.randomUUID() };
@@ -558,6 +626,7 @@ function CollectionTab({ activeYear, grades, initialStudentId, readOnly }: { act
         "/fees/payments/bulk", { ...payload, requestKey: paymentRequest.current.key },
       );
       setReceipt({ ...result, studentName: ledger.student.name, paymentDate });
+      setReceivedFrom("");
       setPayMonths([]); setPayFixed([]);
       paymentRequest.current = null;
       await Promise.allSettled([
@@ -674,7 +743,7 @@ function CollectionTab({ activeYear, grades, initialStudentId, readOnly }: { act
                           <button type="button" disabled={readOnly || remaining <= 0 || saving} aria-pressed={isSelected}
                             onClick={() => togglePayFixed(fee.categoryId, remaining)}
                             className={`flex w-full justify-between gap-2 px-4 py-2.5 text-left text-sm ${isSelected ? "bg-blue-50 ring-2 ring-inset ring-primary" : "enabled:hover:bg-slate-50"}`}>
-                            <span className="font-medium">{fee.categoryName}<ScholarshipReduction fee={fee} /></span>
+                            <span className="font-medium">{fee.categoryName}{fee.dueMonth && <span className="block text-xs text-slate-600">Due in {fee.dueMonth}</span>}<ScholarshipReduction fee={fee} /></span>
                             <span className={remaining > 0 ? "font-semibold text-primary" : "font-semibold text-emerald-700"}>{remaining > 0 ? `Rs ${formatFeeAmount(remaining)}` : "Paid"}</span>
                           </button>
                         </li>
@@ -710,6 +779,11 @@ function CollectionTab({ activeYear, grades, initialStudentId, readOnly }: { act
                       <select className="input mt-1 w-full" value={paymentMethod} onChange={(event) => setPaymentMethod(event.target.value)}>
                         <option value="CASH">Cash</option><option value="BANK">Bank</option><option value="ONLINE">Online</option>
                       </select>
+                    </label>
+                    <label className="label">Received from <span className="font-normal text-slate-500">(optional)</span>
+                      <input className="input mt-1 w-full" value={receivedFrom}
+                        maxLength={120} placeholder="Parent or guardian name" disabled={saving}
+                        onChange={event => setReceivedFrom(event.target.value)} />
                     </label>
                     <div className="hidden items-center justify-between gap-2 border-t border-slate-100 pt-3 lg:flex">
                       <span className="text-sm text-slate-600">Total</span><strong className="text-xl text-primary">Rs {formatFeeAmount(paymentTotal)}</strong>

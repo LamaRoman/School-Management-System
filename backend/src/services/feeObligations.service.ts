@@ -1,4 +1,5 @@
 import { Prisma } from "@prisma/client";
+import { rowsAtMonth, type ScholarshipRate } from "./feeTimeline.service";
 
 export const nepaliMonths = [
   "Baisakh", "Jestha", "Ashadh", "Shrawan", "Bhadra", "Ashwin",
@@ -59,9 +60,10 @@ interface Fee {
   frequency: string;
   feeCategoryId: string;
   examTypeId?: string | null;
+  monthChanges?: Prisma.JsonValue;
+  feeCategory?: { name: string };
+  examType?: { name: string; displayOrder?: number } | null;
 }
-
-type Discount = NonNullable<Parameters<typeof applyDiscount>[1]>;
 
 export interface FeeObligation {
   feeCategoryId: string;
@@ -69,24 +71,41 @@ export interface FeeObligation {
   amount: number;
 }
 
-export function feeObligations(
-  structures: Fee[], assignments: Fee[], overrides: ReadonlyMap<string, Discount>, examMonths: Record<string, number>,
-): FeeObligation[] {
-  const obligations: FeeObligation[] = [];
-  function addFee(fee: Fee, amount: number) {
-    const { feeCategoryId, frequency, examTypeId } = fee;
-    if (frequency === "MONTHLY") {
-      for (const paidMonth of nepaliMonths) obligations.push({ feeCategoryId, paidMonth, amount });
-    } else if (frequency === "PER_EXAM") {
-      const month = examTypeId ? nepaliMonths[examMonths[examTypeId] - 1] : undefined;
-      if (month) obligations.push({ feeCategoryId, paidMonth: month, amount });
-    } else if (frequency === "ANNUAL" || frequency === "ONE_TIME") {
-      obligations.push({ feeCategoryId, paidMonth: null, amount });
-    }
-  }
+type ResolvedFee = FeeObligation & {
+  dueMonth: number;
+  originalAmount: number;
+  frequency: string;
+  category?: string;
+  examName?: string;
+};
 
-  for (const fee of [...structures, ...individualFeesOutsideGrade(structures, assignments)]) {
-    addFee(fee, applyDiscount(fee.amount, overrides.get(fee.feeCategoryId)));
+export function feeObligations(
+  structures: Fee[], assignments: Fee[],
+  overrides: (ScholarshipRate & { feeCategoryId: string; monthChanges?: Prisma.JsonValue })[],
+  examMonths: Record<string, number>,
+): ResolvedFee[] {
+  const obligations: ResolvedFee[] = [];
+  const billedFixed = new Set<string>();
+  for (const [index, paidMonth] of nepaliMonths.entries()) {
+    const month = index + 1;
+    const gradeFees = rowsAtMonth(structures, month);
+    const studentFees = individualFeesOutsideGrade(gradeFees, rowsAtMonth(assignments, month));
+    const discounts = new Map(rowsAtMonth(overrides, month).map(row => [row.feeCategoryId, row]));
+    const fees = [...gradeFees, ...studentFees].sort((a, b) =>
+      (a.examType?.displayOrder ?? 0) - (b.examType?.displayOrder ?? 0));
+    for (const fee of fees) {
+      const { feeCategoryId, frequency, examTypeId } = fee;
+      const fixed = frequency === "ANNUAL" || frequency === "ONE_TIME";
+      if (fixed && billedFixed.has(feeCategoryId)) continue;
+      if (frequency === "PER_EXAM" && (!examTypeId || examMonths[examTypeId] !== month)) continue;
+      if (fixed) billedFixed.add(feeCategoryId);
+      obligations.push({
+        feeCategoryId, paidMonth: fixed ? null : paidMonth, dueMonth: month, frequency,
+        originalAmount: feeRupees(feeMinorUnits(fee.amount)),
+        amount: applyDiscount(fee.amount, discounts.get(feeCategoryId)),
+        category: fee.feeCategory?.name, examName: fee.examType?.name,
+      });
+    }
   }
   return obligations;
 }
@@ -111,7 +130,7 @@ export function createFeePaymentAllocator(payments: FeeObligation[]) {
   };
 }
 
-export function summarizeObligations(obligations: FeeObligation[], payments: FeeObligation[], monthIndex: number) {
+export function summarizeObligations(obligations: (FeeObligation & { dueMonth?: number })[], payments: FeeObligation[], monthIndex: number) {
   const allocate = createFeePaymentAllocator(payments);
 
   let expected = 0;
@@ -119,7 +138,7 @@ export function summarizeObligations(obligations: FeeObligation[], payments: Fee
   let monthlyArrears = 0;
   const pending = new Set<string>();
   for (const obligation of obligations) {
-    const index = obligation.paidMonth ? nepaliMonths.indexOf(obligation.paidMonth) : -1;
+    const index = obligation.dueMonth !== undefined ? obligation.dueMonth - 1 : obligation.paidMonth ? nepaliMonths.indexOf(obligation.paidMonth) : -1;
     if (index > monthIndex) continue;
     const applied = allocate(obligation.feeCategoryId, obligation.paidMonth, obligation.amount);
     const amount = feeMinorUnits(obligation.amount);

@@ -22,3 +22,14 @@ export function receiptStudentDetails(payment: { receiptStudent: Prisma.JsonValu
   const snapshot = studentSnapshot.safeParse(payment.receiptStudent);
   return snapshot.success ? snapshot.data : snapshotReceiptStudent(payment.student);
 }
+
+
+export const feeReceiptPartiesSelect = {
+  receiptStudent: true,
+  receivedFrom: true,
+  student: { select: receiptStudentSelect },
+} satisfies Prisma.FeePaymentSelect;
+
+export function feeReceiptParties(payment: Prisma.FeePaymentGetPayload<{ select: typeof feeReceiptPartiesSelect }>) {
+  return { studentName: receiptStudentDetails(payment).name, receivedFrom: payment.receivedFrom };
+}

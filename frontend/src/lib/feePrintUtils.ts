@@ -129,7 +129,7 @@ export function printReceipt(receipt: any) {
     <h2>${escapePrintText(school.nameNp || "")}</h2>
     <p>${escapePrintText(school.address || "")}${phoneLine}</p>
   </div>
-  <div class="receipt-label">Fee Receipt</div>
+  <div class="receipt-label">${receipt.feeTiming === "ADVANCE" ? "Advance Fee Receipt" : "Fee Receipt"}</div>
   <div class="receipt-no">${escapePrintText(receipt.receiptNumber)}</div>
   <div class="info-grid">
     <div><span class="label">Student:</span> <b>${escapePrintText(student.name)}</b></div>
@@ -137,11 +137,12 @@ export function printReceipt(receipt: any) {
     <div><span class="label">Roll:</span> <b>${escapePrintText(student.rollNo || "—")}</b></div>
     <div><span class="label">Date:</span> <b>${escapePrintText(receipt.paymentDate)}</b></div>
     <div><span class="label">Method:</span> <b>${escapePrintText(receipt.paymentMethod || "Cash")}</b></div>
+    ${receipt.receivedFrom ? `<div><span class="label">Received from:</span> <b>${escapePrintText(receipt.receivedFrom)}</b></div>` : ""}
   </div>
   <table>
     <colgroup><col style="width:60%"><col style="width:20%"><col style="width:20%"></colgroup>
     <thead><tr><th>Description</th><th>Month</th><th class="text-right">Amount</th></tr></thead>
-    <tbody>${receipt.items.map((item: any) => `<tr><td>${escapePrintText(item.category)}</td><td class="muted">${escapePrintText(item.paidMonth || "—")}</td><td class="text-right">Rs ${item.amount.toLocaleString()}</td></tr>`).join("")}</tbody>
+    <tbody>${receipt.items.map((item: any) => `<tr><td>${escapePrintText(item.category)}</td><td class="muted">${escapePrintText(item.paidMonth || "—")}${receipt.advanceMonths?.includes(item.paidMonth) ? "<br>Advance" : ""}</td><td class="text-right">Rs ${item.amount.toLocaleString()}</td></tr>`).join("")}</tbody>
     <tfoot><tr class="total-row"><td colspan="2" class="text-right">Total</td><td class="text-right">Rs ${receipt.totalAmount.toLocaleString()}</td></tr></tfoot>
   </table>
   ${corrections.length ? `<p><strong>${corrections.length === receipt.items.length ? "Voided receipt" : "Partially corrected receipt"}</strong></p>

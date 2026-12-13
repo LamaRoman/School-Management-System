@@ -1,4 +1,4 @@
-import { countReceipts, normalizeReceiptDate, receiptDateVariants, todayInNepalBS } from "../../services/feeReceiptDate.service";
+import { countReceipts, feeReceiptTiming, normalizeReceiptDate, receiptDateVariants, todayInNepalBS } from "../../services/feeReceiptDate.service";
 
 describe("fee receipt dates", () => {
   it("changes the accounting date at midnight in Nepal even when it is still the previous UTC day", () => {
@@ -13,6 +13,17 @@ describe("fee receipt dates", () => {
       expect(normalizeReceiptDate(date)).toBe("2083/06/07");
     }
     expect(variants).not.toContain("2083/06/17");
+  });
+
+  it("labels advances from the receipt date, including mixed payments and year boundaries", () => {
+    const line = (paidMonth: string | null, paymentDate = "2083-2-18", yearBS = "2083") =>
+      ({ paidMonth, paymentDate, academicYear: { yearBS } });
+    expect(feeReceiptTiming([line("Kartik"), line("Mangsir"), line("Kartik")]))
+      .toEqual({ advanceMonths: ["Kartik", "Mangsir"], feeTiming: "ADVANCE" });
+    expect(feeReceiptTiming([line("Chaitra", "2083/01/04", "2082"), line("Baisakh", "2082/12/28"), line(null)]))
+      .toEqual({ advanceMonths: ["Baisakh"], feeTiming: "MIXED" });
+    expect(feeReceiptTiming([line("Jestha"), line("Mangsir", "2083/09/05")]))
+      .toEqual({ advanceMonths: [], feeTiming: "REGULAR" });
   });
 
   it("counts a multi-line payment as one receipt and preserves separate legacy payments", () => {
