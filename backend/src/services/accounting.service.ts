@@ -70,3 +70,33 @@ export async function createJournal(tx: Prisma.TransactionClient, { lines, ...po
   });
   return tx.accountingJournal.findUniqueOrThrow({ where: { id: journal.id }, select: journalSelect });
 }
+
+/** Caller holds the school's books lock. The candidate posts after other vouchers on its date. */
+export async function assertLiquidFunds(
+  tx: Prisma.TransactionClient, schoolId: string, ledger: { id: string; name: string },
+  postingDate: string, withdrawal: Prisma.Decimal,
+) {
+  const [shortage] = await tx.$queryRaw<{ date: string; balance: Prisma.Decimal }[]>`
+    WITH movements AS (
+      SELECT journal.posting_date AS date, journal.number, SUM(line.debit - line.credit) AS change
+      FROM accounting_lines line
+      JOIN accounting_journals journal ON journal.id = line.journal_id AND journal.school_id = line.school_id
+      WHERE line.school_id = ${schoolId} AND line.ledger_id = ${ledger.id}
+      GROUP BY journal.posting_date, journal.number
+    ), opening AS (
+      SELECT COALESCE(SUM(change), 0) AS balance FROM movements WHERE date <= ${postingDate}
+    ), balances AS (
+      SELECT ${postingDate}::text AS date, 0 AS number, balance FROM opening
+      UNION ALL
+      SELECT date, number, opening.balance + SUM(change) OVER (ORDER BY date, number ROWS UNBOUNDED PRECEDING)
+      FROM movements CROSS JOIN opening WHERE date > ${postingDate}
+    )
+    SELECT date, balance FROM balances WHERE balance < ${withdrawal} ORDER BY date, number LIMIT 1
+  `;
+  if (!shortage) return;
+  if (shortage.date === postingDate) {
+    const available = Prisma.Decimal.max(shortage.balance, 0).toFixed(2);
+    throw new AppError(`Insufficient funds in ${ledger.name}. Rs ${available} is available on ${postingDate}.`, 409);
+  }
+  throw new AppError(`This backdated voucher would leave ${ledger.name} overdrawn on ${shortage.date}. Check the posting date and later vouchers.`, 409);
+}

@@ -618,7 +618,7 @@ describe("Accountant fee audit regressions", () => {
   });
 
   it("creates and updates a monthly structure without an exam, then clears the grade", async () => {
-    const scope = { academicYearId: audit.year.id, gradeId: audit.grade.id };
+    const scope = { academicYearId: audit.year.id, gradeId: audit.grade.id, effectiveMonth: "Baisakh" };
     const entry = { feeCategoryId: tuition, amount: 900, frequency: "MONTHLY" };
     const created = await request(app).post("/fees/structure").set("Authorization", auth)
       .send({ ...scope, ...entry }).expect(201);
@@ -638,14 +638,14 @@ describe("Accountant fee audit regressions", () => {
     const academicYearId = audit.year.id;
     const studentId = audit.student.id;
     await request(app).post("/fees/structure/bulk").set("Authorization", auth).send({
-      academicYearId, gradeId: audit.grade.id,
+      academicYearId, effectiveMonth: "Baisakh", gradeId: audit.grade.id,
       entries: [{ feeCategoryId: tuition, amount: 1000, frequency: "MONTHLY" }],
     }).expect(201);
     await request(app).post("/fees/assignments").set("Authorization", auth).send({
-      studentId, academicYearId, feeCategoryId: individual, amount: 50, frequency: "MONTHLY",
+      studentId, academicYearId, effectiveMonth: "Baisakh", feeCategoryId: individual, amount: 50, frequency: "MONTHLY",
     }).expect(201);
     await request(app).post("/fees/overrides").set("Authorization", auth).send({
-      studentId, academicYearId, feeCategoryId: tuition, discountType: "PERCENTAGE", discountPercent: 20,
+      studentId, academicYearId, effectiveMonth: "Baisakh", feeCategoryId: tuition, discountType: "PERCENTAGE", discountPercent: 20,
     }).expect(200);
     await request(app).post("/fees/payments/bulk").set("Authorization", auth).send({
       studentId, academicYearId, paymentDate: "2081/01/12", paymentMethod: "CASH",
@@ -689,7 +689,7 @@ it("applies individual scholarships and credits each exam in its scheduled month
     { gradeId, subjectId: subject.id, examTypeId: second.id, examDate: "2081/03/12" },
   ] });
   await request(app).post("/fees/structure/bulk").set("Authorization", auth).send({
-    academicYearId, gradeId,
+    academicYearId, gradeId, effectiveMonth: "Baisakh",
     entries: [
       { feeCategoryId: tuition.id, amount: 1000, frequency: "MONTHLY" },
       { feeCategoryId: examFee.id, amount: 300, frequency: "PER_EXAM", examTypeId: first.id },
@@ -698,18 +698,18 @@ it("applies individual scholarships and credits each exam in its scheduled month
   }).expect(201);
   for (const [feeCategoryId, amount] of [[transport.id, 200], [food.id, 150]] as const) {
     await request(app).post("/fees/assignments").set("Authorization", auth)
-      .send({ academicYearId, studentId, feeCategoryId, amount, frequency: "MONTHLY" }).expect(201);
+      .send({ academicYearId, studentId, feeCategoryId, effectiveMonth: "Baisakh", amount, frequency: "MONTHLY" }).expect(201);
   }
   await request(app).post("/fees/overrides").set("Authorization", auth).send({
-    academicYearId, studentId, feeCategoryId: tuition.id, discountType: "PERCENTAGE", discountPercent: 20,
+    academicYearId, studentId, effectiveMonth: "Baisakh", feeCategoryId: tuition.id, discountType: "PERCENTAGE", discountPercent: 20,
   }).expect(200);
   await request(app).post("/fees/overrides").set("Authorization", auth).send({
-    academicYearId, studentId, feeCategoryId: food.id, discountType: "FLAT", overrideAmount: 120,
+    academicYearId, studentId, effectiveMonth: "Baisakh", feeCategoryId: food.id, discountType: "FLAT", overrideAmount: 120,
   }).expect(200);
 
   const unused = await createTestFeeCategory(school.school.id, { name: "Scholarship" });
   await request(app).post("/fees/overrides").set("Authorization", auth).send({
-    academicYearId, studentId, feeCategoryId: unused.id, discountType: "FLAT", overrideAmount: 1000,
+    academicYearId, studentId, effectiveMonth: "Baisakh", feeCategoryId: unused.id, discountType: "FLAT", overrideAmount: 1000,
   }).expect(400);
   // Older versions could save this record even though the student was never billed under this category.
   await prisma.studentFeeOverride.create({
@@ -800,11 +800,11 @@ describe("Fee precision and overlapping assignments", () => {
 
     for (const [feeCategoryId, amount] of [[food.id, 80.25], [transport.id, 100.49]] as const) {
       await request(app).post("/fees/assignments").set("Authorization", auth).send({
-        academicYearId, studentId, feeCategoryId, amount, frequency: "MONTHLY",
+        academicYearId, studentId, feeCategoryId, effectiveMonth: "Baisakh", amount, frequency: "MONTHLY",
       }).expect(201);
     }
     await request(app).post("/fees/structure").set("Authorization", auth).send({
-      academicYearId, gradeId: school.grade.id, feeCategoryId: food.id, amount: 100.50, frequency: "MONTHLY",
+      academicYearId, effectiveMonth: "Baisakh", gradeId: school.grade.id, feeCategoryId: food.id, amount: 100.50, frequency: "MONTHLY",
     }).expect(201);
 
     const [invoice, ledger, monthly, defaulters, dashboardDefaulters] = await Promise.all([
@@ -840,13 +840,13 @@ describe("Fee precision and overlapping assignments", () => {
     const annual = await createTestFeeCategory(school.school.id, { name: "Annual fee" });
     const structure = (feeCategoryId: string, amount: number, frequency: string) =>
       request(app).post("/fees/structure").set("Authorization", auth).send({
-        academicYearId, gradeId: school.grade.id, feeCategoryId, amount, frequency,
+        academicYearId, effectiveMonth: "Baisakh", gradeId: school.grade.id, feeCategoryId, amount, frequency,
       });
     await structure(tuition.id, 999.001, "MONTHLY").expect(400);
     await structure(tuition.id, 999, "MONTHLY").expect(201);
     await structure(annual.id, 90, "ANNUAL").expect(201);
     const scholarship = (feeCategoryId: string, details: object) =>
-      request(app).post("/fees/overrides").set("Authorization", auth).send({ academicYearId, studentId, feeCategoryId, ...details });
+      request(app).post("/fees/overrides").set("Authorization", auth).send({ academicYearId, studentId, feeCategoryId, effectiveMonth: "Baisakh", ...details });
     await scholarship(tuition.id, { discountType: "PERCENTAGE", discountPercent: 12.5 }).expect(200);
     await scholarship(annual.id, { discountType: "FLAT", overrideAmount: 50.25 }).expect(200);
 
@@ -876,4 +876,119 @@ describe("Fee precision and overlapping assignments", () => {
     expect(ledger.body.data.monthGrid[0]).toMatchObject({ totalDue: 874.13, totalPaid: 0.30 });
     expect(invoice.body.data).toMatchObject({ totalCurrent: 873.83, totalOther: 50.25, grandTotal: 924.08 });
   });
+});
+
+it("preserves paid and unpaid past months when rates, scholarships and individual fees change", async () => {
+  const demo = await seedSchoolContext({ schoolCode: "FMT", adminEmail: "admin@fee-months.test", yearBS: "2083" });
+  await createTestUser(demo.school.id, "ACCOUNTANT", { email: "accountant@fee-months.test" });
+  const auth = authHeader((await loginAs("accountant@fee-months.test")).token);
+  const academicYearId = demo.year.id;
+  const studentId = demo.student.id;
+  const gradeId = demo.grade.id;
+  const [tuition, food, transport, annual] = await Promise.all(
+    ["Tuition", "Food", "Transport", "Annual Fee"].map(name => createTestFeeCategory(demo.school.id, { name })),
+  );
+
+  // Existing schools enter the migration with unversioned rates.
+  await prisma.feeStructure.createMany({ data: [
+    { academicYearId, gradeId, feeCategoryId: tuition.id, amount: 2000, frequency: "MONTHLY" },
+    { academicYearId, gradeId, feeCategoryId: annual.id, amount: 500, frequency: "ANNUAL" },
+  ] });
+  const assignment = await prisma.studentFeeAssignment.create({
+    data: { academicYearId, studentId, feeCategoryId: food.id, amount: 300, frequency: "MONTHLY" },
+  });
+  const scholarship = await prisma.studentFeeOverride.create({
+    data: { academicYearId, studentId, feeCategoryId: tuition.id, discountType: "PERCENTAGE", discountPercent: 25, overrideAmount: 0 },
+  });
+
+  const post = (path: string, data: object) => request(app).post(path).set("Authorization", auth).send(data);
+  const get = async (path: string, query: object = {}) => {
+    const response = await request(app).get(path).set("Authorization", auth).query(query).expect(200);
+    return response.body.data;
+  };
+  const date = "2083/06/21";
+  const receipt = await post("/fees/payments/bulk", {
+    academicYearId, studentId, paymentDate: date, paymentMethod: "CASH",
+    items: [
+      { feeCategoryId: tuition.id, amount: 1500, paidMonth: "Ashwin" },
+      { feeCategoryId: food.id, amount: 300, paidMonth: "Ashwin" },
+      { feeCategoryId: annual.id, amount: 500 },
+    ],
+  }).expect(201);
+  const receiptPath = `/fees/receipt/${receipt.body.data.receiptNumber}`;
+  const ledgerPath = `/fees/student-ledger/${studentId}`;
+  const cashBookPath = "/accountant-reports/daily-cashbook";
+  const defaultersPath = "/accountant-reports/defaulters";
+  const reportsPath = "/accountant-reports/monthly-summary";
+  const [before, originalReceipt, originalCashBook, originalDefaulters, originalSummary] = await Promise.all([
+    get(ledgerPath, { academicYearId }),
+    get(receiptPath),
+    get(cashBookPath, { academicYearId, date }),
+    get(defaultersPath, { academicYearId, currentMonth: "Kartik" }),
+    get(reportsPath, { academicYearId }),
+  ]);
+  expect(before.monthGrid[5]).toMatchObject({ month: "Ashwin", totalDue: 1800, totalPaid: 1800, status: "PAID" });
+  expect(before.monthGrid[6]).toMatchObject({ month: "Kartik", totalDue: 1800, totalPaid: 0, status: "UNPAID" });
+
+  await post("/fees/structure", {
+    academicYearId, gradeId, effectiveMonth: "Magh", feeCategoryId: tuition.id, amount: 2600, frequency: "MONTHLY",
+  }).expect(201);
+  await post("/fees/structure/bulk", {
+    academicYearId, gradeId, effectiveMonth: "Mangsir", entries: [
+      { feeCategoryId: tuition.id, amount: 2400, frequency: "MONTHLY" },
+      { feeCategoryId: annual.id, amount: 700, frequency: "ANNUAL" },
+    ],
+  }).expect(201);
+  await post("/fees/overrides", {
+    academicYearId, studentId, effectiveMonth: "Mangsir", feeCategoryId: tuition.id, discountType: "PERCENTAGE", discountPercent: 50,
+  }).expect(200);
+  for (const [feeCategoryId, amount] of [[food.id, 450], [transport.id, 100.25]] as const) {
+    await post("/fees/assignments", {
+      academicYearId, studentId, effectiveMonth: "Mangsir", feeCategoryId, amount, frequency: "MONTHLY",
+    }).expect(201);
+  }
+  const [after, reprint, cashBook, defaulters, summary, invoice] = await Promise.all([
+    get(ledgerPath, { academicYearId }),
+    get(receiptPath),
+    get(cashBookPath, { academicYearId, date }),
+    get(defaultersPath, { academicYearId, currentMonth: "Kartik" }),
+    get(reportsPath, { academicYearId }),
+    get(`/fees/invoice/${studentId}`, { academicYearId, month: "Mangsir" }),
+  ]);
+  expect(after.monthGrid.slice(0, 7)).toEqual(before.monthGrid.slice(0, 7));
+  expect(after.fixedFees).toEqual(before.fixedFees);
+  expect(after.monthGrid[7]).toMatchObject({ month: "Mangsir", totalDue: 1750.25, totalPaid: 0 });
+  expect(after.monthGrid[9]).toMatchObject({ month: "Magh", totalDue: 1850.25 });
+  expect(invoice.totalCurrent).toBe(1750.25);
+  expect(invoice.arrearItems.filter(item => item.paidMonth === "Kartik").map(item => item.amount).sort((a, b) => a - b))
+    .toEqual([300, 1500]);
+  expect(defaulters).toEqual(originalDefaulters);
+  expect(summary.months.slice(0, 7)).toEqual(originalSummary.months.slice(0, 7));
+  expect(summary.months[7].expected).toBe(1750.25);
+  expect(reprint).toEqual(originalReceipt);
+  expect(cashBook).toEqual(originalCashBook);
+  expect(cashBook).toMatchObject({ grandTotal: 2300, totalReceipts: 1 });
+
+  for (const path of [`/fees/overrides/${scholarship.id}`, `/fees/assignments/${assignment.id}`]) {
+    await request(app).delete(path).set("Authorization", auth).send({ effectiveMonth: "Poush" }).expect(200);
+  }
+  const afterRemoval = await get(ledgerPath, { academicYearId });
+  expect(afterRemoval.monthGrid.slice(0, 8)).toEqual(after.monthGrid.slice(0, 8));
+  expect(afterRemoval.monthGrid[8]).toMatchObject({ month: "Poush", totalDue: 2500.25 });
+  expect(afterRemoval.recentPayments).toEqual(before.recentPayments);
+
+  await post("/fees/payments/bulk", {
+    academicYearId, studentId, paymentDate: "2083/08/01", paymentMethod: "CASH",
+    items: [{ feeCategoryId: tuition.id, amount: 0.01, paidMonth: "Ashwin" }],
+  }).expect(409);
+  const arrearsReceipt = await post("/fees/payments/bulk", {
+    academicYearId, studentId, paymentDate: "2083/08/01", paymentMethod: "CASH",
+    items: [
+      { feeCategoryId: tuition.id, amount: 1500, paidMonth: "Kartik" },
+      { feeCategoryId: food.id, amount: 300, paidMonth: "Kartik" },
+    ],
+  }).expect(201);
+  expect(await get(`/fees/receipt/${arrearsReceipt.body.data.receiptNumber}`)).toMatchObject({ totalAmount: 1800 });
+  const settled = await get(ledgerPath, { academicYearId });
+  expect(settled.monthGrid[6]).toMatchObject({ month: "Kartik", totalDue: 1800, totalPaid: 1800, status: "PAID" });
 });

@@ -5,9 +5,14 @@ import { z } from "zod";
 import { authenticate, authorize, getSchoolId } from "../middleware/auth";
 import { AppError } from "../middleware/errorHandler";
 import prisma from "../utils/prisma";
-import { assertPostingDate, createJournal, journalSelect, lockBooks } from "../services/accounting.service";
-import { todayInNepalBS } from "../services/feeReceiptDate.service";
+import { assertLiquidFunds, assertPostingDate, createJournal, journalSelect, lockBooks } from "../services/accounting.service";
+import { feeReceiptParties, feeReceiptPartiesSelect } from "../services/feeReceiptSnapshot.service";
+import { feeReceiptTiming, todayInNepalBS } from "../services/feeReceiptDate.service";
 import { financialStatements } from "../services/financialStatements.service";
+import { previewFeeRecognition, recognizeFeeMonth } from "../services/feeRecognition.service";
+import { groupByKey, nepaliMonths } from "../services/feeObligations.service";
+import { feeClearingDetails } from "../services/feeClearing.service";
+import { billBalances, billPartyActivity } from "../services/bills.service";
 import { cashFlowStatement } from "../services/cashFlow.service";
 
 const router = Router();
@@ -23,11 +28,33 @@ const starterLedgers = [
   { code: "6150", name: "Printing & Stationery", group: LedgerGroup.INDIRECT_EXPENSES },
 ];
 
+function canEditLedger(ledger: {
+  code: string; name: string; group: LedgerGroup;
+  feeRole: string | null; inventoryRole: string | null; feeIncomeCategoryId: string | null;
+}) {
+  if (ledger.feeRole || ledger.inventoryRole || ledger.feeIncomeCategoryId) return false;
+  // These starter ledgers are identified by code and name in automatic posting or reporting.
+  return !starterLedgers.some(starter =>
+    ["1000", "1100", "3000"].includes(starter.code) && starter.code === ledger.code && starter.name === ledger.name && starter.group === ledger.group);
+}
+
 const ledgerInput = z.object({
   code: z.string().trim().toUpperCase().regex(/^[A-Z0-9][A-Z0-9-]{0,15}$/),
   name: z.string().trim().min(1).max(100),
   group: z.nativeEnum(LedgerGroup),
 });
+
+const incomeAndExpenseGroups: ReadonlySet<LedgerGroup> = new Set([
+  "DIRECT_INCOME", "INDIRECT_INCOME", "DIRECT_EXPENSES", "INDIRECT_EXPENSES",
+]);
+
+function canReclassifyPostedLedger(from: LedgerGroup, to: LedgerGroup) {
+  const assetGroups: LedgerGroup[] = ["CURRENT_ASSETS", "SUNDRY_DEBTORS"];
+  const liabilityGroups: LedgerGroup[] = ["CURRENT_LIABILITIES", "SUNDRY_CREDITORS"];
+  return (incomeAndExpenseGroups.has(from) && incomeAndExpenseGroups.has(to))
+    || (assetGroups.includes(from) && assetGroups.includes(to))
+    || (liabilityGroups.includes(from) && liabilityGroups.includes(to));
+}
 
 const money = z.string().regex(/^\d{1,14}(?:\.\d{1,2})?$/).transform(value => new Prisma.Decimal(value));
 const header = z.object({
@@ -55,6 +82,31 @@ const isStockManaged = (ledger: { inventoryRole: string | null }) =>
 const liquidGroups: ReadonlySet<LedgerGroup> = new Set([LedgerGroup.CASH_IN_HAND, LedgerGroup.BANK_ACCOUNTS]);
 const reportingDate = z.string().regex(/^\d{4}\/\d{2}\/\d{2}$/);
 
+const feeRecognitionPeriod = z.object({
+  academicYearId: z.string().min(1),
+  month: z.string().refine(month => nepaliMonths.includes(month), "Choose a valid fee month."),
+});
+
+router.get("/fee-recognition", async (req, res) => {
+  const { academicYearId, month } = feeRecognitionPeriod.parse(req.query);
+  const schoolId = getSchoolId(req);
+  const { data } = await prisma.$transaction(tx => previewFeeRecognition(tx, { schoolId, academicYearId, month }),
+    { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
+  res.json({ data });
+});
+
+router.post("/fee-recognition", financeWrite, async (req, res) => {
+  const { academicYearId, month, fingerprint } = feeRecognitionPeriod.extend({
+    fingerprint: z.string().regex(/^[a-f0-9]{64}$/),
+  }).parse(req.body);
+  const schoolId = getSchoolId(req);
+  const result = await prisma.$transaction(async tx => {
+    await lockBooks(tx, schoolId);
+    return recognizeFeeMonth(tx, { schoolId, academicYearId, month }, fingerprint, req.user!.userId);
+  }, { timeout: 15000 });
+  res.status(result.created ? 201 : 200).json({ data: result.journal });
+});
+
 router.get("/ledgers", async (req, res) => {
   const schoolId = getSchoolId(req);
   const { asOf } = z.object({ asOf: reportingDate.optional() }).parse(req.query);
@@ -68,11 +120,16 @@ router.get("/ledgers", async (req, res) => {
     }),
   ]), { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
   const totalsByLedger = new Map(totals.map(row => [row.ledgerId, row._sum]));
-  res.json({ data: ledgers.map(({ id, code, name, group, inventoryRole }) => {
+  res.json({ data: ledgers.map(ledger => {
+    const { id, code, name, group, inventoryRole, feeRole } = ledger;
     const total = totalsByLedger.get(id);
     const debit = total?.debit ?? new Prisma.Decimal(0);
     const credit = total?.credit ?? new Prisma.Decimal(0);
-    return { id, code, name, group, managedByStock: isStockManaged({ inventoryRole }), debit: debit.toFixed(2), credit: credit.toFixed(2), balance: debit.minus(credit).toFixed(2) };
+    return {
+      id, code, name, group, feeRole, managedByStock: isStockManaged({ inventoryRole }),
+      canEdit: canEditLedger(ledger), hasPostings: Boolean(total),
+      debit: debit.toFixed(2), credit: credit.toFixed(2), balance: debit.minus(credit).toFixed(2),
+    };
   }) });
 });
 
@@ -101,6 +158,52 @@ router.post("/ledgers", financeWrite, async (req, res) => {
   res.status(201).json({ data: ledger });
 });
 
+router.patch("/ledgers/:id", financeWrite, async (req, res) => {
+  const { confirmReclassification, ...input } = ledgerInput.extend({ confirmReclassification: z.boolean().optional() }).parse(req.body);
+  const schoolId = getSchoolId(req);
+  const ledger = await prisma.$transaction(async tx => {
+    await lockBooks(tx, schoolId);
+    const current = await tx.accountingLedger.findFirst({ where: { schoolId, id: req.params.id } });
+    if (!current) throw new AppError("Ledger not found", 404);
+    if (!canEditLedger(current)) throw new AppError("This ledger is managed by automatic posting or reporting.", 409);
+    if (input.group !== current.group) {
+      const used = await tx.accountingLine.findFirst({ where: { schoolId, ledgerId: current.id }, select: { id: true } });
+      if (used && !canReclassifyPostedLedger(current.group, input.group)) {
+        throw new AppError("This group change would alter the accounting classification of posted vouchers.", 409);
+      }
+      if (used && !confirmReclassification) {
+        throw new AppError("Refresh the chart and confirm the change to past reports before changing this group.", 409);
+      }
+    }
+    if (input.code !== current.code) {
+      const duplicate = await tx.accountingLedger.findUnique({
+        where: { schoolId_code: { schoolId, code: input.code } }, select: { id: true },
+      });
+      if (duplicate) throw new AppError("A ledger already uses this code.", 409);
+    }
+    const before = { code: current.code, name: current.name, group: current.group };
+    if (input.code === before.code && input.name === before.name && input.group === before.group) {
+      return { id: current.id, ...before };
+    }
+    if (input.name !== current.name) {
+      await tx.stockDocument.updateMany({
+        where: { schoolId, partyLedgerId: current.id, partyName: null }, data: { partyName: current.name },
+      });
+    }
+    const updated = await tx.accountingLedger.update({
+      where: { id: current.id }, data: input, select: { id: true, code: true, name: true, group: true },
+    });
+    await tx.auditLog.create({
+      data: {
+        userId: req.user!.userId, action: "ACCOUNTING_LEDGER_UPDATED", entity: "AccountingLedger", entityId: current.id,
+        detail: { before, after: input }, ipAddress: req.ip ?? null,
+      },
+    });
+    return updated;
+  });
+  res.json({ data: ledger });
+});
+
 router.get("/journals", async (req, res) => {
   const schoolId = getSchoolId(req);
   const query = z.object({ before: z.coerce.number().int().positive().max(2_147_483_647).optional() }).parse(req.query);
@@ -112,7 +215,22 @@ router.get("/journals", async (req, res) => {
     select: journalSelect,
   });
   const page = journals.slice(0, limit);
-  res.json({ data: { journals: page, nextBefore: journals.length > limit ? page[limit - 1].number : null } });
+  const receiptNumbers = page.flatMap(journal => journal.feeReceiptNumber ?? []);
+  const payments = receiptNumbers.length ? await prisma.feePayment.findMany({
+    where: { receiptNumber: { in: receiptNumbers }, academicYear: { schoolId } },
+    orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+    select: { ...feeReceiptPartiesSelect, receiptNumber: true, paymentDate: true, paidMonth: true, academicYear: { select: { yearBS: true } } },
+  }) : [];
+  const byReceipt = groupByKey(payments, payment => payment.receiptNumber);
+  const rows = page.map(journal => {
+    const items = byReceipt.get(journal.feeReceiptNumber) ?? [];
+    return {
+      ...journal,
+      feeTiming: journal.feeReceiptNumber ? feeReceiptTiming(items).feeTiming : null,
+      receiptParties: items.length ? feeReceiptParties(items[0]) : null,
+    };
+  });
+  res.json({ data: { journals: rows, nextBefore: journals.length > limit ? page[limit - 1].number : null } });
 });
 
 router.get("/day-book", async (req, res) => {
@@ -127,12 +245,12 @@ router.get("/day-book", async (req, res) => {
       stockDocuments: {
         take: 1,
         select: {
-          total: true,
+          total: true, partyName: true,
           partyLedger: { select: { name: true } },
           lines: {
             orderBy: { position: "asc" },
             select: {
-              quantity: true, unitPrice: true, amount: true, vatAmount: true,
+              quantity: true, unitPrice: true, amount: true, vatAmount: true, itemName: true,
               item: { select: { name: true, unit: true } },
             },
           },
@@ -151,8 +269,8 @@ router.get("/day-book", async (req, res) => {
     return {
       ...journal,
       amount: document?.total ?? journal.lines.reduce((total, line) => total.plus(line.debit), zero),
-      party: document?.partyLedger.name ?? null,
-      items: document?.lines ?? [],
+      party: document?.partyName ?? document?.partyLedger.name ?? null,
+      items: document?.lines.map(({ itemName, item, ...line }) => ({ ...line, item: { ...item, name: itemName ?? item.name } })) ?? [],
     };
   });
   res.json({
@@ -185,6 +303,43 @@ router.get("/financial-statements", async (req, res) => {
 router.get("/cash-flow", async (req, res) => {
   const { from, to } = statementRange(req.query);
   res.json({ data: await cashFlowStatement(getSchoolId(req), from, to) });
+});
+
+router.get("/fee-clearing", async (req, res) => {
+  const { date, page } = z.object({
+    date: reportingDate, page: z.coerce.number().int().min(1).max(100_000).default(1),
+  }).parse(req.query);
+  assertPostingDate(date);
+  const schoolId = getSchoolId(req);
+  const data = await prisma.$transaction(async tx => {
+    const ledger = await tx.accountingLedger.findUnique({
+      where: { schoolId_feeRole: { schoolId, feeRole: "RECEIPTS_CLEARING" } }, select: { id: true },
+    });
+    if (!ledger) return { total: "0.00", otherEntries: "0.00", pages: 0, rows: [] };
+    return feeClearingDetails(tx, schoolId, ledger.id, date, page);
+  }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
+  res.json({ data });
+});
+
+router.get("/bills", async (req, res) => {
+  const schoolId = getSchoolId(req);
+  const { asOf } = z.object({ asOf: reportingDate }).parse(req.query);
+  assertPostingDate(asOf);
+  const data = await prisma.$transaction(tx => billBalances(tx, schoolId, asOf),
+    { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
+  res.json({ data });
+});
+
+router.get("/bills/activity", async (req, res) => {
+  const schoolId = getSchoolId(req);
+  const { asOf, ledgerId, side, before } = z.object({
+    asOf: reportingDate, ledgerId: z.string().min(1).max(64), side: z.enum(["payable", "receivable"]),
+    before: z.coerce.number().int().positive().max(2_147_483_647).optional(),
+  }).parse(req.query);
+  assertPostingDate(asOf);
+  const data = await prisma.$transaction(tx => billPartyActivity(tx, schoolId, ledgerId, side, asOf, before),
+    { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
+  res.json({ data });
 });
 
 router.get("/ledger-statement", async (req, res) => {
@@ -364,7 +519,7 @@ router.post("/journals", financeWrite, async (req, res) => {
 
     const ledgers = await tx.accountingLedger.findMany({
       where: { schoolId, id: { in: ledgerIds } },
-      select: { id: true, group: true, inventoryRole: true },
+      select: { id: true, name: true, group: true, inventoryRole: true },
     });
     if (ledgers.length !== ledgerIds.length) throw new AppError("Choose ledgers from this school’s chart of accounts.");
     if (ledgers.some(isStockManaged)) throw new AppError("Post to inventory system ledgers through Purchases, Sales, or their returns.");
@@ -379,6 +534,17 @@ router.post("/journals", financeWrite, async (req, res) => {
         if (!fromLiquid) throw new AppError("Pay from a cash or bank ledger.");
         if (input.kind === "CONTRA" && !toLiquid) throw new AppError("Transfers must go to another cash or bank ledger.");
         if (input.kind === "PAYMENT" && toLiquid) throw new AppError("Use a contra voucher for transfers between cash and bank ledgers.");
+      }
+    }
+
+    const movement = new Map<string, Prisma.Decimal>();
+    for (const line of lines) {
+      movement.set(line.ledgerId, (movement.get(line.ledgerId) ?? zero).plus(line.credit).minus(line.debit));
+    }
+    for (const ledger of ledgers) {
+      const withdrawal = movement.get(ledger.id) ?? zero;
+      if (liquidGroups.has(ledger.group) && withdrawal.gt(0)) {
+        await assertLiquidFunds(tx, schoolId, ledger, input.postingDate, withdrawal);
       }
     }
 

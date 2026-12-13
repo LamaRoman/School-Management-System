@@ -1,9 +1,7 @@
 "use client";
 
-import { useState } from "react";
 import useSWR from "swr";
-import BSDatePicker from "@/components/ui/BSDatePicker";
-import { formatBSDateLong, getTodayBS } from "@/lib/bsDate";
+import { formatBSDateLong } from "@/lib/bsDate";
 import { formatMoney, signedMoney } from "./presentation";
 
 export const statementTitles = {
@@ -115,7 +113,7 @@ function ProfitAndLoss({ data }: { data: StatementData["profitAndLoss"] }) {
         <AccountSection title="Expenses" rows={data.expenses} total={data.totalExpenses} />
       </div>
       <Totals rows={[[data.netResult.startsWith("-") ? "Net loss" : "Net profit", data.netResult]]} />
-      <p className="text-sm text-slate-600">Fee receipts posted to School Fee Receipts Clearing appear under liabilities on the Balance Sheet. This report uses the income and expense ledgers in your books.</p>
+      <p className="text-sm text-slate-600">Collected fees appear in School Fee Receipts Clearing until the accountant posts them to income under Recognize Fees.</p>
     </>
   );
 }
@@ -200,11 +198,8 @@ function CashFlow({ data }: { data: CashFlowData }) {
 
 const firstOfMonth = (date: string) => `${date.slice(0, 7)}/01`;
 
-export function FinancialStatements({ view }: { view: StatementView }) {
-  const [to, setTo] = useState(getTodayBS);
-  const [from, setFrom] = useState(() => firstOfMonth(to));
-  const showPeriod = view !== "trialBalance";
-  const start = showPeriod ? from : firstOfMonth(to);
+export function FinancialStatements({ view, from, to }: { view: StatementView; from: string; to: string }) {
+  const start = view === "trialBalance" ? firstOfMonth(to) : from;
   const validDates = Boolean(start && to && start <= to);
   const showCashFlow = view === "cashFlow";
   const query = new URLSearchParams({ from: start, to });
@@ -212,22 +207,9 @@ export function FinancialStatements({ view }: { view: StatementView }) {
   const cashFlow = useSWR<CashFlowData>(validDates && showCashFlow ? `/accounting/cash-flow?${query}` : null);
   const result = showCashFlow ? cashFlow : statements;
   const data = result.data;
-  const showEnd = view === "profitAndLoss" || showCashFlow;
 
   return (
-    <section className="card space-y-4 p-4 sm:p-5" aria-labelledby="financial-statement-title">
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <h3 id="financial-statement-title" className="text-lg font-bold text-primary">{statementTitles[view]}</h3>
-          {data && <p className="mt-1 text-sm text-slate-600">{showEnd
-            ? `${formatBSDateLong(data.from)} to ${formatBSDateLong(data.to)}`
-            : `As of ${formatBSDateLong(data.to)}`}</p>}
-        </div>
-        <div className="flex flex-wrap gap-2">
-          {showPeriod && <BSDatePicker label="Period start (BS)" value={from} onChange={setFrom} />}
-          <BSDatePicker label={showEnd ? "Period end (BS)" : "As of (BS)"} value={to} onChange={setTo} />
-        </div>
-      </div>
+    <section className="card space-y-4 p-4 sm:p-5" aria-label={statementTitles[view]}>
       {!validDates ? <p role="alert" className="text-sm text-red-700">Choose dates with the period start on or before the end date.</p>
         : result.error ? <p role="alert" className="text-sm text-red-700">Could not load the statement. <button type="button" className="underline" onClick={() => void result.mutate()}>Retry</button></p>
         : !data ? <p role="status" className="text-sm text-slate-600">Loading statement…</p>

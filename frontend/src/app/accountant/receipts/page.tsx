@@ -1,8 +1,9 @@
 "use client";
 
 import { formatFeeAmount } from "@/lib/feeAmounts";
-import { useState, type FormEvent } from "react";
+import { Suspense, useState, type FormEvent } from "react";
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import { createPortal } from "react-dom";
 import useSWR from "swr";
 import { CalendarDays, ChevronLeft, ChevronRight, Printer, Search } from "lucide-react";
@@ -16,8 +17,11 @@ interface ReceiptDetail {
   student: { name: string; className: string; section: string; rollNo: number | null };
   paymentDate: string;
   paymentMethod: string | null;
+  receivedFrom?: string | null;
   items: { category: string; paidMonth: string | null; amount: number }[];
   totalAmount: number;
+  advanceMonths?: string[];
+  feeTiming?: "ADVANCE" | "MIXED" | "REGULAR";
   corrections?: { category: string; paidMonth: string | null; amount: number; date: string | null }[];
 }
 
@@ -33,10 +37,15 @@ function ReceiptContents({ receipt }: { receipt: ReceiptDetail }) {
     <>
       <p className="font-semibold text-primary">{receipt.student.name} · {receipt.student.className} {receipt.student.section}</p>
       <p className="mt-1 text-sm text-slate-600">{displayDate(receipt.paymentDate)} · {paymentMethod(receipt.paymentMethod)}</p>
+      {receipt.receivedFrom && <p className="mt-2 text-sm text-slate-700">Received from <strong>{receipt.receivedFrom}</strong></p>}
+      {receipt.feeTiming === "ADVANCE" && <p className="mt-2 text-sm font-medium text-primary">Advance fee payment</p>}
+      {receipt.feeTiming === "MIXED" && <p className="mt-2 text-sm font-medium text-primary">Includes advance fees</p>}
       <dl className="mt-4 divide-y divide-slate-100 border-y border-slate-100 text-sm">
         {receipt.items.map((item, index) => (
           <div key={index} className="flex justify-between gap-3 py-2.5">
-            <dt>{item.category}{item.paidMonth && ` (${item.paidMonth})`}</dt><dd>{money(item.amount)}</dd>
+            <dt>{item.category}{item.paidMonth && ` (${item.paidMonth})`}
+              {item.paidMonth && receipt.advanceMonths?.includes(item.paidMonth) && <span className="ml-2 text-xs font-medium text-slate-600">Advance</span>}
+            </dt><dd>{money(item.amount)}</dd>
           </div>
         ))}
       </dl>
@@ -99,11 +108,11 @@ function ReceiptPreview({ number, onClose }: { number: string; onClose: () => vo
   );
 }
 
-export default function AccountantReceiptsPage() {
-  const [draft, setDraft] = useState({ search: "", date: "" });
+function AccountantReceipts({ initialReceipt }: { initialReceipt: string }) {
+  const [draft, setDraft] = useState({ search: initialReceipt, date: "" });
   const [filters, setFilters] = useState(draft);
   const [page, setPage] = useState(1);
-  const [selected, setSelected] = useState("");
+  const [selected, setSelected] = useState(initialReceipt);
   const params = new URLSearchParams({ dashboard: "true", limit: "20", page: String(page) });
   if (filters.search) params.set("search", filters.search.trim());
   if (filters.date) params.set("paymentDate", filters.date);
@@ -192,4 +201,14 @@ export default function AccountantReceiptsPage() {
       </section>
     </main>
   );
+}
+
+
+function LinkedReceipts() {
+  const number = useSearchParams().get("receipt") ?? "";
+  return <AccountantReceipts key={number} initialReceipt={number} />;
+}
+
+export default function AccountantReceiptsPage() {
+  return <Suspense fallback={<p className="p-4 text-sm text-slate-600">Loading receipts…</p>}><LinkedReceipts /></Suspense>;
 }

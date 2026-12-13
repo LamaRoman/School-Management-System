@@ -1,6 +1,8 @@
 import { randomUUID } from "node:crypto";
 import request from "supertest";
-import { app, authHeader, cleanDatabase, createTestUser, disconnectDatabase, loginAs, seedSchoolContext } from "../helpers";
+import { todayInNepalBS } from "../../services/feeReceiptDate.service";
+import { addDaysBS } from "../../services/bsRange.service";
+import { app, authHeader, cleanDatabase, createTestUser, disconnectDatabase, loginAs, prisma, seedSchoolContext } from "../helpers";
 
 let auth: string;
 let other: string;
@@ -171,14 +173,16 @@ it("posts optional VAT under Duties and Taxes and reverses the original amounts 
   expect(plain).toMatchObject({ total: "300.09", vatAmount: "0" });
   expect(await balances()).not.toHaveProperty("Input VAT");
 
+  await post(buy({ vatRate: "13", vatAmount: "39.01" })).expect(400);
   const purchase = await create("/inventory/documents/with-vat", {
-    ...buy({ vatAmount: "39.01" }), postingDate: "2083/08/24", narration: "VAT supplier invoice", requestKey: randomUUID(),
+    ...buy({ vatRate: "13" }), postingDate: "2083/08/24", narration: "VAT supplier invoice", requestKey: randomUUID(),
     lines: [
-      { itemId: item.id, quantity: "3", unitPrice: "100.03", vatAmount: "39.01" },
+      { itemId: item.id, quantity: "3", unitPrice: "100.03", vatRate: "13" },
       { itemId: untaxed.id, quantity: "1", unitPrice: "10" },
     ],
   });
   expect(purchase).toMatchObject({ total: "349.1", vatAmount: "39.01" });
+  expect(purchase.lines[0]).toMatchObject({ vatRate: "13", vatAmount: "39.01" });
   expect(purchase.lines[1]).toMatchObject({ amount: "10", vatAmount: "0" });
 
   const salePayload = {
@@ -193,7 +197,7 @@ it("posts optional VAT under Duties and Taxes and reverses the original amounts 
   const debit = (await post({
     kind: "DEBIT_NOTE", originalId: purchase.id, lines: [{ originalLineId: purchase.lines[0].id, quantity: "1" }],
   }).expect(201)).body.data;
-  expect(debit).toMatchObject({ total: "113.03", vatAmount: "13" });
+  expect(debit).toMatchObject({ total: "113.03", vatAmount: "13", lines: [{ vatRate: "13" }] });
 
   const credit = () => post({
     kind: "CREDIT_NOTE", originalId: sale.id, lines: [{ originalLineId: sale.lines[0].id, quantity: "1" }],
@@ -258,4 +262,270 @@ it("reports VAT cash movements when paid while keeping unpaid VAT invoices out o
   ]));
   expect(paid.unclassifiedVouchers).toMatchObject([{ amount: "226.00" }, { amount: "-101.70" }]);
   expect(await balances()).toMatchObject({ Bank: "110.00", "Cash Flow Supplier": "0.00", "Cash Flow Customer": "0.00" });
+});
+
+it("uses unclassified stock on invoices and lets the accountant organize it later", async () => {
+  const school = await seedSchoolContext({ schoolCode: "ORG", adminEmail: "admin@inventory-organization.test" });
+  await createTestUser(school.school.id, "ACCOUNTANT", { email: "accountant@inventory-organization.test" });
+  const accountant = authHeader((await loginAs("accountant@inventory-organization.test")).token);
+  const admin = authHeader((await loginAs("admin@inventory-organization.test")).token);
+  const item = await create("/inventory/items", { code: "ORG-01", name: "Exercise Book", unit: "piece" }, accountant);
+  expect(item).toMatchObject({ group: null, category: null, quantity: "0", stockValue: "0" });
+  const supplier = await create("/accounting/ledgers", {
+    code: "2110", name: "Organization Supplier", group: "CURRENT_LIABILITIES",
+  }, accountant);
+  const purchase = await create("/inventory/documents", {
+    kind: "PURCHASE", postingDate: "2083/08/24", narration: "Buy unclassified books", requestKey: randomUUID(),
+    partyLedgerId: supplier.id, lines: [{ itemId: item.id, quantity: "5", unitPrice: "25.50" }],
+  }, accountant);
+  expect(purchase.lines[0]).toMatchObject({ item: { id: item.id }, quantity: "5", amount: "127.5" });
+
+  const group = await create("/inventory/groups", { name: "School supplies" }, accountant);
+  const category = await create("/inventory/categories", { groupId: group.id, name: "Books" }, accountant);
+  const otherGroup = await create("/inventory/groups", { name: "Sports" }, accountant);
+  const foreignGroup = await create("/inventory/groups", { name: "Foreign group" }, other);
+  const classify = (payload: object, token = accountant) => request(app)
+    .patch(`/inventory/items/${item.id}/classification`).set("Authorization", token).send(payload);
+  await classify({ groupId: group.id }, admin).expect(403);
+  await classify({ groupId: foreignGroup.id }).expect(400);
+  await classify({ groupId: foreignGroup.id }, other).expect(404);
+  await classify({ groupId: otherGroup.id, categoryId: category.id }).expect(400);
+  const grouped = await classify({ groupId: group.id }).expect(200);
+  expect(grouped.body.data).toMatchObject({ id: item.id, group: { id: group.id }, category: null, quantity: "5", stockValue: "127.5" });
+  const categorized = await classify({ categoryId: category.id }).expect(200);
+  expect(categorized.body.data).toMatchObject({ id: item.id, group: { id: group.id }, category: { id: category.id }, quantity: "5", stockValue: "127.5" });
+  const cleared = await classify({ groupId: null, categoryId: null }).expect(200);
+  expect(cleared.body.data).toMatchObject({ id: item.id, group: null, category: null, quantity: "5", stockValue: "127.5" });
+
+  const documents = await request(app).get("/inventory/documents").set("Authorization", accountant).expect(200);
+  expect(documents.body.data.documents).toEqual([purchase]);
+  const ledger = await request(app).get("/accounting/ledgers").set("Authorization", accountant).expect(200);
+  expect(ledger.body.data).toContainEqual(expect.objectContaining({ name: "Stock-in-Hand", balance: "127.50" }));
+
+  // Simulate an invoice posted before names were stored on documents.
+  await prisma.stockDocument.update({ where: { id: purchase.id }, data: { partyName: null } });
+  await prisma.stockDocumentLine.update({ where: { id: purchase.lines[0].id }, data: { itemName: null } });
+  const renamed = await request(app).patch(`/inventory/items/${item.id}`).set("Authorization", accountant)
+    .send({ name: "Exercise Book A5", categoryId: category.id }).expect(200);
+  expect(renamed.body.data).toMatchObject({
+    id: item.id, name: "Exercise Book A5", quantity: "5", stockValue: "127.5",
+    group: { id: group.id }, category: { id: category.id },
+  });
+  const nameOnly = await request(app).patch(`/inventory/items/${item.id}`).set("Authorization", accountant)
+    .send({ name: "A5 Exercise Book" }).expect(200);
+  expect(nameOnly.body.data).toMatchObject({ name: "A5 Exercise Book", category: { id: category.id } });
+  await request(app).patch(`/inventory/items/${item.id}`).set("Authorization", other)
+    .send({ name: "Other school" }).expect(404);
+  await request(app).patch(`/accounting/ledgers/${supplier.id}`).set("Authorization", accountant)
+    .send({ code: supplier.code, name: "New Supplier Name", group: supplier.group }).expect(200);
+
+  const history = async () => (await request(app).get("/inventory/documents").set("Authorization", accountant).expect(200)).body.data.documents;
+  expect(await history()).toEqual([purchase]);
+  const dayBook = await request(app).get("/accounting/day-book").query({ date: "2083/08/24" }).set("Authorization", accountant).expect(200);
+  expect(dayBook.body.data.vouchers[0]).toMatchObject({
+    party: supplier.name, items: [{ item: { name: "Exercise Book" } }],
+  });
+  const newPurchase = await create("/inventory/documents", {
+    kind: "PURCHASE", postingDate: "2083/08/24", narration: "Buy renamed stock", requestKey: randomUUID(),
+    partyLedgerId: supplier.id, lines: [{ itemId: item.id, quantity: "1", unitPrice: "25.50" }],
+  }, accountant);
+  expect(newPurchase).toMatchObject({ partyLedger: { name: "New Supplier Name" }, lines: [{ item: { name: "A5 Exercise Book" } }] });
+});
+
+it("records existing stock with its cost and fixes an old number entered as the unit", async () => {
+  const school = await seedSchoolContext({ schoolCode: "OPEN", adminEmail: "admin@stock-opening.test" });
+  await createTestUser(school.school.id, "ACCOUNTANT", { email: "accountant@stock-opening.test" });
+  const accountant = authHeader((await loginAs("accountant@stock-opening.test")).token);
+  const today = todayInNepalBS();
+  await request(app).post("/inventory/items").set("Authorization", accountant)
+    .send({ code: "NUM", name: "Numeric unit", unit: "500" }).expect(400);
+  const legacy = await prisma.stockItem.create({
+    data: { schoolId: school.school.id, code: "1123", name: "Pants", unit: "500" },
+  });
+  const opening = () => request(app).post(`/inventory/items/${legacy.id}/opening-stock`).set("Authorization", accountant)
+    .send({ quantity: "500", unitCost: "300.25", unit: "piece" });
+  const attempts = await Promise.all([opening(), opening()]);
+  expect(attempts.map(response => response.status).sort()).toEqual([201, 409]);
+  expect(attempts.find(response => response.status === 201).body.data).toMatchObject({
+    id: legacy.id, unit: "piece", quantity: "500", stockValue: "150125", openingDate: today, canSetOpening: false,
+  });
+
+  const item = await create("/inventory/items", { code: "PEN-OPEN", name: "Pen" }, accountant);
+  expect(item).toMatchObject({ quantity: "0", unit: null });
+  const initial = await create(`/inventory/items/${item.id}/opening-stock`, {
+    unit: "piece", quantity: "25", unitCost: "0",
+  }, accountant);
+  expect(initial).toMatchObject({ quantity: "25", stockValue: "0", openingDate: today, canSetOpening: false });
+  const journals = await request(app).get("/accounting/journals").set("Authorization", accountant).expect(200);
+  expect(journals.body.data.journals).toHaveLength(1);
+  expect(journals.body.data.journals[0]).toMatchObject({
+    kind: "JOURNAL", postingDate: today,
+    lines: [
+      { ledger: { name: "Stock-in-Hand" }, debit: "150125", credit: "0" },
+      { ledger: { name: "Opening Balance Equity" }, debit: "0", credit: "150125" },
+    ],
+  });
+  const customer = await create("/accounting/ledgers", { code: "1220", name: "Opening Stock Customer", group: "CURRENT_ASSETS" }, accountant);
+  const sale = (date: string) => request(app).post("/inventory/documents").set("Authorization", accountant).send({
+    kind: "SALE", postingDate: date, narration: "Sell from opening stock", requestKey: randomUUID(), partyLedgerId: customer.id,
+    lines: [{ itemId: legacy.id, quantity: "3", unitPrice: "500" }],
+  });
+  await sale(addDaysBS(today, -1)).expect(409);
+  const sold = await sale(today).expect(201);
+  expect(sold.body.data.lines[0]).toMatchObject({ quantity: "3", cost: "900.75" });
+  const catalog = await request(app).get("/inventory/catalog").set("Authorization", accountant).expect(200);
+  expect(catalog.body.data.items).toContainEqual(expect.objectContaining({
+    id: legacy.id, unit: "piece", quantity: "497", stockValue: "149224.25",
+  }));
+});
+
+it("reports supplier and customer balances after returns and partial settlements", async () => {
+  const school = await seedSchoolContext({ schoolCode: "BILLS", adminEmail: "admin@bills.test" });
+  await createTestUser(school.school.id, "ACCOUNTANT", { email: "accountant@bills.test" });
+  const accountant = authHeader((await loginAs("accountant@bills.test")).token);
+  const admin = authHeader((await loginAs("admin@bills.test")).token);
+  const item = await create("/inventory/items", { code: "BL-PANTS", name: "Pants", unit: "piece" }, accountant);
+  const supplier = await create("/accounting/ledgers", { code: "2115", name: "Uniform Supplier", group: "CURRENT_LIABILITIES" }, accountant);
+  const customer = await create("/accounting/ledgers", { code: "1215", name: "School Store Customer", group: "CURRENT_ASSETS" }, accountant);
+  const assets = await create("/accounting/ledgers", { code: "1220", name: "Unrelated asset", group: "CURRENT_ASSETS" }, accountant);
+  await create("/accounting/ledgers/starter", {}, accountant);
+  const chart = await request(app).get("/accounting/ledgers").set("Authorization", accountant).expect(200);
+  const bank = chart.body.data.find(account => account.name === "Bank");
+  const equity = chart.body.data.find(account => account.name === "Opening Balance Equity");
+  const trade = (postingDate: string, data: object) => create("/inventory/documents", {
+    postingDate, narration: "Bills test", requestKey: randomUUID(), ...data,
+  }, accountant);
+  const voucher = (postingDate: string, data: object) => create("/accounting/journals", {
+    postingDate, narration: "Bills test voucher", requestKey: randomUUID(), ...data,
+  }, accountant);
+  const firstDay = "2083/08/24";
+  const returnsDay = "2083/08/25";
+  const paymentDay = "2083/08/26";
+  const purchase = await trade(firstDay, {
+    kind: "PURCHASE", partyLedgerId: supplier.id, externalRef: "SUP-104",
+    lines: [{ itemId: item.id, quantity: "50", unitPrice: "300" }],
+  });
+  const sale = await trade(firstDay, {
+    kind: "SALE", partyLedgerId: customer.id, externalRef: "ORDER-10",
+    lines: [{ itemId: item.id, quantity: "10", unitPrice: "500" }],
+  });
+  await trade(returnsDay, {
+    kind: "DEBIT_NOTE", originalId: purchase.id, lines: [{ originalLineId: purchase.lines[0].id, quantity: "5" }],
+  });
+  await trade(returnsDay, {
+    kind: "CREDIT_NOTE", originalId: sale.id, lines: [{ originalLineId: sale.lines[0].id, quantity: "2" }],
+  });
+  await voucher(firstDay, {
+    kind: "JOURNAL",
+    lines: [{ ledgerId: bank.id, debit: "10000", credit: "0" }, { ledgerId: equity.id, debit: "0", credit: "10000" }],
+  });
+  await voucher(firstDay, { kind: "PAYMENT", fromLedgerId: bank.id, toLedgerId: assets.id, amount: "700" });
+  await voucher(paymentDay, { kind: "PAYMENT", fromLedgerId: bank.id, toLedgerId: supplier.id, amount: "4000" });
+  await voucher(paymentDay, { kind: "RECEIPT", fromLedgerId: customer.id, toLedgerId: bank.id, amount: "2000" });
+
+  const get = async (asOf: string, token = admin) =>
+    (await request(app).get("/accounting/bills").query({ asOf }).set("Authorization", token).expect(200)).body.data;
+  expect(await get(firstDay)).toMatchObject({
+    payable: { totalDue: "15000.00" }, receivable: { totalDue: "5000.00" },
+  });
+  expect(await get(returnsDay)).toMatchObject({
+    payable: { totalDue: "13500.00" }, receivable: { totalDue: "4000.00" },
+  });
+  expect(await get(paymentDay)).toEqual({
+    payable: { totalDue: "9500.00", totalCredit: "0.00", parties: [{ id: supplier.id, code: supplier.code, name: supplier.name, due: "9500.00", credit: "0.00" }] },
+    receivable: { totalDue: "2000.00", totalCredit: "0.00", parties: [{ id: customer.id, code: customer.code, name: customer.name, due: "2000.00", credit: "0.00" }] },
+  });
+  const detail = (ledgerId: string, side: string, token = accountant) => request(app)
+    .get("/accounting/bills/activity").query({ ledgerId, side, asOf: paymentDay }).set("Authorization", token);
+  const purchases = await detail(supplier.id, "payable").expect(200);
+  expect(purchases.body.data.entries).toMatchObject([
+    { kind: "PAYMENT", decrease: "4000.00" },
+    { kind: "DEBIT_NOTE", decrease: "1500.00" },
+    { kind: "PURCHASE", reference: "SUP-104", increase: "15000.00" },
+  ]);
+  const sales = await detail(customer.id, "receivable").expect(200);
+  expect(sales.body.data.entries).toMatchObject([
+    { kind: "RECEIPT", decrease: "2000.00" },
+    { kind: "CREDIT_NOTE", decrease: "1000.00" },
+    { kind: "SALE", reference: "ORDER-10", increase: "5000.00" },
+  ]);
+
+  await voucher(paymentDay, { kind: "RECEIPT", fromLedgerId: customer.id, toLedgerId: bank.id, amount: "2050" });
+  expect((await get(paymentDay)).receivable).toMatchObject({ totalDue: "0.00", totalCredit: "50.00" });
+  expect((await get(paymentDay, other)).payable.parties).not.toContainEqual(expect.objectContaining({ id: supplier.id }));
+  await detail(supplier.id, "payable", other).expect(404);
+});
+
+it("creates suppliers and customers for invoices under their sundry groups", async () => {
+  const school = await seedSchoolContext({ schoolCode: "PARTY", adminEmail: "admin@stock-party.test" });
+  await createTestUser(school.school.id, "ACCOUNTANT", { email: "accountant@stock-party.test" });
+  const accountant = authHeader((await loginAs("accountant@stock-party.test")).token);
+  const admin = authHeader((await loginAs("admin@stock-party.test")).token);
+  const parties = "/inventory/parties";
+  const supplier = await create(parties, { kind: "PURCHASE", name: "Uniform supplier" }, accountant);
+  const customer = await create(parties, { kind: "SALE", name: "Uniform customer" }, accountant);
+  expect(supplier).toMatchObject({ code: "SUP-001", group: "SUNDRY_CREDITORS" });
+  expect(customer).toMatchObject({ code: "CUS-001", group: "SUNDRY_DEBTORS" });
+  await request(app).post(parties).set("Authorization", accountant)
+    .send({ kind: "PURCHASE", name: " UNIFORM SUPPLIER " }).expect(409);
+  await request(app).post(parties).set("Authorization", admin)
+    .send({ kind: "SALE", name: "Admin customer" }).expect(403);
+
+  const item = await create("/inventory/items", { code: "PARTY-PANT", name: "Pants", unit: "piece" }, accountant);
+  const date = "2083/08/24";
+  const trade = (data: object) => request(app).post("/inventory/documents").set("Authorization", accountant)
+    .send({ postingDate: date, requestKey: randomUUID(), narration: "Invoice for new trade party", ...data });
+  const buy = { kind: "PURCHASE", lines: [{ itemId: item.id, quantity: "50", unitPrice: "300" }] };
+  const sell = { kind: "SALE", lines: [{ itemId: item.id, quantity: "10", unitPrice: "500" }] };
+  await trade({ ...buy, partyLedgerId: customer.id }).expect(400);
+  await trade({ ...sell, partyLedgerId: supplier.id }).expect(400);
+  await trade({ ...buy, partyLedgerId: supplier.id }).expect(201);
+  await trade({ ...sell, partyLedgerId: customer.id }).expect(201);
+  const report = await request(app).get("/accounting/financial-statements").query({ from: date, to: date })
+    .set("Authorization", admin).expect(200);
+  expect(report.body.data.balanceSheet).toMatchObject({ totalAssets: "17000.00", totalLiabilities: "15000.00", difference: "0.00" });
+  expect(report.body.data.profitAndLoss).toMatchObject({ totalIncome: "5000.00", totalExpenses: "3000.00" });
+  const bills = await request(app).get("/accounting/bills").query({ asOf: date }).set("Authorization", admin).expect(200);
+  expect(bills.body.data).toMatchObject({
+    payable: { totalDue: "15000.00", parties: [{ id: supplier.id }] },
+    receivable: { totalDue: "5000.00", parties: [{ id: customer.id }] },
+  });
+
+  await create("/accounting/ledgers/starter", {}, accountant);
+  const chart = await request(app).get("/accounting/ledgers").set("Authorization", accountant).expect(200);
+  const bank = chart.body.data.find(ledger => ledger.name === "Bank");
+  const opening = chart.body.data.find(ledger => ledger.name === "Opening Balance Equity");
+  await create("/accounting/journals", {
+    kind: "JOURNAL", postingDate: addDaysBS(date, -1), narration: "Opening bank balance", requestKey: randomUUID(),
+    lines: [{ ledgerId: bank.id, debit: "1000", credit: "0" }, { ledgerId: opening.id, debit: "0", credit: "1000" }],
+  }, accountant);
+  const cashVoucher = { postingDate: date, narration: "Settle trade balance", requestKey: randomUUID() };
+  await create("/accounting/journals", { ...cashVoucher, kind: "PAYMENT", fromLedgerId: bank.id, toLedgerId: supplier.id, amount: "1000" }, accountant);
+  await create("/accounting/journals", { ...cashVoucher, requestKey: randomUUID(), kind: "RECEIPT", fromLedgerId: customer.id, toLedgerId: bank.id, amount: "500" }, accountant);
+  const cashFlow = await request(app).get("/accounting/cash-flow").query({ from: date, to: date }).set("Authorization", admin).expect(200);
+  expect(cashFlow.body.data.sections).toContainEqual({ section: "operating", inflows: "500.00", outflows: "1000.00", net: "-500.00" });
+  expect(cashFlow.body.data.unclassifiedVouchers).toEqual([]);
+});
+
+
+it("sets a new item’s quantity and optional unit from its purchase invoice", async () => {
+  const item = await create("/inventory/items", { code: "FIRST-BUY", name: "Purchase-only pants" });
+  expect(item).toMatchObject({ unit: null, quantity: "0", stockValue: "0" });
+  await request(app).post("/inventory/items").set("Authorization", auth).send({
+    code: "WRONG-START", name: "Opening test", opening: { quantity: "50", unitCost: "100" },
+  }).expect(400);
+
+  const supplier = await create("/inventory/parties", { kind: "PURCHASE", name: "First Purchase Supplier" });
+  const line = { itemId: item.id, quantity: "50", unitPrice: "100" };
+  const buy = (unit?: string) => post({ kind: "PURCHASE", partyLedgerId: supplier.id, lines: [{ ...line, unit }] });
+  await buy("500").expect(400);
+  const purchase = (await buy("piece").expect(201)).body.data;
+  expect(purchase).toMatchObject({ total: "5000", lines: [{ quantity: "50", item: { unit: "piece" } }] });
+  expect((await catalog()).items).toContainEqual(expect.objectContaining({ id: item.id, unit: "piece", quantity: "50", stockValue: "5000" }));
+  await buy("box").expect(409);
+  expect((await catalog()).items).toContainEqual(expect.objectContaining({ id: item.id, unit: "piece", quantity: "50", stockValue: "5000" }));
+
+  const unitless = await create("/inventory/items", { code: "NO-UNIT", name: "Unitless item" });
+  const invoice = await post({ kind: "PURCHASE", partyLedgerId: supplier.id, lines: [{ ...line, itemId: unitless.id }] }).expect(201);
+  expect(invoice.body.data.lines[0]).toMatchObject({ quantity: "50", item: { unit: null } });
 });

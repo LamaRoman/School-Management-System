@@ -6,12 +6,18 @@ import { AppError } from "../middleware/errorHandler";
 import { authenticate, authorize, getSchoolId } from "../middleware/auth";
 import { assertPostingDate, createJournal, lockBooks } from "../services/accounting.service";
 import prisma from "../utils/prisma";
+import { todayInNepalBS } from "../services/feeReceiptDate.service";
 
 const router = Router();
 router.use(authenticate, authorize("ADMIN", "ACCOUNTANT"));
 const financeWrite = authorize("ACCOUNTANT");
 
 const name = z.string().trim().min(1).max(100);
+const invoiceParty = {
+  PURCHASE: { group: LedgerGroup.SUNDRY_CREDITORS, legacyGroup: LedgerGroup.CURRENT_LIABILITIES, prefix: "SUP" },
+  SALE: { group: LedgerGroup.SUNDRY_DEBTORS, legacyGroup: LedgerGroup.CURRENT_ASSETS, prefix: "CUS" },
+} as const;
+
 const id = z.string().min(1).max(64);
 const quantity = z.string().regex(/^\d{1,9}(?:\.\d{1,3})?$/).transform(value => new Prisma.Decimal(value))
   .refine(value => value.greaterThan(0), "Quantity must be positive");
@@ -20,6 +26,12 @@ const price = z.string().regex(/^\d{1,11}(?:\.\d{1,2})?$/).transform(value => ne
 const vatRateInput = z.string().regex(/^\d{1,3}(?:\.\d{1,2})?$/).transform(value => new Prisma.Decimal(value))
   .refine(value => value.greaterThan(0) && value.lessThanOrEqualTo(100), "Enter a VAT rate between 0 and 100 percent.");
 const vatAmountInput = z.string().regex(/^\d{1,14}(?:\.\d{1,2})?$/).transform(value => new Prisma.Decimal(value));
+const stockUnit = z.string().trim().min(1).max(20).refine(unit => /\p{L}/u.test(unit), "Enter a unit such as piece, pair, or kg.");
+const openingStockInput = z.object({
+  quantity,
+  unitCost: z.string().regex(/^\d{1,11}(?:\.\d{1,2})?$/).transform(value => new Prisma.Decimal(value)),
+});
+
 const header = z.object({
   postingDate: z.string().regex(/^\d{4}\/\d{2}\/\d{2}$/),
   narration: z.string().trim().min(1).max(500),
@@ -30,10 +42,13 @@ const invoiceSchema = header.extend({
   kind: z.enum(["PURCHASE", "SALE"]),
   partyLedgerId: id,
   lines: z.array(z.object({
-    itemId: id, quantity, unitPrice: price, vatRate: vatRateInput.optional(), vatAmount: vatAmountInput.optional(),
+    itemId: id, quantity, unitPrice: price, unit: stockUnit.optional(), vatRate: vatRateInput.optional(), vatAmount: vatAmountInput.optional(),
   })).min(1).max(50),
-}).refine(input => input.lines.every(line => input.kind === "PURCHASE" ? line.vatRate === undefined : line.vatAmount === undefined), {
-  message: "Enter the VAT amount from a purchase invoice or a VAT rate on a sale.",
+}).refine(input => input.lines.every(line => line.vatAmount === undefined
+  || (input.kind === "PURCHASE" && line.vatRate === undefined)), {
+  message: "Enter one VAT value per line. Purchases accept a rate or an amount, and sales accept a rate.",
+}).refine(input => input.kind === "PURCHASE" || input.lines.every(line => line.unit === undefined), {
+  message: "Set the unit of measure through a purchase invoice.",
 });
 const returnSchema = header.extend({
   kind: z.enum(["DEBIT_NOTE", "CREDIT_NOTE"]),
@@ -54,24 +69,61 @@ const maxQuantity = new Prisma.Decimal("9999999999999.999");
 const rounded = (amount: Prisma.Decimal) => amount.toDecimalPlaces(2, Prisma.Decimal.ROUND_HALF_UP);
 
 const documentSelect = {
-  id: true, kind: true, total: true, vatAmount: true, externalRef: true,
+  id: true, kind: true, total: true, vatAmount: true, externalRef: true, partyName: true,
   journal: { select: { number: true, postingDate: true, narration: true } },
   partyLedger: { select: { id: true, code: true, name: true } },
   original: { select: { id: true, kind: true, journal: { select: { number: true } } } },
   lines: {
     orderBy: { position: "asc" },
     select: {
-      id: true, originalLineId: true, quantity: true, unitPrice: true, amount: true, cost: true, vatRate: true, vatAmount: true,
+      id: true, originalLineId: true, quantity: true, unitPrice: true, amount: true, cost: true, vatRate: true, vatAmount: true, itemName: true,
       item: { select: { id: true, code: true, name: true, unit: true } },
       returns: { select: { quantity: true } },
     },
   },
 } satisfies Prisma.StockDocumentSelect;
 
+function invoiceDisplay({ partyName, partyLedger, lines, ...document }: Prisma.StockDocumentGetPayload<{ select: typeof documentSelect }>) {
+  return {
+    ...document,
+    partyLedger: { ...partyLedger, name: partyName ?? partyLedger.name },
+    lines: lines.map(({ itemName, item, ...line }) => ({ ...line, item: { ...item, name: itemName ?? item.name } })),
+  };
+}
+
 const itemSelect = {
-  id: true, code: true, name: true, unit: true, quantity: true, stockValue: true,
+  id: true, code: true, name: true, unit: true, quantity: true, stockValue: true, openingDate: true,
+  lines: { take: 1, select: { id: true } },
+  group: { select: { id: true, name: true } },
   category: { select: { id: true, name: true, group: { select: { id: true, name: true } } } },
 } satisfies Prisma.StockItemSelect;
+
+type CatalogItem = Prisma.StockItemGetPayload<{ select: typeof itemSelect }>;
+
+function catalogItem({ lines, ...item }: CatalogItem) {
+  return { ...item, group: item.category?.group ?? item.group, canSetOpening: !lines.length && !item.openingDate && item.quantity.isZero() && item.stockValue.isZero() };
+}
+
+const itemClassification = z.object({ groupId: id.nullish(), categoryId: id.nullish() });
+
+async function resolveItemClassification(tx: Prisma.TransactionClient, schoolId: string, input: z.infer<typeof itemClassification>) {
+  if (input.categoryId) {
+    const category = await tx.stockCategory.findUnique({
+      where: { schoolId_id: { schoolId, id: input.categoryId } }, select: { id: true, groupId: true },
+    });
+    if (!category) throw new AppError("Choose a stock category from this school.");
+    if (input.groupId && input.groupId !== category.groupId) throw new AppError("Choose a category from the selected stock group.");
+    return { categoryId: category.id, groupId: null };
+  }
+  if (input.groupId) {
+    const group = await tx.stockGroup.findUnique({
+      where: { schoolId_id: { schoolId, id: input.groupId } }, select: { id: true },
+    });
+    if (!group) throw new AppError("Choose a stock group from this school.");
+    return { categoryId: null, groupId: group.id };
+  }
+  return { categoryId: null, groupId: null };
+}
 
 router.get("/catalog", async (req, res) => {
   const schoolId = getSchoolId(req);
@@ -82,7 +134,7 @@ router.get("/catalog", async (req, res) => {
     }),
     prisma.stockItem.findMany({ where: { schoolId }, orderBy: { code: "asc" }, select: itemSelect }),
   ]);
-  res.json({ data: { groups, items } });
+  res.json({ data: { groups, items: items.map(catalogItem) } });
 });
 
 router.post("/groups", financeWrite, async (req, res) => {
@@ -101,18 +153,90 @@ router.post("/categories", financeWrite, async (req, res) => {
 });
 
 router.post("/items", financeWrite, async (req, res) => {
-  const input = z.object({
-    categoryId: id, name, code: z.string().trim().toUpperCase().regex(/^[A-Z0-9][A-Z0-9-]{0,19}$/),
-    unit: z.string().trim().min(1).max(20),
+  const { name: itemName, code, unit, ...classification } = itemClassification.extend({
+    name, code: z.string().trim().toUpperCase().regex(/^[A-Z0-9][A-Z0-9-]{0,19}$/),
+    unit: stockUnit.optional(), opening: z.never({ invalid_type_error: "Record opening stock from the item row after creating it." }).optional(),
   }).parse(req.body);
   const schoolId = getSchoolId(req);
-  const category = await prisma.stockCategory.findFirst({ where: { schoolId, id: input.categoryId }, select: { id: true } });
-  if (!category) throw new AppError("Choose a stock category from this school.");
-  const item = await prisma.stockItem.create({
-    data: { schoolId, categoryId: input.categoryId, name: input.name, code: input.code, unit: input.unit },
-    select: itemSelect,
+  const item = await prisma.$transaction(async tx => {
+    await lockBooks(tx, schoolId);
+    const grouping = await resolveItemClassification(tx, schoolId, classification);
+    return tx.stockItem.create({ data: { schoolId, ...grouping, name: itemName, code, unit }, select: itemSelect });
   });
-  res.status(201).json({ data: item });
+  res.status(201).json({ data: catalogItem(item) });
+});
+
+router.patch(["/items/:id", "/items/:id/classification"], financeWrite, async (req, res) => {
+  const input = itemClassification.extend({ name: name.optional() })
+    .refine(value => value.name !== undefined || value.groupId !== undefined || value.categoryId !== undefined, {
+      message: "Enter the item name or choose its group and category.",
+    }).parse(req.body);
+  const schoolId = getSchoolId(req);
+  const item = await prisma.$transaction(async tx => {
+    await lockBooks(tx, schoolId);
+    const key = { schoolId_id: { schoolId, id: req.params.id } };
+    const existing = await tx.stockItem.findUnique({ where: key, select: { id: true, name: true } });
+    if (!existing) throw new AppError("Stock item not found", 404);
+    const grouping = input.groupId !== undefined || input.categoryId !== undefined
+      ? await resolveItemClassification(tx, schoolId, input)
+      : {};
+    if (input.name !== undefined && input.name !== existing.name) {
+      await tx.stockDocumentLine.updateMany({
+        where: { schoolId, itemId: existing.id, itemName: null }, data: { itemName: existing.name },
+      });
+      await tx.auditLog.create({
+        data: {
+          userId: req.user!.userId, action: "STOCK_ITEM_RENAMED", entity: "StockItem", entityId: existing.id,
+          detail: { before: existing.name, after: input.name }, ipAddress: req.ip ?? null,
+        },
+      });
+    }
+    return tx.stockItem.update({ where: key, data: { ...grouping, name: input.name }, select: itemSelect });
+  });
+  res.json({ data: catalogItem(item) });
+});
+
+router.post("/items/:id/opening-stock", financeWrite, async (req, res) => {
+  const { unit, ...opening } = openingStockInput.extend({ unit: stockUnit }).parse(req.body);
+  const schoolId = getSchoolId(req);
+  const item = await prisma.$transaction(async tx => {
+    await lockBooks(tx, schoolId);
+    const existing = await tx.stockItem.findUnique({
+      where: { schoolId_id: { schoolId, id: req.params.id } }, select: itemSelect,
+    });
+    if (!existing) throw new AppError("Stock item not found", 404);
+    return recordOpeningStock(tx, schoolId, existing, unit, opening, req.user!.userId);
+  });
+  res.status(201).json({ data: catalogItem(item) });
+});
+
+router.post("/parties", financeWrite, async (req, res) => {
+  const { kind, name: partyName } = z.object({ kind: z.enum(["PURCHASE", "SALE"]), name }).parse(req.body);
+  const schoolId = getSchoolId(req);
+  const { group, legacyGroup, prefix } = invoiceParty[kind];
+  const party = await prisma.$transaction(async tx => {
+    await lockBooks(tx, schoolId);
+    const existing = await tx.accountingLedger.findFirst({
+      where: {
+        schoolId, group: { in: [group, legacyGroup] }, feeRole: null, inventoryRole: null,
+        name: { equals: partyName, mode: "insensitive" },
+      },
+      select: { id: true },
+    });
+    if (existing) throw new AppError("A ledger with this name already exists. Select it on the invoice.", 409);
+    const codes = await tx.accountingLedger.findMany({
+      where: { schoolId, code: { startsWith: `${prefix}-` } }, select: { code: true },
+    });
+    const used = new Set(codes.map(ledger => ledger.code));
+    let next = 1;
+    let code = `${prefix}-001`;
+    while (used.has(code)) code = `${prefix}-${String(++next).padStart(3, "0")}`;
+    return tx.accountingLedger.create({
+      data: { schoolId, code, name: partyName, group },
+      select: { id: true, code: true, name: true, group: true },
+    });
+  });
+  res.status(201).json({ data: party });
 });
 
 router.get("/documents", async (req, res) => {
@@ -129,7 +253,7 @@ router.get("/documents", async (req, res) => {
     orderBy: { journal: { number: "desc" } },
     take: 31, select: documentSelect,
   });
-  res.json({ data: { documents: docs.slice(0, 30), nextBefore: docs.length > 30 ? docs[29].journal.number : null } });
+  res.json({ data: { documents: docs.slice(0, 30).map(invoiceDisplay), nextBefore: docs.length > 30 ? docs[29].journal.number : null } });
 });
 
 const systemLedgers = [
@@ -160,9 +284,62 @@ async function ensureSystemLedgers(tx: Prisma.TransactionClient, schoolId: strin
   return byRole;
 }
 
+// The caller holds the books lock so an opening and an invoice cannot post concurrently.
+async function recordOpeningStock(
+  tx: Prisma.TransactionClient, schoolId: string, item: CatalogItem, unit: string,
+  { quantity, unitCost }: z.infer<typeof openingStockInput>, createdById: string,
+) {
+  if (!catalogItem(item).canSetOpening) throw new AppError("Opening stock can only be recorded before the item’s first stock movement.", 409);
+  const stockValue = rounded(quantity.mul(unitCost));
+  if (stockValue.greaterThan(maxValue) || (unitCost.greaterThan(0) && stockValue.isZero())) {
+    throw new AppError("Enter a quantity and unit cost with a supported total stock value.");
+  }
+  const postingDate = todayInNepalBS();
+  let voucherNumber: number | undefined;
+  if (stockValue.greaterThan(0)) {
+    const ledgers = await ensureSystemLedgers(tx, schoolId);
+    const equityName = "Opening Balance Equity";
+    let equity = await tx.accountingLedger.findFirst({
+      where: { schoolId, name: equityName, group: LedgerGroup.CAPITAL_ACCOUNT },
+      orderBy: { code: "asc" }, select: { id: true },
+    });
+    if (!equity) {
+      const occupied = new Set((await tx.accountingLedger.findMany({
+        where: { schoolId, code: { startsWith: "3000" } }, select: { code: true },
+      })).map(ledger => ledger.code));
+      let code = "3000";
+      for (let suffix = 2; occupied.has(code); suffix++) code = `3000-${suffix}`;
+      equity = await tx.accountingLedger.create({
+        data: { schoolId, code, name: equityName, group: LedgerGroup.CAPITAL_ACCOUNT }, select: { id: true },
+      });
+    }
+    const journal = await createJournal(tx, {
+      schoolId, kind: "JOURNAL", postingDate, createdById,
+      requestKey: `stock-opening:${item.id}`, requestHash: createHash("sha256").update(item.id).digest("hex"),
+      narration: `Opening stock · ${item.code} · ${item.name}`,
+      lines: [
+        { ledgerId: ledgers.get(InventoryLedgerRole.STOCK)!, debit: stockValue, credit: zero },
+        { ledgerId: equity.id, debit: zero, credit: stockValue },
+      ],
+    });
+    voucherNumber = journal.number;
+  }
+  await tx.auditLog.create({
+    data: {
+      userId: createdById, action: "STOCK_OPENING_RECORDED", entity: "StockItem", entityId: item.id,
+      detail: { postingDate, unit, quantity: quantity.toString(), unitCost: unitCost.toFixed(2), stockValue: stockValue.toFixed(2), voucherNumber },
+    },
+  });
+  return tx.stockItem.update({
+    where: { id: item.id }, data: { quantity, stockValue, unit, openingDate: postingDate }, select: itemSelect,
+  });
+}
+
 type Stock = { id: string; name: string; quantity: Prisma.Decimal; stockValue: Prisma.Decimal };
 type DocumentLine = {
   stock: Stock;
+  itemName: string;
+  unit?: string;
   quantity: Prisma.Decimal;
   unitPrice: Prisma.Decimal;
   amount: Prisma.Decimal;
@@ -183,20 +360,26 @@ async function invoiceLines(tx: Prisma.TransactionClient, schoolId: string, inpu
   const stocks = await tx.stockItem.findMany({ where: { schoolId, id: { in: ids } } });
   if (stocks.length !== ids.length) throw new AppError("Choose stock items from this school.");
   const byId = new Map(stocks.map(stock => [stock.id, stock]));
-  return input.lines.map(({ itemId, quantity, unitPrice, vatRate, vatAmount }): DocumentLine => {
+  return input.lines.map(({ itemId, quantity, unitPrice, unit, vatRate, vatAmount }): DocumentLine => {
     const stock = byId.get(itemId)!;
+    if (stock.openingDate && input.postingDate < stock.openingDate) {
+      throw new AppError(`The invoice date cannot be before opening stock for ${stock.name}.`, 409);
+    }
+    if (stock.unit && unit && stock.unit.toLowerCase() !== unit.toLowerCase()) {
+      throw new AppError(`Use the existing unit (${stock.unit}) for ${stock.name}.`, 409);
+    }
     const amount = rounded(quantity.mul(unitPrice));
     if (amount.equals(0) || amount.greaterThan(maxValue)) throw new AppError("Each invoice line must have a supported positive value.");
     const tax = vatAmount ?? (vatRate ? rounded(amount.mul(vatRate).div(100)) : zero);
     if (tax.greaterThan(amount)) throw new AppError("VAT cannot exceed the line amount.");
-    return { stock, quantity, unitPrice, amount, vatRate, vatAmount: tax, cost: input.kind === "PURCHASE" ? amount : outgoingCost(stock, quantity) };
+    return { stock, itemName: stock.name, unit: stock.unit ? undefined : unit, quantity, unitPrice, amount, vatRate, vatAmount: tax, cost: input.kind === "PURCHASE" ? amount : outgoingCost(stock, quantity) };
   });
 }
 
 async function returnLines(tx: Prisma.TransactionClient, schoolId: string, input: ReturnInput) {
   const original = await tx.stockDocument.findFirst({
     where: { schoolId, id: input.originalId, kind: input.kind === "DEBIT_NOTE" ? "PURCHASE" : "SALE" },
-    include: { journal: { select: { postingDate: true } }, lines: { include: { item: true, returns: { select: { quantity: true } } } } },
+    include: { journal: { select: { postingDate: true } }, partyLedger: { select: { name: true } }, lines: { include: { item: true, returns: { select: { quantity: true } } } } },
   });
   if (!original) throw new AppError("Choose an original invoice of the matching type.", 404);
   if (input.postingDate < original.journal.postingDate) throw new AppError("A return cannot be dated before its original invoice.");
@@ -212,7 +395,7 @@ async function returnLines(tx: Prisma.TransactionClient, schoolId: string, input
     const proration = (value: Prisma.Decimal) => rounded(value.mul(cumulative).div(line.quantity))
       .minus(rounded(value.mul(alreadyReturned).div(line.quantity)));
     return {
-      stock: line.item, quantity, unitPrice: line.unitPrice, amount: proration(line.amount), originalLineId,
+      stock: line.item, itemName: line.itemName ?? line.item.name, quantity, unitPrice: line.unitPrice, amount: proration(line.amount), originalLineId,
       vatRate: line.vatRate, vatAmount: proration(line.vatAmount),
       cost: input.kind === "DEBIT_NOTE" ? outgoingCost(line.item, quantity) : proration(line.cost),
     };
@@ -241,22 +424,25 @@ router.post(["/documents", "/documents/with-vat"], financeWrite, async (req, res
     }
 
     let partyLedgerId: string;
+    let partyName: string;
     let originalId: string | undefined;
     let lines: DocumentLine[];
     if (isReturn(input)) {
       const returned = await returnLines(tx, schoolId, input);
       partyLedgerId = returned.original.partyLedgerId;
+      partyName = returned.original.partyName ?? returned.original.partyLedger.name;
       originalId = returned.original.id;
       lines = returned.lines;
     } else {
       const party = await tx.accountingLedger.findFirst({
         where: {
-          id: input.partyLedgerId, schoolId, inventoryRole: null,
-          group: input.kind === "PURCHASE" ? LedgerGroup.CURRENT_LIABILITIES : LedgerGroup.CURRENT_ASSETS,
+          id: input.partyLedgerId, schoolId, inventoryRole: null, feeRole: null,
+          group: { in: [invoiceParty[input.kind].group, invoiceParty[input.kind].legacyGroup] },
         },
       });
       if (!party) throw new AppError(input.kind === "PURCHASE" ? "Choose a supplier payable ledger." : "Choose a customer receivable ledger.");
       partyLedgerId = party.id;
+      partyName = party.name;
       lines = await invoiceLines(tx, schoolId, input);
     }
     const subtotal = lines.reduce((sum, line) => sum.plus(line.amount), zero);
@@ -294,19 +480,19 @@ router.post(["/documents", "/documents/with-vat"], financeWrite, async (req, res
       lines: journalLines.filter(line => !line.debit.equals(0) || !line.credit.equals(0)),
     });
     const document = await tx.stockDocument.create({
-      data: { schoolId, journalId: journal.id, kind: input.kind, partyLedgerId, originalId, externalRef: input.externalRef || null, total, vatAmount },
+      data: { schoolId, journalId: journal.id, kind: input.kind, partyLedgerId, partyName, originalId, externalRef: input.externalRef || null, total, vatAmount },
     });
 
     const incoming = input.kind === "PURCHASE" || input.kind === "CREDIT_NOTE";
-    for (const { stock, quantity, cost } of lines) {
+    for (const { stock, unit, quantity, cost } of lines) {
       const balance = incoming ? stock.quantity.plus(quantity) : stock.quantity.minus(quantity);
       const value = incoming ? stock.stockValue.plus(cost) : stock.stockValue.minus(cost);
       if (balance.greaterThan(maxQuantity) || value.greaterThan(maxValue)) throw new AppError(`Stock balance exceeds the supported limit for ${stock.name}.`);
-      await tx.stockItem.update({ where: { id: stock.id }, data: { quantity: balance, stockValue: value } });
+      await tx.stockItem.update({ where: { id: stock.id }, data: { quantity: balance, stockValue: value, ...(unit ? { unit } : {}) } });
     }
     await tx.stockDocumentLine.createMany({
-      data: lines.map(({ stock, quantity, unitPrice, amount, cost, vatRate, vatAmount, originalLineId }, position) => ({
-        schoolId, documentId: document.id, itemId: stock.id, quantity, unitPrice, amount, cost, vatRate, vatAmount, originalLineId, position,
+      data: lines.map(({ stock, itemName, quantity, unitPrice, amount, cost, vatRate, vatAmount, originalLineId }, position) => ({
+        schoolId, documentId: document.id, itemId: stock.id, itemName, quantity, unitPrice, amount, cost, vatRate, vatAmount, originalLineId, position,
       })),
     });
     return {
@@ -314,7 +500,7 @@ router.post(["/documents", "/documents/with-vat"], financeWrite, async (req, res
       created: true,
     };
   }, { timeout: 15000 });
-  res.status(result.created ? 201 : 200).json({ data: result.document });
+  res.status(result.created ? 201 : 200).json({ data: invoiceDisplay(result.document) });
 });
 
 export default router;
