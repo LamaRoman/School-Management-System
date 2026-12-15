@@ -5,7 +5,6 @@ import { api } from "@/lib/api";
 import toast from "react-hot-toast";
 import { Save } from "lucide-react";
 import { useConfirm } from "@/components/ui/ConfirmDialog";
-import { GRADING_SCALE } from "@/lib/gradingScale";
 import { useGrades, useExamTypes } from "@/hooks/useReferenceData";
 
 interface Policy { id: string; examTypeId: string; weightagePercent: number; examType: { name: string } }
@@ -23,6 +22,9 @@ export default function GradingPolicyPage() {
 
   const policyKey = selectedGrade ? `/grading-policy?gradeId=${selectedGrade}` : null;
   const { data: savedPolicies } = useSWR<Policy[]>(policyKey);
+  const { data: gradingScale, error: scaleError, mutate: reloadScale } = useSWR<{
+    grade: string; range: string; description: string; gpa: number;
+  }[]>("/grading-policy/scale");
 
   // The weightages are edited in place, so they are held as local state seeded
   // from the fetch. Switching grade empties them until that grade's own policy
@@ -191,7 +193,7 @@ export default function GradingPolicyPage() {
               </tr>
             </thead>
             <tbody>
-              {GRADING_SCALE.map((row) => (
+              {gradingScale?.map((row) => (
                 <tr key={row.grade}>
                   <td className="p-2 border border-gray-200">{row.range}</td>
                   <td className="p-2 border border-gray-200 font-bold text-primary">{row.grade}</td>
@@ -202,11 +204,13 @@ export default function GradingPolicyPage() {
             </tbody>
           </table>
         </div>
-        <p className="text-xs text-gray-400 mt-3">
-          Overall GPA is the average of grade points across subjects — weighted by credit hour for classes using the
-          credit-hour report style. Every band down to 0% carries a grade point, so no subject is left out of that
-          average.
-        </p>
+        {scaleError ? (
+          <p role="alert" className="mt-3 text-sm">Could not load the grading scale. <button onClick={() => void reloadScale()} className="btn-ghost text-xs">Retry</button></p>
+        ) : !gradingScale ? (
+          <p className="mt-3 text-sm text-gray-500">Loading the grading scale…</p>
+        ) : (
+          <p className="text-xs text-gray-500 mt-3">Overall GPA weights each subject’s grade point by its credit hours.</p>
+        )}
       </div>
     </div>
   );

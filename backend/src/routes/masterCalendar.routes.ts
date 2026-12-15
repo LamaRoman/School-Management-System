@@ -65,7 +65,7 @@ router.put("/:id", async (req, res) => {
 
   const updated = await prisma.masterCalendarEvent.update({
     where: { id: req.params.id },
-    data,
+    data: { ...data, description: data.description === "" ? null : data.description },
   });
   res.json({ data: updated });
 });

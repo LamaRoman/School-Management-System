@@ -2,6 +2,7 @@
 import { useState, useEffect } from "react";
 import useSWR from "swr";
 import { api } from "@/lib/api";
+import BSDatePicker from "@/components/ui/BSDatePicker";
 import { useMyAssignments, type ClassTeacherSection } from "@/hooks/useReferenceData";
 import toast from "react-hot-toast";
 import { Save, ChevronLeft, ChevronRight, Check } from "lucide-react";
@@ -174,6 +175,7 @@ export default function AttendancePage() {
         <select
           className="input mb-4"
           value={selectedSection?.assignmentId || ""}
+          disabled={saving}
           onChange={(e) => {
             const sec = mySections.find((s) => s.assignmentId === e.target.value);
             if (sec) setPickedSection(sec);
@@ -191,26 +193,38 @@ export default function AttendancePage() {
       <div className="card p-3 mb-4">
         <div className="flex items-center justify-between">
           <button
+            type="button"
+            aria-label="Previous day"
             onClick={handlePreviousDay}
-            className="p-2 hover:bg-gray-100 rounded-lg"
+            disabled={saving}
+            className="p-2 hover:bg-gray-100 rounded-lg disabled:opacity-30"
           >
             <ChevronLeft size={20} className="text-gray-600" />
           </button>
           <div className="text-center">
             <p className="font-semibold text-primary text-lg">{formatBSDateLong(date)}</p>
-            <p className="text-xs text-gray-400">{date}</p>
             {isTodayBS(date) && (
               <span className="text-[10px] px-2 py-0.5 bg-primary/10 text-primary rounded-full font-medium">Today</span>
             )}
           </div>
           <button
+            type="button"
+            aria-label="Next day"
             onClick={handleNextDay}
-            disabled={isNextDisabled}
+            disabled={isNextDisabled || saving}
             className={`p-2 rounded-lg ${isNextDisabled ? "opacity-30 cursor-not-allowed" : "hover:bg-gray-100"}`}
           >
             <ChevronRight size={20} className="text-gray-600" />
           </button>
         </div>
+        <BSDatePicker
+          className="mx-auto mt-2 max-w-xs"
+          value={date}
+          onChange={setDate}
+          disabled={saving}
+          disableFuture
+          label="Jump to date (BS)"
+        />
       </div>
 
       {/* Future date warning */}

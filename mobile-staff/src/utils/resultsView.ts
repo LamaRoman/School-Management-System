@@ -1,6 +1,6 @@
 // Display the status of marks entry for the class teacher.
 
-export type ResultStatus = 'DRAFT' | 'READY' | 'PUBLISHED';
+export type ResultStatus = 'DRAFT' | 'READY';
 
 export interface MissingStudent { id: string; name: string; rollNo: number | null }
 export interface SubjectRow {
@@ -11,9 +11,6 @@ export interface SubjectRow {
 export interface StatusInfo { title: string; detail: string; tone: 'muted' | 'info' | 'success' }
 
 export function statusInfo(status: ResultStatus, markedReadyBy: string | null): StatusInfo {
-  if (status === 'PUBLISHED') {
-    return { title: 'Complete', detail: 'Marks entry is complete.', tone: 'success' };
-  }
   if (status === 'READY') {
     return {
       title: 'Marked complete',
@@ -24,9 +21,9 @@ export function statusInfo(status: ResultStatus, markedReadyBy: string | null): 
   return { title: 'Entry in progress', detail: 'Enter the remaining marks and mark this section complete when ready.', tone: 'muted' };
 }
 
-/** Which action the class teacher may take. Once published only an admin can change it. */
-export function availableAction(status: ResultStatus): 'ready' | 'reopen' | null {
-  return status === 'DRAFT' ? 'ready' : status === 'READY' ? 'reopen' : null;
+/** Which marks-entry action the class teacher may take. */
+export function availableAction(status: ResultStatus): 'ready' | 'reopen' {
+  return status === 'DRAFT' ? 'ready' : 'reopen';
 }
 
 /** "No mark for A, B, C and 2 more" — null when nothing is missing. */

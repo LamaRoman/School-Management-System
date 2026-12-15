@@ -1,5 +1,7 @@
 import prisma from "../utils/prisma";
 import { AppError } from "../middleware/errorHandler";
+import { isMarkComplete } from "./grading.service";
+import { activeTeacherAssignment } from "../utils/teacherAssignmentScope";
 
 export type Completeness = {
   totalStudents: number;
@@ -42,12 +44,12 @@ export async function getCompleteness(
     }),
     prisma.subject.findMany({
       where: { gradeId: section.gradeId },
-      select: { id: true, name: true, isOptional: true },
+      select: { id: true, name: true, isOptional: true, fullPracticalMarks: true },
       orderBy: { displayOrder: "asc" },
     }),
     prisma.mark.findMany({
       where: { examTypeId, student: { sectionId } },
-      select: { studentId: true, subjectId: true },
+      select: { studentId: true, subjectId: true, theoryMarks: true, practicalMarks: true, isAbsent: true },
     }),
     prisma.studentOptionalSubject.findMany({
       where: { student: { sectionId } },
@@ -55,7 +57,7 @@ export async function getCompleteness(
     }),
   ]);
 
-  const entered = new Set(marks.map((m) => `${m.studentId}::${m.subjectId}`));
+  const entered = new Map(marks.map((m) => [`${m.studentId}::${m.subjectId}`, m]));
   const enrolled = new Set(optionalEnrolments.map((e) => `${e.studentId}::${e.subjectId}`));
 
   let missingCount = 0;
@@ -68,7 +70,8 @@ export async function getCompleteness(
       ? students.filter((s) => enrolled.has(`${s.id}::${subject.id}`))
       : students;
 
-    const missingStudents = takers.filter((s) => !entered.has(`${s.id}::${subject.id}`));
+    const missingStudents = takers.filter((s) =>
+      !isMarkComplete(entered.get(`${s.id}::${subject.id}`), subject.fullPracticalMarks));
     missingCount += missingStudents.length;
     if (missingStudents.length === 0 && takers.length > 0) subjectsComplete++;
 
@@ -94,7 +97,7 @@ export async function getCompleteness(
 /** Is this teacher the class teacher of this section? (W1a) */
 export async function isClassTeacherOf(teacherId: string, sectionId: string): Promise<boolean> {
   const assignment = await prisma.teacherAssignment.findFirst({
-    where: { teacherId, sectionId, isClassTeacher: true },
+    where: { teacherId, sectionId, isClassTeacher: true, ...activeTeacherAssignment() },
     select: { id: true },
   });
   return assignment !== null;

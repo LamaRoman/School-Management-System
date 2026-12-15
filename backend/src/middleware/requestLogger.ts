@@ -1,5 +1,6 @@
 import pinoHttp from "pino-http";
 import logger from "../utils/logger";
+import { requestLogPath } from "../utils/requestLogPath";
 
 const requestLogger = pinoHttp({
   logger,
@@ -11,17 +12,17 @@ const requestLogger = pinoHttp({
     if (res.statusCode && res.statusCode >= 400) return "warn";
     return "info";
   },
-  customSuccessMessage(_req, res) {
-    return `${res.statusCode} ${(res as any).req?.method} ${(res as any).req?.url}`;
+  customSuccessMessage(req, res) {
+    return `${res.statusCode} ${req.method} ${requestLogPath(req.url)}`;
   },
-  customErrorMessage(_req, res) {
-    return `${res.statusCode} ${(res as any).req?.method} ${(res as any).req?.url}`;
+  customErrorMessage(req, res) {
+    return `${res.statusCode} ${req.method} ${requestLogPath(req.url)}`;
   },
   serializers: {
     req(req) {
       return {
         method: req.method,
-        url: req.url,
+        url: requestLogPath(req.url),
         remoteAddress: req.remoteAddress,
       };
     },

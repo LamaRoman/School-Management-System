@@ -1,4 +1,4 @@
-/** Results publishing and staff report access. */
+/** Marks readiness and staff report access. */
 
 import request from "supertest";
 import {
@@ -40,10 +40,6 @@ const termReport = (token: string, sid = studentId, eid = firstTermId) =>
 
 const finalReport = (token: string) =>
   request(app).get(`/reports/final/${studentId}/${yearId}`).set("Authorization", authHeader(token));
-
-async function publishFirstTerm() {
-  await setStatus({ examTypeId: firstTermId, all: true, notify: false }, "publish", adminToken).expect(200);
-}
 
 async function resetStatuses() {
   await prisma.examResultStatus.deleteMany({});
@@ -159,45 +155,14 @@ describe("staff report previews", () => {
     // section — S7 scopes teacher report access to assigned sections, so this
     // is a 403 regardless of publish state.
     await termReport(otherTeacherToken).expect(403);
+    await request(app).get(`/result-status/section/${sectionId}/${firstTermId}`)
+      .set("Authorization", authHeader(otherTeacherToken)).expect(403);
   });
 
 });
 
-describe("publishing and unpublishing", () => {
-  it("publishes one section without publishing another", async () => {
-    const classmateInB = await createTestStudent(otherSectionId, { name: "Chetan B", rollNo: 1 });
-    await prisma.mark.create({
-      data: { studentId: classmateInB.id, subjectId: mathsId, examTypeId: firstTermId, academicYearId: yearId, theoryMarks: 70 },
-    });
-
-    await setStatus(
-      { examTypeId: firstTermId, sectionIds: [sectionId], notify: false },
-      "publish",
-      adminToken
-    ).expect(200);
-
-    const published = await prisma.examResultStatus.findUniqueOrThrow({
-      where: { examTypeId_sectionId: { examTypeId: firstTermId, sectionId } },
-    });
-    expect(published.status).toBe("PUBLISHED");
-
-    const other = await prisma.examResultStatus.findUnique({
-      where: { examTypeId_sectionId: { examTypeId: firstTermId, sectionId: otherSectionId } },
-    });
-    expect(other).toBeNull();
-
-    await prisma.student.delete({ where: { id: classmateInB.id } });
-  });
-
-  it("returns to READY when an admin unpublishes", async () => {
-    await publishFirstTerm();
-    await setStatus({ examTypeId: firstTermId, sectionIds: [sectionId] }, "unpublish", adminToken).expect(200);
-
-    const row = await prisma.examResultStatus.findUniqueOrThrow({
-      where: { examTypeId_sectionId: { examTypeId: firstTermId, sectionId } },
-    });
-    expect(row.status).toBe("READY");
-  });
+it("has no admin publication endpoint", async () => {
+  await setStatus({ examTypeId: firstTermId, all: true }, "publish", adminToken).expect(404);
 });
 
 it("gives staff the annual report using the grade's weighted terms", async () => {
@@ -246,13 +211,14 @@ describe("who may mark a section's results complete (W1a)", () => {
     await setStatus({ sectionId, examTypeId: firstTermId }, "ready", otherTeacherToken).expect(403);
   });
 
-  it("refuses to publish as a teacher — that is the admin's act (W1d)", async () => {
-    await setStatus({ examTypeId: firstTermId, all: true }, "publish", classTeacherToken).expect(403);
-  });
-
-  it("will not re-open results that are already published", async () => {
-    await publishFirstTerm();
-    await setStatus({ sectionId, examTypeId: firstTermId }, "reopen", classTeacherToken).expect(400);
+  it("lets the class teacher reopen marks from a historical publication", async () => {
+    const key = { examTypeId: firstTermId, sectionId };
+    await prisma.examResultStatus.create({ data: { ...key, status: "PUBLISHED" } });
+    await setStatus(key, "ready", classTeacherToken).expect(200);
+    await setStatus(key, "reopen", classTeacherToken).expect(200);
+    const row = await prisma.examResultStatus.findUniqueOrThrow({ where: { examTypeId_sectionId: key } });
+    expect(row.status).toBe("PUBLISHED");
+    expect(row.markedReadyAt).toBeNull();
   });
 });
 
@@ -307,7 +273,7 @@ describe("the soft gate names what is missing (W1b)", () => {
   });
 });
 
-describe("admin overview (W1c) and the publish notice (W1f)", () => {
+describe("admin marks readiness overview", () => {
   it("shows every section's state for one exam in a single call", async () => {
     await setStatus({ sectionId, examTypeId: firstTermId }, "ready", classTeacherToken).expect(200);
 
@@ -327,36 +293,16 @@ describe("admin overview (W1c) and the publish notice (W1f)", () => {
     expect(b.entryStarted).toBe(false);
   });
 
-  it("writes a notice when publishing, and skips it when asked not to", async () => {
-    await setStatus({ examTypeId: firstTermId, all: true }, "publish", adminToken).expect(200);
-
-    const notice = await prisma.notice.findFirstOrThrow({
-      where: { type: "EXAM", title: { contains: "First Terminal" } },
-    });
-    expect(notice.title).toBe("First Terminal results published");
-    expect(notice.isPublished).toBe(true);
-
-    await prisma.notice.deleteMany({});
-    await resetStatuses();
-
-    await setStatus({ examTypeId: firstTermId, all: true, notify: false }, "publish", adminToken).expect(200);
-    expect(await prisma.notice.count()).toBe(0);
-  });
-
-  it("refuses to publish sections from another academic year", async () => {
+  it("checks the section and exam belong to the same academic year", async () => {
     const otherYear = await createTestAcademicYear(
       (await prisma.school.findFirstOrThrow({ where: { code: "PUB" } })).id,
       { yearBS: "2082", isActive: false }
     );
     const otherGrade = await createTestGrade(otherYear.id, { name: "Grade I", displayOrder: 1 });
-    const foreignSection = await createTestSection(otherGrade.id, { name: "A" });
+    const otherYearSection = await createTestSection(otherGrade.id, { name: "A" });
 
-    await setStatus(
-      { examTypeId: firstTermId, sectionIds: [foreignSection.id], notify: false },
-      "publish",
-      adminToken
-    ).expect(404);
-
+    await request(app).get(`/result-status/section/${otherYearSection.id}/${firstTermId}`)
+      .set("Authorization", authHeader(adminToken)).expect(404);
     await prisma.academicYear.delete({ where: { id: otherYear.id } });
   });
 });

@@ -47,6 +47,7 @@ router.put("/", authenticate, authorize("ADMIN"), async (req, res) => {
     showGrade: z.boolean().optional(),
     showGpa: z.boolean().optional(),
     showAttendance: z.boolean().optional(),
+    showAnnualAttendance: z.boolean().optional(),
     showRemarks: z.boolean().optional(),
     showPromotion: z.boolean().optional(),
     showNepaliName: z.boolean().optional(),

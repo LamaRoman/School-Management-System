@@ -35,20 +35,23 @@ it("an absent subject's row says Ab, not E / 0.8, and the GPA is blank", () => {
   expect(row).not.toContain(">0.8<");
   expect(rowOf(html, "English")).toContain(">2.8<");
   expect(summaryCell(html, "Grade Points Average")).toBe("—");
+  expect(html).not.toContain("GPA pending until required marks are entered");
 });
 
-it("a not-yet-entered subject prints — and also blanks the GPA", () => {
-  const html = buildReportCardHtml(card([
+it.each([true, false])("a missing mark blanks the GPA and explains why (term report: %p)", (isTermReport) => {
+  const html = buildReportCardHtml({ ...card([
     subject("Nepali", "E", 0.8, { notEntered: true }),
     subject("English", "B", 2.8),
-  ], 1.8), "color");
+  ], 1.8), isTermReport }, "color");
   expect(rowOf(html, "Nepali")).not.toContain(">Ab<");
   expect(summaryCell(html, "Grade Points Average")).toBe("—");
+  expect(html).toContain("GPA pending until required marks are entered");
 });
 
 it("a complete card prints its GPA, even with an E — there is no pass / fail", () => {
   const html = buildReportCardHtml(card([subject("English", "E", 0.8), subject("Nepali", "B", 2.8)], 1.8), "color");
   expect(summaryCell(html, "Grade Points Average")).toBe("1.8");
+  expect(html).not.toContain("GPA pending until required marks are entered");
   expect(html).not.toContain(">Result<");
   for (const gone of ["Pass", "Fail", "Incomplete", "Rank", "Pass Marks"]) expect(html).not.toContain(gone);
 });

@@ -1,5 +1,6 @@
 "use client";
-import { useState, useEffect } from "react";
+import { useState } from "react";
+import useSWR from "swr";
 import { api } from "@/lib/api";
 import toast from "react-hot-toast";
 import { Plus, Trash2, Edit2, X, ChevronLeft, ChevronRight, Download, Loader2 } from "lucide-react";
@@ -44,32 +45,16 @@ export default function MasterCalendarPage() {
   const confirm = useConfirm();
   const today = getTodayBSParts();
 
-  const [events, setEvents] = useState<MasterEvent[]>([]);
-  const [loading, setLoading] = useState(true);
   const [importing, setImporting] = useState(false);
+  const [saving, setSaving] = useState(false);
   const [viewYear, setViewYear] = useState(today.year);
   const [viewMonth, setViewMonth] = useState(today.month);
+  const { data: events = [], isLoading: loading, error: loadError, mutate: fetchEvents } =
+    useSWR<MasterEvent[]>(`/master-calendar?year=${viewYear}`);
 
   const [showForm, setShowForm] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [form, setForm] = useState({ title: "", description: "", date: "", type: "HOLIDAY" });
-
-  const fetchEvents = async (year: number) => {
-    try {
-      const data = await api.get<MasterEvent[]>(`/master-calendar?year=${year}`);
-      setEvents(data);
-    } catch (err: any) {
-      toast.error(err.message);
-    }
-  };
-
-  useEffect(() => {
-    (async () => {
-      setLoading(true);
-      await fetchEvents(viewYear);
-      setLoading(false);
-    })();
-  }, [viewYear]);
 
   const resetForm = () => {
     setForm({ title: "", description: "", date: "", type: "HOLIDAY" });
@@ -90,14 +75,16 @@ export default function MasterCalendarPage() {
   };
 
   const handleSubmit = async () => {
+    if (saving) return;
     if (!form.title.trim() || !form.date) {
       toast.error("Title and date are required");
       return;
     }
+    setSaving(true);
     try {
       const payload = {
         title: form.title.trim(),
-        description: form.description.trim() || undefined,
+        description: form.description.trim() || "",
         date: form.date,
         type: form.type,
       };
@@ -109,9 +96,11 @@ export default function MasterCalendarPage() {
         toast.success("Event added");
       }
       resetForm();
-      await fetchEvents(viewYear);
+      void fetchEvents();
     } catch (err: any) {
       toast.error(err.message);
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -120,7 +109,7 @@ export default function MasterCalendarPage() {
     try {
       await api.delete(`/master-calendar/${id}`);
       toast.success("Event deleted");
-      await fetchEvents(viewYear);
+      void fetchEvents();
     } catch (err: any) {
       toast.error(err.message);
     }
@@ -136,7 +125,7 @@ export default function MasterCalendarPage() {
     try {
       const res = await api.post<{ fetched: number; imported: number; skipped: number }>("/master-calendar/import", { year: viewYear });
       toast.success(`Imported ${res.imported} holiday${res.imported !== 1 ? "s" : ""} for ${viewYear}${res.skipped ? ` · ${res.skipped} already present` : ""}`);
-      await fetchEvents(viewYear);
+      void fetchEvents();
     } catch (err: any) {
       toast.error(err.message);
     } finally {
@@ -162,15 +151,19 @@ export default function MasterCalendarPage() {
     .sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
 
   if (loading) return <div className="card p-8 text-center text-gray-400">Loading...</div>;
+  if (loadError) return <div className="card p-6 text-center" role="alert">
+    <p>Could not load the master calendar.</p>
+    <button type="button" onClick={() => void fetchEvents()} className="btn-outline mt-3">Retry</button>
+  </div>;
 
   return (
     <div>
-      <div className="flex items-center justify-between mb-6">
+      <div className="flex flex-wrap items-center justify-between gap-3 mb-6">
         <div>
           <h1 className="text-2xl font-display font-bold text-primary">Master Calendar</h1>
           <p className="text-sm text-gray-500 mt-1">National holidays &amp; events every school inherits (read-only for them).</p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <button onClick={handleImport} disabled={importing} className="btn-outline text-xs disabled:opacity-60">
             {importing ? <Loader2 size={14} className="animate-spin" /> : <Download size={14} />}
             {importing ? "Importing..." : `Import ${viewYear} Holidays`}
@@ -185,8 +178,9 @@ export default function MasterCalendarPage() {
         <div className="card p-5 mb-6">
           <div className="flex items-center justify-between mb-4">
             <h2 className="font-semibold text-primary">{editingId ? "Edit Event" : "New Event"}</h2>
-            <button onClick={resetForm} className="text-gray-400 hover:text-gray-600"><X size={16} /></button>
+            <button aria-label="Close event form" disabled={saving} onClick={resetForm} className="text-gray-400 hover:text-gray-600"><X size={16} /></button>
           </div>
+          <p className="mb-3 text-sm text-gray-600">This event appears on every school’s calendar.</p>
           <div className="space-y-3">
             <div>
               <label className="label">Title *</label>
@@ -208,8 +202,8 @@ export default function MasterCalendarPage() {
                 </select>
               </div>
               <div className="flex items-end sm:justify-end">
-                <button onClick={handleSubmit} className="btn-primary text-sm">
-                  {editingId ? "Update Event" : "Add Event"}
+                <button onClick={handleSubmit} disabled={saving} className="btn-primary text-sm">
+                  {saving ? "Saving…" : editingId ? "Update Event" : "Add Event"}
                 </button>
               </div>
             </div>

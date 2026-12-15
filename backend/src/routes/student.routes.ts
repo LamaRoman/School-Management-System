@@ -276,7 +276,9 @@ router.put("/:id/optional-subjects", authenticate, authorize("ADMIN"), async (re
   // Replace wholesale inside a transaction — a partial write would leave the student
   // enrolled in some electives and not others with no way to tell which.
   await prisma.$transaction([
-    prisma.studentOptionalSubject.deleteMany({ where: { studentId: student.id } }),
+    prisma.studentOptionalSubject.deleteMany({
+      where: { studentId: student.id, subject: { gradeId: student.section.gradeId } },
+    }),
     prisma.studentOptionalSubject.createMany({
       data: subjectIds.map((subjectId) => ({ studentId: student.id, subjectId })),
       skipDuplicates: true,

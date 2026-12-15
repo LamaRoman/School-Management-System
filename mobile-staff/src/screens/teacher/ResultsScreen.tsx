@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { View, Text, StyleSheet, ScrollView, TouchableOpacity, RefreshControl, Alert } from 'react-native';
 import { api, getErrorMessage } from '../../api/client';
-import { Button, Card, EmptyState, ErrorState, LoadingScreen } from '../../components/ui';
+import { Button, Card, EmptyState, ErrorState, Input, LoadingScreen } from '../../components/ui';
 import { Colors, Spacing, Radius, FontSize, FontWeight } from '../../theme';
 import {
   ResultStatus, SubjectRow, statusInfo, availableAction, missingLine, progressFraction,
@@ -12,10 +12,61 @@ import {
 
 interface ClassSection { assignmentId: string; sectionId: string; sectionName: string; gradeName: string; academicYearId: string }
 interface ExamType { id: string; name: string }
+interface AttendanceDates { startDate: string; endDate: string }
+interface AttendancePeriod extends AttendanceDates { savedAt: string }
 interface StatusData {
+  attendance: AttendancePeriod | null;
+  suggestedAttendance: AttendanceDates | null;
   status: ResultStatus;
   markedReadyBy: string | null;
   completeness: { totalStudents: number; totalSubjects: number; subjectsComplete: number; missingCount: number; bySubject: SubjectRow[] };
+}
+
+function ReportCardAttendance({ sectionId, examTypeId, saved, suggested }: {
+  sectionId: string; examTypeId: string; saved: AttendancePeriod | null; suggested: AttendanceDates | null;
+}) {
+  const [snapshot, setSnapshot] = useState(saved);
+  const [startDate, setStartDate] = useState(suggested?.startDate ?? '');
+  const [endDate, setEndDate] = useState(suggested?.endDate ?? '');
+  const [saving, setSaving] = useState(false);
+
+  const save = async () => {
+    setSaving(true);
+    try {
+      const result = await api.post<AttendancePeriod & { studentCount: number }>('/result-status/attendance', {
+        sectionId, examTypeId, ...(snapshot ? {} : { startDate: startDate.trim(), endDate: endDate.trim() }),
+      });
+      setSnapshot(result);
+      Alert.alert('Attendance saved', `Saved report-card attendance for ${result.studentCount} students.`);
+    } catch (err) {
+      Alert.alert('Could not save attendance', getErrorMessage(err));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <Card style={styles.card}>
+      <Text style={styles.statusTitle}>Report-card attendance</Text>
+      {snapshot ? (
+        <Text style={styles.statusDetail}>Saved period {snapshot.startDate} to {snapshot.endDate}. Updating recalculates attendance for these dates.</Text>
+      ) : (
+        <>
+          <Text style={styles.statusDetail}>
+            {suggested ? 'Check the suggested dates from the attendance register and adjust them if needed.' : 'Enter this terminal’s first and last attendance dates.'}
+          </Text>
+          <Input label="Start date (BS)" placeholder="YYYY/MM/DD" value={startDate} onChangeText={setStartDate} editable={!saving} />
+          <Input label="End date (BS)" placeholder="YYYY/MM/DD" value={endDate} onChangeText={setEndDate} editable={!saving} />
+        </>
+      )}
+      <Button
+        title={snapshot ? 'Update saved attendance' : 'Save attendance'}
+        onPress={save}
+        loading={saving}
+        disabled={!snapshot && (!startDate.trim() || !endDate.trim() || startDate.trim() > endDate.trim())}
+      />
+    </Card>
+  );
 }
 
 const TONE: Record<string, string> = { muted: Colors.textMuted, info: Colors.primary, success: Colors.success };
@@ -27,7 +78,7 @@ export default function ResultsScreen() {
   const [examId, setExamId] = useState('');
   const [initLoading, setInitLoading] = useState(true);
   const [initError, setInitError] = useState<string | null>(null);
-  const [status, setStatus] = useState<StatusData | null>(null);
+  const [status, setStatus] = useState<(StatusData & { selection: string }) | null>(null);
   const [statusLoading, setStatusLoading] = useState(false);
   const [statusError, setStatusError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -65,7 +116,7 @@ export default function ResultsScreen() {
     setStatus(null);
     try {
       const data = await api.get<StatusData>(`/result-status/section/${sectionId}/${examId}`);
-      if (mine === requestId.current) setStatus(data);
+      if (mine === requestId.current) setStatus({ ...data, selection: `${sectionId}/${examId}` });
     } catch (err) {
       if (mine === requestId.current) setStatusError(getErrorMessage(err));
     } finally {
@@ -90,7 +141,8 @@ export default function ResultsScreen() {
   if (initError) return <ErrorState message={initError} onRetry={init} />;
   if (sections.length === 0) return <EmptyState icon="📋" message="You are not a class teacher of any section." />;
 
-  const c = status?.completeness;
+  const currentStatus = status?.selection === `${sectionId}/${examId}` ? status : null;
+  const c = currentStatus?.completeness;
   const info = status ? statusInfo(status.status, status.markedReadyBy) : null;
   const action = status ? availableAction(status.status) : null;
 
@@ -123,8 +175,9 @@ export default function ResultsScreen() {
       {statusLoading && <Text style={styles.muted}>Loading…</Text>}
       {statusError && <ErrorState message={statusError} onRetry={loadStatus} />}
 
-      {status && c && info && (
+      {currentStatus && c && info && (
         <>
+          <ReportCardAttendance key={currentStatus.selection} sectionId={sectionId} examTypeId={examId} saved={currentStatus.attendance} suggested={currentStatus.suggestedAttendance} />
           <Card style={styles.card}>
             <Text style={[styles.statusTitle, { color: TONE[info.tone] }]}>{info.title}</Text>
             <Text style={styles.statusDetail}>{info.detail}</Text>
@@ -145,7 +198,7 @@ export default function ResultsScreen() {
                 backgroundColor: c.subjectsComplete === c.totalSubjects ? Colors.success : Colors.warning,
               }]} />
             </View>
-            {c.missingCount > 0 && status.status === 'DRAFT' && (
+            {c.missingCount > 0 && currentStatus.status === 'DRAFT' && (
               <Text style={styles.hint}>You can still mark this complete — some gaps are legitimate, like a student who joined after the exam.</Text>
             )}
             {c.bySubject.map(s => {

@@ -177,7 +177,10 @@ const updateSchoolSchema = z.object({
   email: z.string().email().or(z.literal("")).optional(),
   estdYear: z.string().optional(),
   motto: z.string().optional(),
-  code: z.string().min(2).max(6).toUpperCase().optional(),
+  code: z.preprocess(
+    (value) => typeof value === "string" && !value.trim() ? undefined : value,
+    z.string().trim().min(2).max(6).toUpperCase().optional(),
+  ),
   isActive: z.never().optional(),
   websiteUrl: z.string().url().or(z.literal("")).optional(),
   websiteRevalidateSecret: z.string().or(z.literal("")).optional(),
@@ -211,7 +214,7 @@ router.put("/schools/:id", async (req, res) => {
     },
   });
 
-  if ("websiteUrl" in data) invalidatePublicOriginsCache();
+  if ("websiteUrl" in data || data.code !== undefined) invalidatePublicOriginsCache();
 
   res.json({ data: sanitizeSchool(school) });
 });

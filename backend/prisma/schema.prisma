@@ -160,6 +160,7 @@ model AcademicYear {
   feePayments        FeePayment[]
   homeworks      Homework[]
   admissions     Admission[]
+  studentPlacements StudentYearPlacement[]
 
   @@unique([yearBS, schoolId])
   @@map("academic_years")
@@ -204,6 +205,7 @@ model Section {
   teachers TeacherAssignment[]
   homeworks      Homework[]
   resultStatuses ExamResultStatus[]
+  historicalPlacements StudentYearPlacement[]
 
   @@unique([name, gradeId])
   @@map("sections")
@@ -286,22 +288,22 @@ model ExamType {
   @@map("exam_types")
 }
 
-// ─── EXAM RESULT STATUS (publish workflow) ──────────────
+// ─── EXAM RESULT STATUS ─────────────────────────────────
 
-// One row per (exam type × section) — the unit a class teacher owns and an
-// admin publishes. No row means DRAFT: results for a section nobody has
-// touched yet are pending, which is the safe default.
+// Marks readiness and the saved attendance period for one exam and section.
+// Legacy publication fields retain the history of previously released exams.
 model ExamResultStatus {
   id              String       @id @default(cuid())
   examTypeId      String       @map("exam_type_id")
   sectionId       String       @map("section_id")
   status          ResultStatus @default(DRAFT)
-  // Who said entry was done, and who released it. Two different people and
-  // two different acts (W1a vs W1d), so two pairs of columns.
   markedReadyById String?      @map("marked_ready_by_id")
   markedReadyAt   DateTime?    @map("marked_ready_at")
   publishedById   String?      @map("published_by_id")
   publishedAt     DateTime?    @map("published_at")
+  attendanceStartDate String?  @map("attendance_start_date")
+  attendanceEndDate   String?  @map("attendance_end_date")
+  attendanceSavedAt   DateTime? @map("attendance_saved_at")
   createdAt       DateTime     @default(now()) @map("created_at")
   updatedAt       DateTime     @updatedAt @default(now()) @map("updated_at")
 
@@ -311,26 +313,20 @@ model ExamResultStatus {
   publishedBy   User?    @relation(fields: [publishedById], references: [id], onDelete: SetNull)
 
   @@unique([examTypeId, sectionId])
-  // The portals ask "is this one section's exam published?" on every report
-  // load; the admin overview asks for every section of one exam type.
   @@index([sectionId])
   @@map("exam_result_statuses")
 }
 
-// A student's attendance as it stood when an exam's results were published, so a
-// reprinted report card shows the same numbers it was released with. Written by
-// result-status /publish (services/examAttendance.service.ts). presentDays/totalDays
-// are that term's days only — the cumulative count minus the previous exam's — and
-// cumulative* is the year to date at publish, which the next exam subtracts and the
-// annual card prints.
+// Saved report-card attendance. presentDays/totalDays cover the selected terminal.
+// Cumulative counts are retained on historical rows.
 model ExamAttendance {
   id                String   @id @default(cuid())
   studentId         String   @map("student_id")
   examTypeId        String   @map("exam_type_id")
   presentDays       Int      @map("present_days")
   totalDays         Int      @map("total_days")
-  cumulativePresent Int      @map("cumulative_present")
-  cumulativeTotal   Int      @map("cumulative_total")
+  cumulativePresent Int?     @map("cumulative_present")
+  cumulativeTotal   Int?     @map("cumulative_total")
   frozenAt          DateTime @default(now()) @map("frozen_at")
 
   student  Student  @relation(fields: [studentId], references: [id], onDelete: Cascade)
@@ -386,6 +382,7 @@ model Student {
   attendances      Attendance[]
   dailyAttendances DailyAttendance[]
   examAttendances  ExamAttendance[]
+  historicalPlacements StudentYearPlacement[]
   user             User?
   observationResults ObservationResult[]
   seatAllocations SeatAllocation[]
@@ -402,6 +399,22 @@ model Student {
   // sequential-scans instead.
   @@index([sectionId, isActive])
   @@map("students")
+}
+
+// The class and roll number a student had before moving to another academic year.
+model StudentYearPlacement {
+  studentId      String @map("student_id")
+  academicYearId String @map("academic_year_id")
+  sectionId      String @map("section_id")
+  rollNo         Int?   @map("roll_no")
+
+  student      Student      @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  academicYear AcademicYear @relation(fields: [academicYearId], references: [id], onDelete: Cascade)
+  section      Section      @relation(fields: [sectionId], references: [id], onDelete: Cascade)
+
+  @@id([studentId, academicYearId])
+  @@index([sectionId])
+  @@map("student_year_placements")
 }
 
 // ─── TEACHER ────────────────────────────────────────────
@@ -587,6 +600,7 @@ model ReportCardSettings {
   showGrade         Boolean @default(true) @map("show_grade")
   showGpa           Boolean @default(true) @map("show_gpa")
   showAttendance    Boolean @default(true) @map("show_attendance")
+  showAnnualAttendance Boolean @default(true) @map("show_annual_attendance")
   showRemarks       Boolean @default(true) @map("show_remarks")
   showPromotion     Boolean @default(true) @map("show_promotion")
   showNepaliName    Boolean @default(false) @map("show_nepali_name")

@@ -27,6 +27,7 @@ export interface SubjectResult {
   gpa: number | null;
   isAbsent?: boolean;
   notEntered?: boolean;
+  notTaken?: boolean;
 }
 export interface GradeSheetRow {
   studentId: string;
@@ -75,6 +76,7 @@ export function totalCell(row: GradeSheetRow, data: SheetData): number | string 
 
 /** "Ab" and "—" are deliberately strings; everything else stays a number. */
 function subjectCell(s: SubjectResult, isFinal: boolean): number | string {
+  if (s.notTaken) return "—";
   if (s.isAbsent) return "Ab";
   if (s.notEntered) return "—";
   const value = isFinal ? s.weightedPercentage : s.obtained;

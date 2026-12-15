@@ -140,7 +140,7 @@ router.post("/bulk", authenticate, authorize("ADMIN", "TEACHER"), async (req, re
           examTypeId,
           academicYearId,
           theoryMarks: m.isAbsent ? null : m.theoryMarks,
-          practicalMarks: m.isAbsent ? null : m.practicalMarks,
+          practicalMarks: m.isAbsent ? null : (m.practicalMarks ?? (subject.fullPracticalMarks > 0 ? null : 0)),
           isAbsent: m.isAbsent,
         },
       }));

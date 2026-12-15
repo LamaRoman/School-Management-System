@@ -137,15 +137,19 @@ export default function BSDatePicker({
           {label} {required && "*"}
         </label>
       )}
-      <div
-        className={`input flex items-center gap-2 cursor-pointer ${disabled ? "opacity-50 cursor-not-allowed" : ""}`}
-        onClick={() => !disabled && setOpen(!open)}
+      <button
+        type="button"
+        className={`input flex w-full items-center gap-2 text-left ${disabled ? "opacity-50 cursor-not-allowed" : "cursor-pointer"}`}
+        disabled={disabled}
+        aria-label={`${label ?? "Choose BS date"}${value ? `, ${value}` : ""}`}
+        aria-expanded={open && !disabled}
+        onClick={() => setOpen(!open)}
       >
         <Calendar size={16} className="text-gray-400 shrink-0" />
         <span className={value ? "text-gray-800" : "text-gray-400"}>
           {value || placeholder}
         </span>
-      </div>
+      </button>
 
       {open && !disabled && (
         <div className="absolute z-50 mt-1 bg-white rounded-lg shadow-xl border border-gray-200 p-3 w-[300px] max-w-[calc(100vw-2rem)]">

@@ -1,10 +1,7 @@
 /**
  * Grading system, matching the school's own printed grade sheets.
  *
- * This is the source of truth for all grade/GPA calculations on the server.
- * One deliberate duplicate exists — frontend/src/lib/gradingScale.ts, which
- * renders the scale in the student, teacher and admin pages. Change both
- * together or the web UI and the PDFs will disagree.
+ * This scale is shared by grade calculations, PDFs and the Admin reference table.
  */
 
 export interface GradeResult {
@@ -55,7 +52,8 @@ export const GRADING_SCALE: GradingScaleEntry[] = [
 export function getGradeFromPercentage(percentage: number): GradeResult {
   const clamped = Math.max(0, Math.min(100, percentage));
   for (const entry of GRADING_SCALE) {
-    if (clamped >= entry.min) {
+    // Weighted sums can put an exact boundary a few floating-point units below it.
+    if (clamped + 1e-10 >= entry.min) {
       return { grade: entry.grade, gpa: entry.gpa, description: entry.description };
     }
   }
@@ -103,4 +101,84 @@ export function calculateOverallGpaWeighted(
   if (totalCreditHours === 0) return null;
   const weightedSum = graded.reduce((acc, s) => acc + s.gpa * s.creditHour, 0);
   return parseFloat((weightedSum / totalCreditHours).toFixed(2));
+}
+
+interface GradingSubject {
+  id: string;
+  name: string;
+  fullTheoryMarks: number;
+  fullPracticalMarks: number;
+  creditHour: number;
+  isOptional: boolean;
+}
+
+interface SubjectMark {
+  subjectId: string;
+  examTypeId: string;
+  theoryMarks: number | null;
+  practicalMarks: number | null;
+  isAbsent: boolean;
+}
+
+export function isMarkComplete(
+  mark: Pick<SubjectMark, "isAbsent" | "theoryMarks" | "practicalMarks"> | undefined,
+  fullPracticalMarks: number,
+): boolean {
+  return !!mark && (mark.isAbsent || (mark.theoryMarks != null && (fullPracticalMarks === 0 || mark.practicalMarks != null)));
+}
+
+/** Assemble an annual result for the individual report and the class grade sheet. */
+export function calculateAnnualResult(
+  subjects: GradingSubject[],
+  marks: SubjectMark[],
+  policies: { examTypeId: string; weightagePercent: number }[],
+  electives: ReadonlySet<string>,
+) {
+  const terms = policies.filter((policy) => policy.weightagePercent > 0);
+  const marksByExamAndSubject = new Map(marks.map((mark) => [`${mark.examTypeId}/${mark.subjectId}`, mark]));
+  const results = subjects
+    .filter((subject) => !subject.isOptional || electives.has(subject.id))
+    .map((subject) => {
+      const hasPractical = subject.fullPracticalMarks > 0;
+      const fullMarks = subject.fullTheoryMarks + subject.fullPracticalMarks;
+      const termMarks = terms.map((term) => ({
+        weightage: term.weightagePercent,
+        mark: marksByExamAndSubject.get(`${term.examTypeId}/${subject.id}`),
+      }));
+      const notEntered = !terms.length || termMarks.some(({ mark }) => !isMarkComplete(mark, subject.fullPracticalMarks));
+      const isAbsent = !notEntered && termMarks.every(({ mark }) => mark?.isAbsent);
+
+      const weighted = (fullMarks: number, getMarks: (mark: SubjectMark) => number) =>
+        calculateWeightedPercentage(termMarks.map(({ mark, weightage }) => ({
+          obtained: mark && !mark.isAbsent ? getMarks(mark) : 0,
+          fullMarks,
+          weightage,
+        })));
+
+      const percentage = notEntered ? null : weighted(fullMarks, (mark) =>
+        (mark.theoryMarks ?? 0) + (hasPractical ? mark.practicalMarks ?? 0 : 0));
+      const final = percentage === null ? null : getGradeFromPercentage(percentage);
+      return {
+        subjectId: subject.id,
+        subjectName: subject.name,
+        fullMarks,
+        creditHour: subject.creditHour,
+        weightedPercentage: percentage === null ? null : Number(percentage.toFixed(1)),
+        theoryGrade: notEntered ? "—" : getGradeFromPercentage(weighted(subject.fullTheoryMarks, (mark) => mark.theoryMarks ?? 0)).grade,
+        practicalGrade: !hasPractical ? null : notEntered ? "—" :
+          getGradeFromPercentage(weighted(subject.fullPracticalMarks, (mark) => mark.practicalMarks ?? 0)).grade,
+        finalGrade: final?.grade ?? "—",
+        gradePoint: final?.gpa ?? null,
+        isAbsent,
+        notEntered,
+      };
+    });
+
+  const incomplete = results.some((subject) => subject.notEntered || subject.isAbsent);
+  return {
+    subjects: results,
+    incomplete,
+    overallGpa: incomplete ? null :
+      calculateOverallGpaWeighted(results.map((subject) => ({ gpa: subject.gradePoint, creditHour: subject.creditHour }))),
+  };
 }

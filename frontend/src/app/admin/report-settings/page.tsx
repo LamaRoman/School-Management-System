@@ -11,6 +11,7 @@ interface SettingsData {
   showGrade: boolean;
   showGpa: boolean;
   showAttendance: boolean;
+  showAnnualAttendance: boolean;
   showRemarks: boolean;
   showPromotion: boolean;
   showNepaliName: boolean;
@@ -39,7 +40,7 @@ const settingsConfig = [
     group: "Bottom Section",
     description: "Choose which sections appear below the subject table",
     items: [
-      { key: "showAttendance", label: "Attendance", desc: "Show total days, present days, absent days" },
+      { key: "showAttendance", label: "Attendance", desc: "Show days present out of total recorded days" },
       { key: "showRemarks", label: "Comments / Remarks", desc: "Show class teacher comments (Final report only)" },
       { key: "showPromotion", label: "Promotion Status", desc: "Show 'Promoted to Class X' banner (Final report only)" },
     ],
@@ -267,6 +268,22 @@ export default function ReportCardSettingsPage() {
                   </div>
                 );
               })}
+              {group.group === "Bottom Section" && settings.showAttendance && (
+                <div className="px-3 py-2">
+                  <label htmlFor="annual-attendance-display" className="text-sm font-medium text-gray-800 block mb-1">
+                    Attendance on the annual report card
+                  </label>
+                  <select
+                    id="annual-attendance-display"
+                    className="input max-w-sm"
+                    value={settings.showAnnualAttendance ? "both" : "final"}
+                    onChange={() => handleToggle("showAnnualAttendance")}
+                  >
+                    <option value="both">Final Terminal and annual totals</option>
+                    <option value="final">Final Terminal only</option>
+                  </select>
+                </div>
+              )}
               {group.group === "School Header" && (
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-3 border-t border-gray-100">
                   <div>
