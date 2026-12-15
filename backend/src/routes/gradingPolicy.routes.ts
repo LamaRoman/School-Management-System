@@ -3,8 +3,13 @@ import { z } from "zod";
 import prisma from "../utils/prisma";
 import { authenticate, authorize, getSchoolId } from "../middleware/auth";
 import { verifyGrade, verifyExamTypesInYear } from "../utils/schoolScope";
+import { GRADING_SCALE } from "../services/grading.service";
 
 const router = Router();
+
+router.get("/scale", authenticate, (_req, res) => {
+  res.json({ data: GRADING_SCALE });
+});
 
 // GET /api/grading-policy?gradeId=xxx
 router.get("/", authenticate, async (req, res) => {

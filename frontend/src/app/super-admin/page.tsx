@@ -1,6 +1,6 @@
 "use client";
-import { useEffect, useState } from "react";
-import { api } from "@/lib/api";
+import Link from "next/link";
+import useSWR from "swr";
 import { School, Users, GraduationCap, Building } from "lucide-react";
 
 interface Stats {
@@ -11,22 +11,23 @@ interface Stats {
 }
 
 export default function SuperAdminDashboard() {
-  const [stats, setStats] = useState<Stats | null>(null);
-  const [loading, setLoading] = useState(true);
+  const { data: stats, error, isLoading, mutate } = useSWR<Stats>("/super-admin/stats");
 
-  useEffect(() => {
-    api.get<Stats>("/super-admin/stats").then(setStats).catch(console.error).finally(() => setLoading(false));
-  }, []);
-
-  if (loading) {
+  if (isLoading) {
     return <div className="animate-pulse text-gray-400 text-center py-20">Loading dashboard...</div>;
+  }
+  if (error || !stats) {
+    return <div role="alert" className="card p-6 text-center">
+      <p>Could not load dashboard totals.</p>
+      <button type="button" onClick={() => void mutate()} className="btn-outline mt-3">Retry</button>
+    </div>;
   }
 
   const cards = [
-    { label: "Total Schools", value: stats?.totalSchools ?? 0, icon: Building, color: "bg-blue-500" },
-    { label: "Active Schools", value: stats?.activeSchools ?? 0, icon: School, color: "bg-green-500" },
-    { label: "Total Users", value: stats?.totalUsers ?? 0, icon: Users, color: "bg-purple-500" },
-    { label: "Total Students", value: stats?.totalStudents ?? 0, icon: GraduationCap, color: "bg-amber-500" },
+    { label: "Total Schools", value: stats.totalSchools, icon: Building, color: "bg-blue-500", href: "/super-admin/schools" },
+    { label: "Active Schools", value: stats.activeSchools, icon: School, color: "bg-green-500", href: "/super-admin/schools?status=active" },
+    { label: "Total Users", value: stats.totalUsers, icon: Users, color: "bg-purple-500" },
+    { label: "Active Students", value: stats.totalStudents, icon: GraduationCap, color: "bg-amber-500" },
   ];
 
   return (
@@ -34,8 +35,8 @@ export default function SuperAdminDashboard() {
       <h1 className="text-2xl font-display font-bold text-gray-800 mb-6">Super Admin Dashboard</h1>
 
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        {cards.map((card) => (
-          <div key={card.label} className="bg-white rounded-xl shadow-sm border border-gray-100 p-5">
+        {cards.map((card) => {
+          const content = (
             <div className="flex items-center gap-4">
               <div className={`w-12 h-12 rounded-xl ${card.color} flex items-center justify-center`}>
                 <card.icon size={22} className="text-white" />
@@ -45,8 +46,11 @@ export default function SuperAdminDashboard() {
                 <p className="text-xs text-gray-500">{card.label}</p>
               </div>
             </div>
-          </div>
-        ))}
+          );
+          return card.href
+            ? <Link key={card.label} href={card.href} className="card block p-5 hover:shadow-md">{content}</Link>
+            : <div key={card.label} className="card p-5">{content}</div>;
+        })}
       </div>
     </div>
   );

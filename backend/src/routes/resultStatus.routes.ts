@@ -1,24 +1,12 @@
-/**
- * Results publish workflow (W1)
- *
- * Two deliberate human acts, by two different people:
- *   - the section's class teacher says marks entry is done  (READY, W1a)
- *   - an admin publishes the results                      (PUBLISHED, W1d)
- *
- * Neither is inferred from whether every mark row happens to exist. That
- * heuristic breaks on optional subjects and on students who transferred in
- * mid-year and legitimately have no earlier mark — see the soft gate in
- * resultStatus.service.ts.
- */
-
 import { Router } from "express";
 import { z } from "zod";
 import prisma from "../utils/prisma";
 import { authenticate, authorize, getSchoolId } from "../middleware/auth";
 import { AppError } from "../middleware/errorHandler";
-import { verifySection, verifyExamType, verifyAcademicYear, verifyGrade } from "../utils/schoolScope";
+import { verifySection, verifyExamType, verifyAcademicYear, verifyExamTypeInYear } from "../utils/schoolScope";
 import { getCompleteness, isClassTeacherOf } from "../services/resultStatus.service";
-import { freezeExamAttendance } from "../services/examAttendance.service";
+import { saveExamAttendance, suggestAttendancePeriod } from "../services/examAttendance.service";
+import { addDaysBS } from "../services/bsRange.service";
 
 const router = Router();
 
@@ -29,17 +17,31 @@ async function teacherIdOf(userId: string): Promise<string | null> {
 
 /**
  * A TEACHER may act on a section only if they are its class teacher. ADMIN is
- * allowed through as well: an admin can publish directly anyway, so blocking
- * them here would only create a dead end when a class teacher is away.
+ * allowed to manage marks readiness when a class teacher is away.
  */
-async function assertMayMarkReady(userId: string, role: string, sectionId: string): Promise<string | null> {
+async function assertMayMarkReady(userId: string, role: string, sectionId: string, action = "mark its results complete"): Promise<string | null> {
   if (role === "ADMIN") return null;
   const teacherId = await teacherIdOf(userId);
   if (!teacherId) throw new AppError("Teacher record not found", 403);
   if (!(await isClassTeacherOf(teacherId, sectionId))) {
-    throw new AppError("Only this section's class teacher can mark its results complete", 403);
+    throw new AppError(`Only this section's class teacher can ${action}`, 403);
   }
   return teacherId;
+}
+
+async function examForSection(sectionId: string, examTypeId: string, schoolId: string) {
+  const section = await verifySection(sectionId, schoolId);
+  const grade = await prisma.grade.findUniqueOrThrow({
+    where: { id: section.gradeId },
+    include: { academicYear: true },
+  });
+  const exam = await verifyExamTypeInYear(examTypeId, grade.academicYearId);
+  return { exam, year: grade.academicYear };
+}
+
+function readiness(row: { status: string; markedReadyAt: Date | null } | null) {
+  if (row?.status === "PUBLISHED") return row.markedReadyAt ? "READY" : "DRAFT";
+  return row?.status ?? "DRAFT";
 }
 
 // GET /api/result-status/section/:sectionId/:examTypeId
@@ -52,27 +54,31 @@ router.get(
   async (req, res) => {
     const schoolId = getSchoolId(req);
     const { sectionId, examTypeId } = req.params;
-    await verifySection(sectionId, schoolId);
-    await verifyExamType(examTypeId, schoolId);
+    const { exam, year } = await examForSection(sectionId, examTypeId, schoolId);
+    await assertMayMarkReady(req.user!.userId, req.user!.role, sectionId, "view its results status");
 
     const [row, completeness] = await Promise.all([
       prisma.examResultStatus.findUnique({
         where: { examTypeId_sectionId: { examTypeId, sectionId } },
         include: {
           markedReadyBy: { select: { name: true } },
-          publishedBy: { select: { email: true } },
         },
       }),
       getCompleteness(sectionId, examTypeId),
     ]);
 
+    const attendance = row?.attendanceStartDate && row.attendanceEndDate && row.attendanceSavedAt
+      ? { startDate: row.attendanceStartDate, endDate: row.attendanceEndDate, savedAt: row.attendanceSavedAt }
+      : null;
+    const suggestedAttendance = attendance ? null : await suggestAttendancePeriod(sectionId, exam, year.startDate, year.endDate);
+
     res.json({
       data: {
-        status: row?.status ?? "DRAFT",
+        status: readiness(row ?? null),
         markedReadyAt: row?.markedReadyAt ?? null,
         markedReadyBy: row?.markedReadyBy?.name ?? null,
-        publishedAt: row?.publishedAt ?? null,
-        publishedBy: row?.publishedBy?.email ?? null,
+        attendance,
+        suggestedAttendance,
         completeness,
       },
     });
@@ -143,7 +149,7 @@ router.get("/overview", authenticate, authorize("ADMIN"), async (req, res) => {
         sectionId: section.id,
         sectionName: section.name,
         studentCount: section._count.students,
-        status: row?.status ?? "DRAFT",
+        status: readiness(row ?? null),
         markedReadyBy: row?.markedReadyBy?.name ?? null,
         markedReadyAt: row?.markedReadyAt ?? null,
         publishedAt: row?.publishedAt ?? null,
@@ -163,8 +169,7 @@ router.post("/ready", authenticate, authorize("ADMIN", "TEACHER"), async (req, r
   });
   const { sectionId, examTypeId } = schema.parse(req.body);
   const schoolId = getSchoolId(req);
-  await verifySection(sectionId, schoolId);
-  await verifyExamType(examTypeId, schoolId);
+  await examForSection(sectionId, examTypeId, schoolId);
 
   const teacherId = await assertMayMarkReady(req.user!.userId, req.user!.role, sectionId);
 
@@ -172,13 +177,10 @@ router.post("/ready", authenticate, authorize("ADMIN", "TEACHER"), async (req, r
     where: { examTypeId_sectionId: { examTypeId, sectionId } },
     select: { status: true },
   });
-  if (existing?.status === "PUBLISHED") {
-    throw new AppError("These results are already published. Ask an admin to unpublish first.", 400);
-  }
 
-  const row = await prisma.examResultStatus.upsert({
+  await prisma.examResultStatus.upsert({
     where: { examTypeId_sectionId: { examTypeId, sectionId } },
-    update: { status: "READY", markedReadyById: teacherId, markedReadyAt: new Date() },
+    update: { status: existing?.status === "PUBLISHED" ? "PUBLISHED" : "READY", markedReadyById: teacherId, markedReadyAt: new Date() },
     create: {
       examTypeId,
       sectionId,
@@ -192,7 +194,7 @@ router.post("/ready", authenticate, authorize("ADMIN", "TEACHER"), async (req, r
   // list and chosen to proceed, and the admin publishing later should see the
   // same figure.
   const completeness = await getCompleteness(sectionId, examTypeId);
-  res.json({ data: { status: row.status, missingCount: completeness.missingCount } });
+  res.json({ data: { status: "READY", missingCount: completeness.missingCount } });
 });
 
 // POST /api/result-status/reopen — back to DRAFT while entry is still going
@@ -203,167 +205,82 @@ router.post("/reopen", authenticate, authorize("ADMIN", "TEACHER"), async (req, 
   });
   const { sectionId, examTypeId } = schema.parse(req.body);
   const schoolId = getSchoolId(req);
-  await verifySection(sectionId, schoolId);
-  await verifyExamType(examTypeId, schoolId);
+  await examForSection(sectionId, examTypeId, schoolId);
   await assertMayMarkReady(req.user!.userId, req.user!.role, sectionId);
 
   const existing = await prisma.examResultStatus.findUnique({
     where: { examTypeId_sectionId: { examTypeId, sectionId } },
     select: { status: true },
   });
-  if (existing?.status === "PUBLISHED") {
-    throw new AppError("These results are published. Ask an admin to unpublish first.", 400);
-  }
 
   await prisma.examResultStatus.upsert({
     where: { examTypeId_sectionId: { examTypeId, sectionId } },
-    update: { status: "DRAFT", markedReadyById: null, markedReadyAt: null },
+    update: { status: existing?.status === "PUBLISHED" ? "PUBLISHED" : "DRAFT", markedReadyById: null, markedReadyAt: null },
     create: { examTypeId, sectionId, status: "DRAFT" },
   });
 
   res.json({ data: { status: "DRAFT" } });
 });
 
-// POST /api/result-status/publish — admin publishes results (W1d)
-//
-// Three scopes, all through one endpoint: named sections, a whole grade, or
-// every section of the exam. A grade that is ready shouldn't have to wait on a
-// slower one.
-router.post("/publish", authenticate, authorize("ADMIN"), async (req, res) => {
-  const schema = z
-    .object({
-      examTypeId: z.string().min(1),
-      sectionIds: z.array(z.string().min(1)).min(1).max(200).optional(),
-      gradeId: z.string().min(1).optional(),
-      all: z.boolean().optional(),
-      notify: z.boolean().default(true),
-      publishDateBS: z.string().max(20).optional(),
-    })
-    .refine((v) => !!v.sectionIds || !!v.gradeId || v.all === true, {
-      message: "Specify sectionIds, gradeId, or all",
-    });
-
-  const body = schema.parse(req.body);
-  const schoolId = getSchoolId(req);
-  const examType = await verifyExamType(body.examTypeId, schoolId);
-
-  let sectionIds: string[];
-  let gradeIdForNotice: string | null = null;
-
-  if (body.sectionIds) {
-    // Publishing applies to sections in the exam's school and academic year.
-    const sections = await prisma.section.findMany({
-      where: {
-        id: { in: body.sectionIds },
-        grade: { academicYearId: examType.academicYearId, academicYear: { schoolId } },
-      },
-      select: { id: true },
-    });
-    if (sections.length !== new Set(body.sectionIds).size) {
-      throw new AppError("One or more sections do not belong to this exam's academic year", 404);
-    }
-    sectionIds = sections.map((s) => s.id);
-  } else if (body.gradeId) {
-    const grade = await verifyGrade(body.gradeId, schoolId);
-    if (grade.academicYearId !== examType.academicYearId) {
-      throw new AppError("Grade does not belong to this exam's academic year", 404);
-    }
-    gradeIdForNotice = grade.id;
-    sectionIds = (
-      await prisma.section.findMany({ where: { gradeId: grade.id }, select: { id: true } })
-    ).map((s) => s.id);
-  } else {
-    sectionIds = (
-      await prisma.section.findMany({
-        where: { grade: { academicYearId: examType.academicYearId } },
-        select: { id: true },
-      })
-    ).map((s) => s.id);
-  }
-
-  if (sectionIds.length === 0) throw new AppError("No sections to publish", 400);
-
-  const now = new Date();
-  await prisma.$transaction(async (tx) => {
-    // Sections already out keep the attendance they were released with; publishing
-    // another grade (or "all") later must not quietly change their cards.
-    const alreadyOut = new Set(
-      (
-        await tx.examResultStatus.findMany({
-          where: { examTypeId: body.examTypeId, sectionId: { in: sectionIds }, status: "PUBLISHED" },
-          select: { sectionId: true },
-        })
-      ).map((r) => r.sectionId)
-    );
-    for (const sectionId of sectionIds) {
-      await tx.examResultStatus.upsert({
-        where: { examTypeId_sectionId: { examTypeId: body.examTypeId, sectionId } },
-        update: { status: "PUBLISHED", publishedById: req.user!.userId, publishedAt: now },
-        create: {
-          examTypeId: body.examTypeId,
-          sectionId,
-          status: "PUBLISHED",
-          publishedById: req.user!.userId,
-          publishedAt: now,
-        },
-      });
-    }
-    // Freeze the report card's attendance as of this moment (examAttendance.service).
-    await freezeExamAttendance(tx, examType, sectionIds.filter((id) => !alreadyOut.has(id)));
-  }, { timeout: 30000 });
-
-  // W1f — Notice already has isPublished, targetAudience and gradeId; this
-  // wires it to the moment results actually go out instead of leaving the
-  // admin to remember to write one.
-  let noticeId: string | null = null;
-  if (body.notify) {
-    const notice = await prisma.notice.create({
-      data: {
-        title: `${examType.name} results published`,
-        content: `${examType.name} results are available in Report Cards.`,
-        type: "EXAM",
-        priority: "IMPORTANT",
-        targetAudience: "ALL",
-        gradeId: gradeIdForNotice,
-        publishDate: body.publishDateBS ?? "",
-        createdById: req.user!.userId,
-      },
-    });
-    noticeId = notice.id;
-  }
-
-  res.json({ data: { published: sectionIds.length, noticeId } });
-});
-
-// POST /api/result-status/unpublish — take it back
-router.post("/unpublish", authenticate, authorize("ADMIN"), async (req, res) => {
+// POST /api/result-status/attendance — save or refresh a terminal's attendance.
+router.post("/attendance", authenticate, authorize("TEACHER"), async (req, res) => {
   const schema = z.object({
+    sectionId: z.string().min(1),
     examTypeId: z.string().min(1),
-    sectionIds: z.array(z.string().min(1)).min(1).max(200),
+    startDate: z.string().regex(/^\d{4}\/\d{2}\/\d{2}$/).optional(),
+    endDate: z.string().regex(/^\d{4}\/\d{2}\/\d{2}$/).optional(),
   });
-  const { examTypeId, sectionIds } = schema.parse(req.body);
-  const schoolId = getSchoolId(req);
-  const examType = await verifyExamType(examTypeId, schoolId);
+  const { sectionId, examTypeId, startDate: requestedStart, endDate: requestedEnd } = schema.parse(req.body);
+  const { exam, year } = await examForSection(sectionId, examTypeId, getSchoolId(req));
+  await assertMayMarkReady(req.user!.userId, req.user!.role, sectionId, "save its report-card attendance");
 
-  const sections = await prisma.section.findMany({
-    where: {
-      id: { in: sectionIds },
-      grade: { academicYearId: examType.academicYearId, academicYear: { schoolId } },
-    },
-    select: { id: true },
-  });
-  if (sections.length !== new Set(sectionIds).size) {
-    throw new AppError("One or more sections do not belong to this exam's academic year", 404);
-  }
+  const yearStart = year.startDate?.replace(/-/g, "/");
+  const yearEnd = year.endDate?.replace(/-/g, "/");
 
-  // Back to READY, not DRAFT: entry was finished, it is the release that is
-  // being withdrawn.
-  const result = await prisma.examResultStatus.updateMany({
-    where: { examTypeId, sectionId: { in: sections.map((s) => s.id) }, status: "PUBLISHED" },
-    data: { status: "READY", publishedById: null, publishedAt: null },
-  });
+  const data = await prisma.$transaction(async (tx) => {
+    // Serialize period changes for this section, including across different exams.
+    await tx.$queryRaw`SELECT 1 FROM pg_advisory_xact_lock(hashtextextended(${`exam-attendance:${sectionId}`}, 0))`;
+    const saved = await tx.examResultStatus.findUnique({
+      where: { examTypeId_sectionId: { examTypeId, sectionId } },
+      select: { attendanceStartDate: true, attendanceEndDate: true },
+    });
+    const savedStart = saved?.attendanceStartDate;
+    const savedEnd = saved?.attendanceEndDate;
+    const startDate = savedStart ?? requestedStart;
+    const endDate = savedEnd ?? requestedEnd;
+    if (savedStart && savedEnd && ((requestedStart && requestedStart !== savedStart) || (requestedEnd && requestedEnd !== savedEnd))) {
+      throw new AppError("This terminal already has a saved attendance period. Refresh and update using its saved dates.", 409);
+    }
+    if (!startDate || !endDate || startDate > endDate || addDaysBS(startDate, 0) !== startDate || addDaysBS(endDate, 0) !== endDate) {
+      throw new AppError("Enter a valid BS date range for this terminal", 400);
+    }
+    if ((!savedStart || !savedEnd) && ((yearStart && startDate < yearStart) || (yearEnd && endDate > yearEnd))) {
+      throw new AppError("Attendance dates must be within the academic year", 400);
+    }
+    const overlap = await tx.examResultStatus.findFirst({
+      where: {
+        sectionId,
+        examTypeId: { not: examTypeId },
+        examType: { academicYearId: year.id },
+        attendanceStartDate: { lte: endDate },
+        attendanceEndDate: { gte: startDate },
+      },
+      select: { examType: { select: { name: true } } },
+    });
+    if (overlap) throw new AppError(`These dates overlap with ${overlap.examType.name}`, 409);
 
-  res.json({ data: { unpublished: result.count } });
+    const savedAt = new Date();
+    const studentCount = await saveExamAttendance(tx, exam, sectionId, startDate, endDate, savedAt);
+    if (studentCount === 0) throw new AppError("This section has no active students", 400);
+    const attendance = { attendanceStartDate: startDate, attendanceEndDate: endDate, attendanceSavedAt: savedAt };
+    await tx.examResultStatus.upsert({
+      where: { examTypeId_sectionId: { examTypeId, sectionId } },
+      create: { examTypeId, sectionId, ...attendance },
+      update: attendance,
+    });
+    return { studentCount, startDate, endDate, savedAt };
+  }, { timeout: 30000 });
+  res.json({ data });
 });
 
 export default router;

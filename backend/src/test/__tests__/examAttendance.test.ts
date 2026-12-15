@@ -1,11 +1,3 @@
-/**
- * Attendance on the report card (examAttendance.service)
- *
- * A term card shows only that term's days; the annual card shows the whole year. Both are
- * frozen when the admin publishes the exam, so a card reprinted later — after more days of
- * attendance have been taken — still shows the numbers it was released with.
- */
-
 import request from "supertest";
 import {
   app,
@@ -13,38 +5,35 @@ import {
   cleanDatabase,
   disconnectDatabase,
   seedSchoolContext,
+  createTestUser,
+  createTestSection,
   loginAs,
   authHeader,
 } from "../helpers";
 
 let ctx: Awaited<ReturnType<typeof seedSchoolContext>>;
+let teacherToken: string;
 let adminToken: string;
+let otherSectionId: string;
 let firstId: string;
 let secondId: string;
 let finalId: string;
-let day = 0;
 
-/** Take `present` + `absent` more days of attendance for the student, after the last one. */
-async function takeDays(present: number, absent: number) {
-  const rows = [];
-  for (let i = 0; i < present + absent; i++) {
-    day++;
-    rows.push({
-      studentId: ctx.student.id,
-      academicYearId: ctx.year.id,
-      date: `2081/01/${String(day).padStart(3, "0")}`,
-      status: i < present ? ("PRESENT" as const) : ("ABSENT" as const),
-    });
-  }
-  await prisma.dailyAttendance.createMany({ data: rows });
-}
+const firstPeriod = { startDate: "2081/01/02", endDate: "2081/01/03" };
+const secondPeriod = { startDate: "2081/01/04", endDate: "2081/01/05" };
+const finalPeriod = { startDate: "2081/01/06", endDate: "2081/01/06" };
 
-const publish = (examTypeId: string) =>
+const save = (examTypeId: string, period?: typeof firstPeriod, sectionId = ctx.section.id, token = teacherToken) =>
   request(app)
-    .post("/result-status/publish")
-    .set("Authorization", authHeader(adminToken))
-    .send({ examTypeId, sectionIds: [ctx.section.id], notify: false })
-    .expect(200);
+    .post("/result-status/attendance")
+    .set("Authorization", authHeader(token))
+    .send({ examTypeId, sectionId, ...period });
+
+const sectionStatus = async (examTypeId: string, sectionId = ctx.section.id, token = teacherToken) =>
+  (await request(app)
+    .get(`/result-status/section/${sectionId}/${examTypeId}`)
+    .set("Authorization", authHeader(token))
+    .expect(200)).body.data;
 
 const termAttendance = async (examTypeId: string) =>
   (await request(app)
@@ -52,22 +41,35 @@ const termAttendance = async (examTypeId: string) =>
     .set("Authorization", authHeader(adminToken))
     .expect(200)).body.data.attendance;
 
-const yearAttendance = async () =>
+const annualReport = async () =>
   (await request(app)
     .get(`/reports/final/${ctx.student.id}/${ctx.year.id}`)
     .set("Authorization", authHeader(adminToken))
-    .expect(200)).body.data.attendance;
+    .expect(200)).body.data;
+
+const annualPreview = async () =>
+  (await request(app)
+    .get(`/pdf/final/${ctx.student.id}/${ctx.year.id}?format=html`)
+    .set("Authorization", authHeader(adminToken))
+    .expect(200)).body.data.html;
 
 beforeAll(async () => {
   await cleanDatabase();
-  ctx = await seedSchoolContext({ schoolName: "Attendance Card School", schoolCode: "ACS", yearBS: "2081" });
+  ctx = await seedSchoolContext({ schoolCode: "ACS", yearBS: "2081" });
   adminToken = (await loginAs(ctx.admin.email, ctx.adminPassword)).token;
+  otherSectionId = (await createTestSection(ctx.grade.id, { name: "B" })).id;
+  const teacher = await prisma.teacher.create({ data: { name: "Class Teacher", schoolId: ctx.school.id } });
+  await prisma.teacherAssignment.create({
+    data: { teacherId: teacher.id, sectionId: ctx.section.id, isClassTeacher: true },
+  });
+  const user = await createTestUser(ctx.school.id, "TEACHER", { email: "attendance@test.school", teacherId: teacher.id });
+  teacherToken = (await loginAs(user.email)).token;
 
-  const exam = (name: string, displayOrder: number, isFinal = false) =>
-    prisma.examType.create({ data: { name, academicYearId: ctx.year.id, displayOrder, isFinal } });
-  [firstId, secondId, finalId] = (await Promise.all([
-    exam("First Terminal", 1), exam("Second Terminal", 2), exam("Final", 3, true),
-  ])).map((e) => e.id);
+  [firstId, secondId, finalId] = (await Promise.all(
+    ["First Terminal", "Second Terminal", "Final"].map((name, index) =>
+      prisma.examType.create({ data: { name, academicYearId: ctx.year.id, displayOrder: index + 1, isFinal: index === 2 } })
+    ),
+  )).map((exam) => exam.id);
 
   const subject = await prisma.subject.create({
     data: { name: "English", fullTheoryMarks: 50, creditHour: 4, gradeId: ctx.grade.id },
@@ -78,61 +80,161 @@ beforeAll(async () => {
     });
     await prisma.gradingPolicy.create({ data: { examTypeId, gradeId: ctx.grade.id, weightagePercent: examTypeId === finalId ? 50 : 25 } });
   }
-}, 60000);
+
+  await prisma.dailyAttendance.createMany({
+    data: Array.from({ length: 7 }, (_, index) => ({
+      studentId: ctx.student.id,
+      academicYearId: ctx.year.id,
+      date: `2081/01/0${index + 1}`,
+      status: index === 2 ? "ABSENT" : "PRESENT",
+    })),
+  });
+});
 
 afterAll(async () => {
+  await cleanDatabase();
   await disconnectDatabase();
 });
 
-describe("attendance on the report card", () => {
-  it("shows the live count before the exam is published", async () => {
-    await takeDays(54, 4);
-    expect(await termAttendance(firstId)).toEqual({ presentDays: 54, totalDays: 58 });
+beforeEach(async () => {
+  await prisma.examAttendance.deleteMany({ where: { studentId: ctx.student.id } });
+  await prisma.examResultStatus.deleteMany({ where: { sectionId: ctx.section.id } });
+  await prisma.dailyAttendance.updateMany({
+    where: { studentId: ctx.student.id, date: firstPeriod.endDate },
+    data: { status: "ABSENT" },
+  });
+});
+
+it("restricts writes to the section's class teacher and validates the date range", async () => {
+  await save(firstId, firstPeriod, otherSectionId).expect(403);
+  await save(firstId, firstPeriod, ctx.section.id, adminToken).expect(403);
+  await save(firstId, { startDate: firstPeriod.endDate, endDate: firstPeriod.startDate }).expect(400);
+  await save(firstId, { ...firstPeriod, startDate: "2081/01/00" }).expect(400);
+  await save(firstId).expect(400);
+});
+
+it("suggests the recorded boundaries for each terminal in order", async () => {
+  expect((await sectionStatus(firstId, otherSectionId, adminToken)).suggestedAttendance).toBeNull();
+  expect((await sectionStatus(firstId)).suggestedAttendance).toEqual({
+    startDate: "2081/01/01", endDate: "2081/01/07",
+  });
+  expect((await sectionStatus(secondId)).suggestedAttendance).toBeNull();
+
+  await save(firstId, firstPeriod).expect(200);
+  expect((await sectionStatus(firstId)).suggestedAttendance).toBeNull();
+  expect((await sectionStatus(secondId)).suggestedAttendance).toEqual({
+    startDate: "2081/01/04", endDate: "2081/01/07",
   });
 
-  it("freezes it when the exam is published, so a reprint shows the same numbers", async () => {
-    await publish(firstId);
-    await takeDays(58, 4); // the second term goes on
-    expect(await termAttendance(firstId)).toEqual({ presentDays: 54, totalDays: 58 });
+  await save(secondId, secondPeriod).expect(200);
+  expect((await sectionStatus(finalId)).suggestedAttendance).toEqual({
+    startDate: "2081/01/06", endDate: "2081/01/07",
+  });
+});
+
+it("caps suggestions before a later terminal that already has saved dates", async () => {
+  await save(secondId, secondPeriod).expect(200);
+  expect((await sectionStatus(firstId)).suggestedAttendance).toEqual({
+    startDate: "2081/01/01", endDate: "2081/01/03",
+  });
+});
+
+it("saves each terminal independently of earlier snapshots and marks readiness", async () => {
+  expect(await termAttendance(secondId)).toBeUndefined();
+  await save(secondId, secondPeriod).expect(200);
+  expect(await termAttendance(secondId)).toEqual({ presentDays: 2, totalDays: 2 });
+  await save(firstId, { ...firstPeriod, endDate: secondPeriod.startDate }).expect(409);
+  await save(firstId, firstPeriod).expect(200);
+  expect(await termAttendance(firstId)).toEqual({ presentDays: 1, totalDays: 2 });
+
+  const state = await request(app)
+    .get(`/result-status/section/${ctx.section.id}/${firstId}`)
+    .set("Authorization", authHeader(teacherToken))
+    .expect(200);
+  expect(state.body.data.status).toBe("DRAFT");
+  expect(state.body.data.attendance).toMatchObject(firstPeriod);
+  await request(app)
+    .post("/result-status/ready")
+    .set("Authorization", authHeader(teacherToken))
+    .send({ sectionId: ctx.section.id, examTypeId: firstId })
+    .expect(200);
+  expect(await termAttendance(firstId)).toEqual({ presentDays: 1, totalDays: 2 });
+  expect(await prisma.notice.count()).toBe(0);
+});
+
+it("uses saved figures for reprints and lets the teacher refresh them without changing later terms", async () => {
+  await save(firstId, firstPeriod).expect(200);
+  await save(secondId, secondPeriod).expect(200);
+  await prisma.dailyAttendance.updateMany({
+    where: { studentId: ctx.student.id, date: firstPeriod.endDate },
+    data: { status: "PRESENT" },
+  });
+  expect(await termAttendance(firstId)).toEqual({ presentDays: 1, totalDays: 2 });
+  await save(firstId, { ...firstPeriod, startDate: "2081/01/01" }).expect(409);
+  const updated = await save(firstId).expect(200);
+  expect(updated.body.data).toMatchObject(firstPeriod);
+  expect(await termAttendance(firstId)).toEqual({ presentDays: 2, totalDays: 2 });
+  expect(await termAttendance(secondId)).toEqual({ presentDays: 2, totalDays: 2 });
+
+  const res = await request(app)
+    .get(`/pdf/term/${ctx.student.id}/${firstId}?format=html`)
+    .set("Authorization", authHeader(adminToken))
+    .expect(200);
+  expect(res.body.data.html).toMatch(/Attendance: <b[^>]*>2\/2</);
+});
+
+it("shows annual attendance pending until every required terminal is saved", async () => {
+  await save(firstId, firstPeriod).expect(200);
+  await save(finalId, finalPeriod).expect(200);
+  const report = await annualReport();
+  expect(report.annualAttendancePending).toBe(true);
+  expect(report.attendance).toBeUndefined();
+  expect(report.finalTermAttendance).toEqual({ presentDays: 1, totalDays: 1 });
+  expect(await annualPreview()).toContain("Annual attendance pending");
+});
+
+it("adds saved term totals and picks up a correction without updating Final", async () => {
+  await save(firstId, firstPeriod).expect(200);
+  await save(secondId, secondPeriod).expect(200);
+  await save(finalId, finalPeriod).expect(200);
+  expect(await annualReport()).toMatchObject({
+    attendance: { presentDays: 4, totalDays: 5 },
+    annualAttendancePending: false,
+    finalTermAttendance: { presentDays: 1, totalDays: 1 },
   });
 
-  it("gives the next term only its own days", async () => {
-    // Year to date is 112/120; the first term already covered 54/58.
-    expect(await termAttendance(secondId)).toEqual({ presentDays: 58, totalDays: 62 });
-    await publish(secondId);
-    await takeDays(10, 0);
-    expect(await termAttendance(secondId)).toEqual({ presentDays: 58, totalDays: 62 });
+  await prisma.dailyAttendance.updateMany({
+    where: { studentId: ctx.student.id, date: firstPeriod.endDate },
+    data: { status: "PRESENT" },
   });
+  expect((await annualReport()).attendance).toEqual({ presentDays: 4, totalDays: 5 });
+  await save(firstId).expect(200);
+  expect((await annualReport()).attendance).toEqual({ presentDays: 5, totalDays: 5 });
+  expect(await termAttendance(finalId)).toEqual({ presentDays: 1, totalDays: 1 });
 
-  it("publishing again for another section does not re-freeze one already out", async () => {
-    await publish(firstId);
-    expect(await termAttendance(firstId)).toEqual({ presentDays: 54, totalDays: 58 });
-  });
-
-  it("shows the whole year on the annual card, frozen when the Final is published", async () => {
-    expect(await yearAttendance()).toEqual({ presentDays: 122, totalDays: 130 });
-    await publish(finalId);
-    await takeDays(5, 0);
-    expect(await yearAttendance()).toEqual({ presentDays: 122, totalDays: 130 });
-    // The Final's own term card: the days after the Second Terminal.
-    expect(await termAttendance(finalId)).toEqual({ presentDays: 10, totalDays: 10 });
-  });
-
-  it("re-freezes after an unpublish and publish, to pick up a correction", async () => {
+  const both = await annualPreview();
+  expect(both).toMatch(/Final Terminal attendance: <b[^>]*>1\/1</);
+  expect(both).toMatch(/Annual attendance: <b[^>]*>5\/5</);
+  try {
     await request(app)
-      .post("/result-status/unpublish")
+      .put("/report-card-settings")
       .set("Authorization", authHeader(adminToken))
-      .send({ examTypeId: finalId, sectionIds: [ctx.section.id] })
+      .send({ showAnnualAttendance: false })
       .expect(200);
-    await publish(finalId);
-    expect(await yearAttendance()).toEqual({ presentDays: 127, totalDays: 135 });
-  });
+    const finalOnly = await annualPreview();
+    expect(finalOnly).toMatch(/Final Terminal attendance: <b[^>]*>1\/1</);
+    expect(finalOnly).not.toContain("Annual attendance");
+  } finally {
+    await prisma.reportCardSettings.deleteMany({ where: { schoolId: ctx.school.id } });
+  }
+});
 
-  it("prints it on the card as present / total next to the GPA", async () => {
-    const res = await request(app)
-      .get(`/pdf/term/${ctx.student.id}/${firstId}?format=html`)
-      .set("Authorization", authHeader(adminToken))
-      .expect(200);
-    expect(res.body.data.html).toMatch(/Attendance: <b[^>]*>54\/58</);
+it("uses old attendance snapshots without requiring teachers to assign a date range", async () => {
+  await prisma.examAttendance.create({
+    data: {
+      examTypeId: firstId, studentId: ctx.student.id,
+      presentDays: 40, totalDays: 42, cumulativePresent: 40, cumulativeTotal: 42,
+    },
   });
+  expect(await termAttendance(firstId)).toEqual({ presentDays: 40, totalDays: 42 });
 });

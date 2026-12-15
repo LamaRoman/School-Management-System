@@ -83,6 +83,17 @@ describe("POST /super-admin/schools — code required with website", () => {
 });
 
 describe("PUT /super-admin/schools/:id — code required with website", () => {
+  it("lets a school without a code save unrelated edits", async () => {
+    const school = await createTestSchool({ name: "Older School" });
+    await prisma.school.update({ where: { id: school.id }, data: { code: null } });
+    const res = await request(app)
+      .put(`/super-admin/schools/${school.id}`)
+      .set("Authorization", authHeader(superToken))
+      .send({ code: "", phone: "01-5550100" })
+      .expect(200);
+    expect(res.body.data).toMatchObject({ code: null, phone: "01-5550100" });
+  });
+
   it("rejects adding a website to a school that has no code", async () => {
     const school = await createTestSchool({ name: "Later Web School" });
     await prisma.school.update({ where: { id: school.id }, data: { code: null } });

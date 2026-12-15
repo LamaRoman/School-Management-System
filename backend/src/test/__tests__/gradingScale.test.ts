@@ -3,7 +3,7 @@
  *
  * The scale is the single source of truth for every grade and GPA in the
  * system, so these lock it to the school's printed grade sheet. It is
- * duplicated in frontend/src/lib/gradingScale.ts — change both together.
+ * shared with the Admin grading scale and the report-card renderer.
  *
  * The headline behaviour change these cover: the scale no longer has an NG
  * band. Every interval down to 0% carries a grade point, which means no
@@ -46,8 +46,10 @@ describe("Grading scale", () => {
       [90, "A+", 4.0],
       [89.9, "A", 3.6],
       [80, "A", 3.6],
+      [79.99, "B+", 3.2],
       [70, "B+", 3.2],
       [60, "B", 2.8],
+      [59.99, "C+", 2.4],
       [50, "C+", 2.4],
       [40, "C", 2.0],
       [39.9, "D+", 1.6],

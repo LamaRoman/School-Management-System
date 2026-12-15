@@ -2,6 +2,7 @@ import { Request, Response, NextFunction } from "express";
 import { ZodError } from "zod";
 import { Prisma } from "@prisma/client";
 import logger from "../utils/logger";
+import { requestLogPath } from "../utils/requestLogPath";
 
 export class AppError extends Error {
   statusCode: number;
@@ -16,7 +17,7 @@ export function errorHandler(err: Error, req: Request, res: Response, _next: Nex
   const statusCode = err instanceof AppError ? err.statusCode : 500;
   if (statusCode >= 500) {
     logger.error(
-      { err, method: req.method, url: req.originalUrl, statusCode },
+      { err, method: req.method, url: requestLogPath(req.originalUrl), statusCode },
       `${err.name}: ${err.message}`
     );
   }
@@ -51,7 +52,7 @@ export function errorHandler(err: Error, req: Request, res: Response, _next: Nex
   }
 
   if (err instanceof Prisma.PrismaClientUnknownRequestError) {
-    logger.error({ err, method: req.method, url: req.originalUrl }, "Prisma unknown request error");
+    logger.error({ err, method: req.method, url: requestLogPath(req.originalUrl) }, "Prisma unknown request error");
     return res.status(500).json({ error: "A database error occurred. Check that all migrations have been applied." });
   }
 

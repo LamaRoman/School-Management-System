@@ -1,5 +1,6 @@
 "use client";
 import { useState, useEffect } from "react";
+import useSWR from "swr";
 import { api } from "@/lib/api";
 import { openReportCardPdf } from "@/lib/reportCardPdf";
 import toast from "react-hot-toast";
@@ -22,9 +23,14 @@ export default function ReportReprintPage() {
   const [selectedGrade, setSelectedGrade] = useState("");
   const [selectedSection, setSelectedSection] = useState("");
 
-  const [students, setStudents] = useState<Student[]>([]);
-  const [loadingStudents, setLoadingStudents] = useState(false);
   const [selectedStudent, setSelectedStudent] = useState<Student | null>(null);
+
+  const { data: roster, isLoading: loadingStudents, error: rosterError, mutate: reloadRoster } = useSWR<Student[]>(
+    selectedGrade && selectedSection
+      ? `/reports/reprint-students?gradeId=${selectedGrade}${selectedSection === "unknown" ? "" : `&sectionId=${selectedSection}`}`
+      : null,
+  );
+  const students = [...(roster ?? [])].sort((a, b) => (a.rollNo ?? Infinity) - (b.rollNo ?? Infinity) || a.name.localeCompare(b.name));
 
   const [examTypes, setExamTypes] = useState<ExamType[]>([]);
   const [downloading, setDownloading] = useState(false);
@@ -46,7 +52,6 @@ export default function ReportReprintPage() {
     setSelectedYear(yearId);
     setSelectedGrade("");
     setSelectedSection("");
-    setStudents([]);
     setSelectedStudent(null);
     setGrades([]);
     setExamTypes([]);
@@ -66,20 +71,10 @@ export default function ReportReprintPage() {
     }
   };
 
-  const handleSectionSelect = async (gradeId: string, sectionId: string) => {
+  const handleSectionSelect = (gradeId: string, sectionId: string) => {
     setSelectedGrade(gradeId);
     setSelectedSection(sectionId);
     setSelectedStudent(null);
-    setLoadingStudents(true);
-    try {
-      const s = await api.get<Student[]>(`/students?sectionId=${sectionId}`);
-      setStudents(s.sort((a, b) => (a.rollNo ?? 999) - (b.rollNo ?? 999)));
-    } catch (err: any) {
-      toast.error(err.message);
-      setStudents([]);
-    } finally {
-      setLoadingStudents(false);
-    }
   };
 
   const openPdf = async (
@@ -145,23 +140,28 @@ export default function ReportReprintPage() {
               {grades.map((g) => (
                 <div key={g.id} className="flex items-center gap-2 flex-wrap">
                   <span className="text-xs font-semibold text-gray-500 w-20 shrink-0">{g.name}</span>
-                  {g.sections.length === 0 ? (
-                    <span className="text-xs text-gray-300">No sections</span>
-                  ) : (
-                    g.sections.map((s) => (
-                      <button
-                        key={s.id}
-                        onClick={() => handleSectionSelect(g.id, s.id)}
-                        className={`px-3 py-1.5 rounded-lg text-sm font-medium transition-all ${
-                          selectedSection === s.id
-                            ? "bg-primary text-white"
-                            : "bg-white border border-gray-200 text-gray-600 hover:border-primary"
-                        }`}
-                      >
-                        Section {s.name}
-                      </button>
-                    ))
-                  )}
+                  {g.sections.map((s) => (
+                    <button
+                      key={s.id}
+                      onClick={() => handleSectionSelect(g.id, s.id)}
+                      className={`px-3 py-1.5 rounded-lg text-sm font-medium transition-all ${
+                        selectedSection === s.id
+                          ? "bg-primary text-white"
+                          : "bg-white border border-gray-200 text-gray-600 hover:border-primary"
+                      }`}
+                    >
+                      Section {s.name}
+                    </button>
+                  ))}
+                  <button
+                    type="button"
+                    onClick={() => handleSectionSelect(g.id, "unknown")}
+                    className={`px-3 py-1.5 rounded-lg text-sm font-medium ${selectedGrade === g.id && selectedSection === "unknown"
+                      ? "bg-primary text-white"
+                      : "bg-white border border-gray-200 text-gray-600 hover:border-primary"}`}
+                  >
+                    Past students with unknown section
+                  </button>
                 </div>
               ))}
             </div>
@@ -173,13 +173,17 @@ export default function ReportReprintPage() {
         <div className="card p-5 mb-6">
           <div className="flex items-center justify-between mb-3">
             <h2 className="font-semibold text-primary">
-              Step 3: Student — {selectedGradeObj?.name} Section {selectedSectionObj?.name}
+              Step 3: Student — {selectedGradeObj?.name}{selectedSectionObj ? ` Section ${selectedSectionObj.name}` : " · Section unknown"}
             </h2>
           </div>
           {loadingStudents ? (
             <p className="text-xs text-gray-400 animate-pulse">Loading students...</p>
+          ) : rosterError ? (
+            <div role="alert" className="text-sm text-gray-600">
+              Could not load students. <button className="btn-ghost text-xs" onClick={() => void reloadRoster()}>Retry</button>
+            </div>
           ) : students.length === 0 ? (
-            <p className="text-xs text-gray-400">No students found in this section.</p>
+            <p className="text-xs text-gray-400">No students found for this selection.</p>
           ) : (
             <div className="overflow-x-auto">
               <table className="w-full text-sm">

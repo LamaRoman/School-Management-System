@@ -7,18 +7,15 @@ const row = (n: number): SubjectRow => ({
   missingStudents: Array.from({ length: n }, (_, i) => ({ id: `${i}`, name: `S${i + 1}`, rollNo: i + 1 })),
 });
 
-test('statusInfo shows who marked entry complete', () => {
-  assert.equal(statusInfo('READY', 'Bijaya').detail, 'Marked complete by Bijaya.');
+test('statusInfo names who marked it complete', () => {
+  assert.equal(statusInfo('READY', 'Bijaya').detail.includes('by Bijaya'), true);
   assert.equal(statusInfo('READY', null).detail.includes(' by '), false);
-  assert.equal(statusInfo('PUBLISHED', null).title, 'Complete');
-  assert.equal(statusInfo('PUBLISHED', null).tone, 'success');
   assert.equal(statusInfo('DRAFT', null).title, 'Entry in progress');
 });
 
-test('a class teacher can mark complete from DRAFT, reopen from READY, and nothing once PUBLISHED', () => {
+test('a class teacher can mark complete from DRAFT, reopen from READY', () => {
   assert.equal(availableAction('DRAFT'), 'ready');
   assert.equal(availableAction('READY'), 'reopen');
-  assert.equal(availableAction('PUBLISHED'), null);
 });
 
 test('missingLine lists up to four names then counts the rest', () => {

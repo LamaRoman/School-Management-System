@@ -11,10 +11,12 @@ import prisma from "../utils/prisma";
 import {
   getGradeFromPercentage,
   calculatePercentage,
-  calculateWeightedPercentage,
+  calculateAnnualResult,
+  isMarkComplete,
   calculateOverallGpaWeighted,
 } from "./grading.service";
-import { termAttendance, yearAttendance, cardAttendance, type Days } from "./examAttendance.service";
+import { resolveReportPlacement, type ReportPlacement } from "./reportPlacement.service";
+import { termAttendance, annualReportAttendance, cardAttendance, type Days } from "./examAttendance.service";
 
 /** Include only the school fields printed on the report card. */
 const CARD_SCHOOL_FIELDS = { name: true, nameNp: true, address: true, logo: true } as const;
@@ -56,6 +58,7 @@ export interface TermReportBatch {
   marksByStudent: Map<string, any[]>;
   optionalByStudent: Map<string, Set<string>>;
   attendanceByStudent: Map<string, Days>;
+  placement?: ReportPlacement;
 }
 
 /**
@@ -92,7 +95,7 @@ export async function loadTermReportBatch(
   const studentIds = students.map((s) => s.id);
   const [marks, optional, attendanceByStudent] = await Promise.all([
     prisma.mark.findMany({
-      where: { studentId: { in: studentIds }, examTypeId },
+      where: { studentId: { in: studentIds }, examTypeId, academicYearId: examType.academicYearId },
       include: { subject: true },
       orderBy: { subject: { displayOrder: "asc" } },
     }),
@@ -137,7 +140,7 @@ export async function loadTermReportBatch(
  * rather than a dozen one after another. Each query is a network round trip to the
  * database, so for a single card the number of *rounds* is what the teacher waits on.
  */
-async function loadStudentBatch(studentId: string, examTypeId: string, schoolId: string): Promise<TermReportBatch> {
+async function loadStudentBatch(studentId: string, examTypeId: string, schoolId: string): Promise<TermReportBatch | null> {
   const [student, examType, marks, optional, school] = await Promise.all([
     prisma.student.findUniqueOrThrow({
       where: { id: studentId },
@@ -154,9 +157,20 @@ async function loadStudentBatch(studentId: string, examTypeId: string, schoolId:
     prisma.studentOptionalSubject.findMany({ where: { studentId }, select: { subjectId: true } }),
     prisma.school.findUnique({ where: { id: schoolId }, select: CARD_SCHOOL_FIELDS }),
   ]);
+  const validMarks = marks.filter((mark) => mark.academicYearId === examType.academicYearId);
+  const legacyResult = student.section.grade.academicYearId !== examType.academicYearId
+    ? await prisma.consolidatedResult.findUnique({
+        where: { studentId_academicYearId: { studentId, academicYearId: examType.academicYearId } },
+        select: { gradeId: true },
+      })
+    : null;
+  const placement = await resolveReportPlacement(
+    studentId, examType.academicYearId, student, legacyResult?.gradeId, validMarks.map((mark) => mark.subject.gradeId),
+  );
+  if (!placement) return null;
   const [academicYear, gradeSubjects, attendanceByStudent] = await Promise.all([
     prisma.academicYear.findUniqueOrThrow({ where: { id: examType.academicYearId } }),
-    prisma.subject.findMany({ where: { gradeId: student.section.gradeId }, orderBy: { displayOrder: "asc" } }),
+    prisma.subject.findMany({ where: { gradeId: placement.grade.id }, orderBy: { displayOrder: "asc" } }),
     termAttendance([studentId], examType),
   ]);
   return {
@@ -165,7 +179,8 @@ async function loadStudentBatch(studentId: string, examTypeId: string, schoolId:
     school,
     gradeSubjects,
     studentsById: new Map([[studentId, student]]),
-    marksByStudent: new Map([[studentId, marks]]),
+    marksByStudent: new Map([[studentId, validMarks]]),
+    placement,
     optionalByStudent: new Map([[studentId, new Set(optional.map((o) => o.subjectId))]]),
     attendanceByStudent,
   };
@@ -183,6 +198,7 @@ export async function buildTermReportData(
   batch?: TermReportBatch
 ) {
   const b = batch ?? (await loadStudentBatch(studentId, examTypeId, schoolId));
+  if (!b) return null;
   const student = b.studentsById.get(studentId);
   const marks = b.marksByStudent.get(studentId) ?? [];
   if (!student || marks.length === 0) return null;
@@ -194,7 +210,10 @@ export async function buildTermReportData(
   // add up to the printed GPA, which is precisely the hand-checkability R4 was about.
   const markBySubjectId = new Map(marks.map((m: any) => [m.subjectId, m]));
   // A student missing from the map takes no electives — that is an answer, not a miss.
-  const takesOptional = b.optionalByStudent.get(studentId) ?? new Set<string>();
+  const takesOptional = new Set(b.optionalByStudent.get(studentId));
+  if (b.placement?.inferElectivesFromMarks) {
+    for (const mark of marks) takesOptional.add(mark.subjectId);
+  }
   const gradeSubjects = b.gradeSubjects.filter(
     // An optional subject appears on this card only if the student is enrolled in it
     // (R7a). Once it does appear it behaves like any other subject: a missing mark
@@ -202,9 +221,7 @@ export async function buildTermReportData(
     (subject: any) => !subject.isOptional || takesOptional.has(subject.id)
   );
 
-  // Theory and Practical are each graded on their own full marks, then a Final Grade is
-  // derived from the combined percentage — algebraically the same as weighting the two
-  // component grade points by their share of full marks.
+  // Grade each component from its own full marks, then grade their combined percentage.
   const subjects: ReportSubject[] = gradeSubjects.map((subject: any) => {
     const m = markBySubjectId.get(subject.id);
     const hasPracticalComponent = subject.fullPracticalMarks > 0;
@@ -225,7 +242,7 @@ export async function buildTermReportData(
       : null;
 
     const fullMarks = subject.fullTheoryMarks + subject.fullPracticalMarks;
-    const total = (m?.theoryMarks || 0) + (m?.practicalMarks || 0);
+    const total = (m?.theoryMarks ?? 0) + (hasPracticalComponent ? m?.practicalMarks ?? 0 : 0);
     const finalResult = getGradeFromPercentage(calculatePercentage(total, fullMarks));
 
     return {
@@ -236,22 +253,22 @@ export async function buildTermReportData(
       finalGrade: finalResult.grade,
       gradePoint: finalResult.gpa,
       isAbsent: m?.isAbsent ?? false,
-      notEntered: !m,
+      notEntered: !isMarkComplete(m, subject.fullPracticalMarks),
     };
   });
 
-  // That term's days only, frozen when the exam was published (examAttendance.service).
+  // That terminal’s saved attendance.
   const attendance = b.attendanceByStudent.get(studentId);
 
   return {
     _studentId: studentId,
-    _gradeId: student.section.gradeId as string,
+    _gradeId: b.placement?.grade.id ?? student.section.gradeId,
     school: school || {},
     student: {
       name: student.name,
-      className: student.section.grade.name,
-      section: student.section.name,
-      rollNo: student.rollNo,
+      className: b.placement?.grade.name ?? student.section.grade.name,
+      section: b.placement ? b.placement.sectionName : student.section.name,
+      rollNo: b.placement ? b.placement.rollNo : student.rollNo,
       dateOfBirth: student.dateOfBirth,
     },
     academicYear: academicYear.yearBS,
@@ -279,75 +296,49 @@ export async function buildFinalReportData(
   schoolId: string
 ) {
   // Two rounds of parallel queries, not one after another (see loadStudentBatch).
-  const [student, academicYear, allMarks, school, consolidated, finalExamType] = await Promise.all([
+  const [student, academicYear, allMarks, school, consolidated, finalExamType, optional] = await Promise.all([
     prisma.student.findUniqueOrThrow({
       where: { id: studentId },
       include: { section: { include: { grade: true } } },
     }),
-    prisma.academicYear.findUniqueOrThrow({ where: { id: academicYearId } }),
-    prisma.mark.findMany({ where: { studentId, academicYearId } }),
+    prisma.academicYear.findFirstOrThrow({ where: { id: academicYearId, schoolId } }),
+    prisma.mark.findMany({
+      where: { studentId, academicYearId, examType: { academicYearId } },
+      include: { subject: { select: { gradeId: true } } },
+    }),
     prisma.school.findUnique({ where: { id: schoolId }, select: CARD_SCHOOL_FIELDS }),
     prisma.consolidatedResult.findUnique({
       where: { studentId_academicYearId: { studentId, academicYearId } },
     }),
     prisma.examType.findFirst({ where: { isFinal: true, academicYearId } }),
+    prisma.studentOptionalSubject.findMany({ where: { studentId }, select: { subjectId: true } }),
   ]);
-  const gradeId = student.section.grade.id;
-  const [policies, gradeSubjects, attendance] = await Promise.all([
+  const placement = await resolveReportPlacement(
+    studentId, academicYearId, student, consolidated?.gradeId, allMarks.map((mark) => mark.subject.gradeId),
+  );
+  if (!placement) return null;
+  const gradeId = placement.grade.id;
+  const [policies, gradeSubjects] = await Promise.all([
     prisma.gradingPolicy.findMany({
-      where: { gradeId },
+      where: { gradeId, examType: { academicYearId } },
       include: { examType: true },
       orderBy: { examType: { displayOrder: "asc" } },
     }),
     prisma.subject.findMany({ where: { gradeId }, orderBy: { displayOrder: "asc" } }),
-    // The whole year, frozen when the Final is published.
-    yearAttendance(studentId, academicYearId, finalExamType?.id ?? null),
   ]);
 
   if (policies.length === 0) return null;
+  const attendance = await annualReportAttendance(
+    studentId,
+    policies.filter(({ weightagePercent }) => weightagePercent > 0).map(({ examTypeId }) => examTypeId),
+    finalExamType?.id,
+  );
 
-  // Grades are derived weighted-marks-first: each component's term marks are combined
-  // using the grading policy's weightages, and the resulting percentage is graded once.
-  const weightedPct = (subjectId: string, obtainedOf: (m: (typeof allMarks)[number] | undefined) => number, fullMarks: number) =>
-    calculateWeightedPercentage(
-      policies.map((policy) => {
-        const mark = allMarks.find((m) => m.subjectId === subjectId && m.examTypeId === policy.examTypeId);
-        return { obtained: obtainedOf(mark), fullMarks, weightage: policy.weightagePercent };
-      })
-    );
-
-  const subjects: ReportSubject[] = gradeSubjects.map((subject) => {
-    const hasPracticalComponent = subject.fullPracticalMarks > 0;
-    const theoryPct = weightedPct(subject.id, (m) => m?.theoryMarks || 0, subject.fullTheoryMarks);
-    const practicalPct = hasPracticalComponent
-      ? weightedPct(subject.id, (m) => m?.practicalMarks || 0, subject.fullPracticalMarks)
-      : null;
-    const final = getGradeFromPercentage(
-      weightedPct(
-        subject.id,
-        (m) => (m ? (m.theoryMarks || 0) + (m.practicalMarks || 0) : 0),
-        subject.fullTheoryMarks + subject.fullPracticalMarks
-      )
-    );
-
-    // Absent is graded, not skipped — the weighted percentages above read null marks
-    // as 0, so the subject scores E / 0.8 and its credit hours stay in the denominator
-    // of the weighted GPA. Absent in *some* terms already weighs those terms in as 0;
-    // only absence in every term marks the subject absent.
-    const subjectMarks = allMarks.filter((m) => m.subjectId === subject.id);
-    const allAbsent = subjectMarks.length > 0 && subjectMarks.every((m) => m.isAbsent);
-
-    return {
-      subjectName: subject.name,
-      creditHour: subject.creditHour,
-      theoryGrade: getGradeFromPercentage(theoryPct).grade,
-      practicalGrade: practicalPct === null ? null : getGradeFromPercentage(practicalPct).grade,
-      finalGrade: final.grade,
-      gradePoint: final.gpa,
-      isAbsent: allAbsent,
-      notEntered: false,
-    };
-  });
+  const electives = new Set(optional.map(({ subjectId }) => subjectId));
+  if (placement.inferElectivesFromMarks) {
+    for (const mark of allMarks) electives.add(mark.subjectId);
+  }
+  const result = calculateAnnualResult(gradeSubjects, allMarks, policies, electives);
 
   return {
     _studentId: studentId,
@@ -356,22 +347,17 @@ export async function buildFinalReportData(
     school: school || {},
     student: {
       name: student.name,
-      className: student.section.grade.name,
-      section: student.section.name,
-      rollNo: student.rollNo,
+      className: placement.grade.name,
+      section: placement.sectionName,
+      rollNo: placement.rollNo,
       dateOfBirth: student.dateOfBirth,
     },
     academicYear: academicYear.yearBS,
     examType: finalExamType?.name || "Final",
     paperSize: finalExamType?.paperSize || "A4",
     isTermReport: false,
-    subjects,
-    overallGpa: calculateOverallGpaWeighted(
-      subjects.map((s) => ({ gpa: s.gradePoint, creditHour: s.creditHour }))
-    ),
-    // A paper absent or not yet entered: the GPA counts it as 0, so screens show "—" for it.
-    incomplete: subjects.some((s) => s.isAbsent || s.notEntered),
-    attendance: cardAttendance(attendance),
+    ...result,
+    ...attendance,
     remarks: consolidated?.remarks,
     promoted: consolidated?.promoted,
     promotedTo: consolidated?.promotedTo,

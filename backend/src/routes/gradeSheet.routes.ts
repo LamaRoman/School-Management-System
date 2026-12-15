@@ -6,7 +6,8 @@ import { verifySection } from "../utils/schoolScope";
 import {
   getGradeFromPercentage,
   calculatePercentage,
-  calculateWeightedPercentage,
+  calculateAnnualResult,
+  isMarkComplete,
   calculateOverallGpaWeighted,
 } from "../services/grading.service";
 import { assertSectionOwnership } from "../services/resultStatus.service";
@@ -89,7 +90,7 @@ router.get("/term", authenticate, authorize("ADMIN", "TEACHER"), async (req, res
         creditHour: subject.creditHour,
         gpa: gradeResult.gpa,
         isAbsent: mark?.isAbsent ?? false,
-        notEntered: !mark,
+        notEntered: !isMarkComplete(mark, subject.fullPracticalMarks),
         // Optional subject this student is not enrolled in (R7a). The column stays on
         // the sheet — it is class-wide — but the cell is not theirs and must not be
         // scored as a zero in their totals below.
@@ -150,6 +151,8 @@ router.get("/final", authenticate, authorize("ADMIN", "TEACHER"), async (req, re
     include: { grade: true },
   });
 
+  if (section.grade.academicYearId !== String(academicYearId)) throw new AppError("Section is not in this academic year", 400);
+
   const students = await prisma.student.findMany({
     where: { sectionId: String(sectionId), isActive: true },
     orderBy: { rollNo: "asc" },
@@ -159,62 +162,65 @@ router.get("/final", authenticate, authorize("ADMIN", "TEACHER"), async (req, re
   const subjects = await prisma.subject.findMany({
     where: { gradeId: section.gradeId },
     orderBy: { displayOrder: "asc" },
-    select: { id: true, name: true, fullTheoryMarks: true, fullPracticalMarks: true, creditHour: true },
+    select: { id: true, name: true, fullTheoryMarks: true, fullPracticalMarks: true, creditHour: true, isOptional: true },
   });
 
   const policies = await prisma.gradingPolicy.findMany({
-    where: { gradeId: section.gradeId },
+    where: { gradeId: section.gradeId, examType: { academicYearId: String(academicYearId) } },
     include: { examType: true },
     orderBy: { examType: { displayOrder: "asc" } },
   });
 
-  const allMarks = await prisma.mark.findMany({
-    where: {
-      academicYearId: String(academicYearId),
-      studentId: { in: students.map((s) => s.id) },
-    },
-  });
+  const studentIds = students.map((student) => student.id);
+  const [allMarks, optionalEnrollments] = await Promise.all([
+    prisma.mark.findMany({
+      where: { academicYearId: String(academicYearId), examType: { academicYearId: String(academicYearId) }, studentId: { in: studentIds } },
+    }),
+    prisma.studentOptionalSubject.findMany({
+      where: { studentId: { in: studentIds }, subject: { gradeId: section.gradeId } },
+      select: { studentId: true, subjectId: true },
+    }),
+  ]);
+  const marksByStudent = new Map<string, typeof allMarks>();
+  for (const mark of allMarks) {
+    const marks = marksByStudent.get(mark.studentId);
+    if (marks) marks.push(mark);
+    else marksByStudent.set(mark.studentId, [mark]);
+  }
+  const optionalByStudent = new Map<string, Set<string>>();
+  for (const { studentId, subjectId } of optionalEnrollments) {
+    const electives = optionalByStudent.get(studentId);
+    if (electives) electives.add(subjectId);
+    else optionalByStudent.set(studentId, new Set([subjectId]));
+  }
 
   const rows = students.map((student) => {
-    const stuMarks = allMarks.filter((m) => m.studentId === student.id);
-
-    const subjectResults = subjects.map((subject) => {
-      const fullMarks = subject.fullTheoryMarks + subject.fullPracticalMarks;
-      const subjectMarks = stuMarks.filter((m) => m.subjectId === subject.id);
-      // Absent in every term is graded, not dropped — the weighted percentage
-      // below reads null marks as 0. Matches the annual report builders.
-      const allAbsent = subjectMarks.length > 0 && subjectMarks.every((m) => m.isAbsent);
-
-      const weightedPct = calculateWeightedPercentage(
-        policies.map((policy) => {
-          const mark = stuMarks.find(
-            (m) => m.subjectId === subject.id && m.examTypeId === policy.examTypeId
-          );
-          const total = mark ? (mark.theoryMarks || 0) + (mark.practicalMarks || 0) : 0;
-          return { obtained: total, fullMarks, weightage: policy.weightagePercent };
-        })
-      );
-
-      const gradeResult = getGradeFromPercentage(weightedPct);
-
-      return {
-        subjectId: subject.id,
-        fullMarks,
-        weightedPercentage: parseFloat(weightedPct.toFixed(1)),
-        creditHour: subject.creditHour,
-        gpa: gradeResult.gpa,
-        isAbsent: allAbsent,
-      };
-    });
-
+    const result = calculateAnnualResult(
+      subjects,
+      marksByStudent.get(student.id) ?? [],
+      policies,
+      optionalByStudent.get(student.id) ?? new Set(),
+    );
+    const bySubject = new Map(result.subjects.map((subject) => [subject.subjectId, subject]));
     return {
       studentId: student.id,
       studentName: student.name,
       rollNo: student.rollNo,
-      subjects: subjectResults,
-      // Every subject counts, absent included — credit-weighted, as on the annual report card.
-      gpa: calculateOverallGpaWeighted(subjectResults.map((s) => ({ gpa: s.gpa, creditHour: s.creditHour }))),
-      incomplete: subjectResults.some((s) => s.isAbsent),
+      subjects: subjects.map((subject) => {
+        const graded = bySubject.get(subject.id);
+        return {
+          subjectId: subject.id,
+          fullMarks: subject.fullTheoryMarks + subject.fullPracticalMarks,
+          creditHour: subject.creditHour,
+          weightedPercentage: graded?.weightedPercentage ?? null,
+          gpa: graded?.gradePoint ?? null,
+          isAbsent: graded?.isAbsent ?? false,
+          notEntered: graded?.notEntered ?? false,
+          notTaken: !graded,
+        };
+      }),
+      gpa: result.overallGpa,
+      incomplete: result.incomplete,
     };
   });
 

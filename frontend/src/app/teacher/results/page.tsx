@@ -1,9 +1,10 @@
 "use client";
 import { useState, useEffect } from "react";
-import useSWR from "swr";
+import useSWR, { mutate } from "swr";
 import { api } from "@/lib/api";
 import { formatGradeSection } from "@/lib/bsDate";
 import { useMyAssignments, type ClassTeacherSection } from "@/hooks/useReferenceData";
+import BSDatePicker from "@/components/ui/BSDatePicker";
 import { CheckCircle2, AlertTriangle, Clock, Undo2 } from "lucide-react";
 import toast from "react-hot-toast";
 
@@ -20,10 +21,21 @@ interface SubjectRow {
   missingStudents: MissingStudent[];
 }
 
+interface AttendanceDates {
+  startDate: string;
+  endDate: string;
+}
+
+interface AttendancePeriod extends AttendanceDates {
+  savedAt: string;
+}
+
 interface StatusData {
-  status: "DRAFT" | "READY" | "PUBLISHED";
+  status: "DRAFT" | "READY";
   markedReadyAt: string | null;
   markedReadyBy: string | null;
+  attendance: AttendancePeriod | null;
+  suggestedAttendance: AttendanceDates | null;
   completeness: {
     totalStudents: number;
     totalSubjects: number;
@@ -31,6 +43,57 @@ interface StatusData {
     missingCount: number;
     bySubject: SubjectRow[];
   };
+}
+
+function ReportCardAttendance({ sectionId, examTypeId, saved, suggested, onSaved }: {
+  sectionId: string;
+  examTypeId: string;
+  saved: AttendancePeriod | null;
+  suggested: AttendanceDates | null;
+  onSaved: (snapshot: AttendancePeriod) => void;
+}) {
+  const [editedStart, setStartDate] = useState<string | null>(null);
+  const [editedEnd, setEndDate] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const startDate = editedStart ?? suggested?.startDate ?? "";
+  const endDate = editedEnd ?? suggested?.endDate ?? "";
+
+  const save = async () => {
+    setSaving(true);
+    try {
+      const result = await api.post<AttendancePeriod & { studentCount: number }>("/result-status/attendance", {
+        sectionId, examTypeId, ...(saved ? {} : { startDate, endDate }),
+      });
+      onSaved(result);
+      toast.success(`Saved report-card attendance for ${result.studentCount} students`);
+    } catch (err: any) {
+      toast.error(err.message);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <section className="card p-5 mb-4">
+      <h2 className="font-display font-bold text-primary mb-1">Report-card attendance</h2>
+      {saved ? (
+        <p className="text-sm text-gray-600 mb-3">Saved period {saved.startDate} to {saved.endDate}. Updating recalculates attendance for these dates.</p>
+      ) : (
+        <>
+          <p className="text-sm text-gray-500 mb-3">
+            {suggested ? "Check the suggested dates from the attendance register and adjust them if needed." : "Enter this terminal’s first and last attendance dates."}
+          </p>
+          <div className="grid gap-3 sm:grid-cols-2 mb-3">
+            <BSDatePicker label="Start date (BS)" value={startDate} onChange={setStartDate} disabled={saving} />
+            <BSDatePicker label="End date (BS)" value={endDate} onChange={setEndDate} disabled={saving} />
+          </div>
+        </>
+      )}
+      <button type="button" onClick={save} disabled={saving || (!saved && (!startDate || !endDate || startDate > endDate))} className="btn-primary text-sm">
+        {saving ? "Saving…" : saved ? "Update saved attendance" : "Save attendance"}
+      </button>
+    </section>
+  );
 }
 
 export default function TeacherResultsPage() {
@@ -46,6 +109,9 @@ export default function TeacherResultsPage() {
     selectedSection ? `/exam-types?academicYearId=${selectedSection.academicYearId}` : null
   );
   const examTypes = examTypesData ?? [];
+  const statusKey = selectedSection && examTypes.some((exam) => exam.id === selectedExam)
+    ? `/result-status/section/${selectedSection.sectionId}/${selectedExam}`
+    : null;
 
   useEffect(() => {
     setSelectedExam(examTypesData?.[0]?.id ?? "");
@@ -58,11 +124,7 @@ export default function TeacherResultsPage() {
     data,
     isLoading: loadingStatus,
     mutate: loadStatus,
-  } = useSWR<StatusData>(
-    selectedSection && selectedExam
-      ? `/result-status/section/${selectedSection.sectionId}/${selectedExam}`
-      : null
-  );
+  } = useSWR<StatusData>(statusKey);
 
   const act = async (path: "ready" | "reopen") => {
     if (!selectedSection || !selectedExam) return;
@@ -123,24 +185,30 @@ export default function TeacherResultsPage() {
 
       {loadingStatus && <div className="card p-8 text-center text-gray-400">Loading...</div>}
 
-      {!loadingStatus && data && c && (
+      {!loadingStatus && data && c && selectedSection && statusKey && (
         <>
+          <ReportCardAttendance
+            key={`${selectedSection.sectionId}/${selectedExam}`}
+            sectionId={selectedSection.sectionId}
+            examTypeId={selectedExam}
+            saved={data.attendance}
+            suggested={data.suggestedAttendance}
+            onSaved={(attendance) => {
+              void mutate<StatusData>(statusKey, (current) => ({ ...(current ?? data), attendance, suggestedAttendance: null }), { revalidate: false });
+            }}
+          />
           <div className="card p-5 mb-4">
             <div className="flex items-start justify-between gap-4 flex-wrap">
               <div>
                 <div className="flex items-center gap-2 mb-1">
-                  {data.status === "PUBLISHED" ? (
-                    <><CheckCircle2 size={18} className="text-emerald-600" /><span className="font-display font-bold text-emerald-700">Complete</span></>
-                  ) : data.status === "READY" ? (
-                    <><Clock size={18} className="text-blue-600" /><span className="font-display font-bold text-blue-700">Marked complete</span></>
+                  {data.status === "READY" ? (
+                    <><CheckCircle2 size={18} className="text-emerald-600" /><span className="font-display font-bold text-emerald-700">Marked complete</span></>
                   ) : (
                     <><Clock size={18} className="text-gray-400" /><span className="font-display font-bold text-gray-600">Entry in progress</span></>
                   )}
                 </div>
                 <p className="text-xs text-gray-500">
-                  {data.status === "PUBLISHED"
-                    ? "Marks entry is complete."
-                    : data.status === "READY"
+                  {data.status === "READY"
                       ? `Marked complete${data.markedReadyBy ? ` by ${data.markedReadyBy}` : ""}.`
                       : "Enter the remaining marks and mark this section complete when ready."}
                 </p>

@@ -50,16 +50,13 @@ function esc(str: unknown): string {
  */
 function isSafeLogoUrl(url: string): boolean {
   if (!url) return false;
-  if (url.startsWith("data:image/")) return true;
+  if (/^data:image\/(?:png|jpe?g|webp|gif);base64,/i.test(url)) return true;
   const bucket = process.env.AWS_S3_BUCKET;
-  if (
-    bucket &&
-    url.startsWith("https://") &&
-    url.includes(`${bucket}.s3.`) &&
-    url.includes(".amazonaws.com/")
-  )
-    return true;
-  return false;
+  if (!bucket || !URL.canParse(url)) return false;
+  const parsed = new URL(url);
+  const region = process.env.AWS_S3_REGION || "ap-south-1";
+  return parsed.origin === `https://${bucket}.s3.${region}.amazonaws.com`
+    && !parsed.username && !parsed.password;
 }
 
 async function getBrowser(): Promise<Browser> {
@@ -301,6 +298,7 @@ export interface ReportCardColumnSettings {
   showGrade: boolean;
   showGpa: boolean;
   showAttendance: boolean;
+  showAnnualAttendance: boolean;
   showRemarks: boolean;
   showPromotion: boolean;
   showNepaliName: boolean;
@@ -314,6 +312,7 @@ export const defaultColumnSettings: ReportCardColumnSettings = {
   showGrade: true,
   showGpa: true,
   showAttendance: true,
+  showAnnualAttendance: true,
   showRemarks: true,
   showPromotion: true,
   showNepaliName: false,
@@ -383,10 +382,10 @@ export function buildReportCardHtml(
       const bg = i % 2 === 0 ? "#ffffff" : t.altRow;
       let midCols = "";
       if (hasPracticalCol) {
-        midCols += `<td style="text-align:center;padding:${pad.cellCenter};border:1px solid ${t.border};font-size:${fs.td};">${s.isAbsent ? "Ab" : esc(s.theoryGrade)}</td>`;
+        midCols += `<td style="text-align:center;padding:${pad.cellCenter};border:1px solid ${t.border};font-size:${fs.td};">${s.isAbsent ? "Ab" : s.notEntered ? "—" : esc(s.theoryGrade)}</td>`;
         // A theory-only subject has no practical column value even when absent
         // (practicalGrade is null); keep the structural "—" rather than Ab.
-        midCols += `<td style="text-align:center;padding:${pad.cellCenter};border:1px solid ${t.border};font-size:${fs.td};">${s.practicalGrade === null ? "—" : (s.isAbsent ? "Ab" : esc(s.practicalGrade))}</td>`;
+        midCols += `<td style="text-align:center;padding:${pad.cellCenter};border:1px solid ${t.border};font-size:${fs.td};">${s.practicalGrade === null ? "—" : (s.isAbsent ? "Ab" : s.notEntered ? "—" : esc(s.practicalGrade))}</td>`;
       }
       let resultCols = "";
       if (cols.showGrade) {
@@ -425,10 +424,8 @@ export function buildReportCardHtml(
           ${theadMid}
           ${resultHeaders}`;
 
-  // An absent or not-yet-entered paper scores 0 in the GPA, so while any is missing the GPA
-  // prints "—" rather than a figure that would read as the student's standing.
-  const gpaPending = (reportData.subjects || []).some((s: any) => s.isAbsent || s.notEntered);
-
+  const hasMissingMarks = (reportData.subjects || []).some((s: any) => s.notEntered);
+  const gpaPending = hasMissingMarks || (reportData.subjects || []).some((s: any) => s.isAbsent);
 
   const gradingScaleHtml = isGradeSheet ? `
     <table aria-label="Grading and Marking System" style="margin-bottom:8px;font-size:${fs.legend};text-align:center;">
@@ -476,15 +473,24 @@ export function buildReportCardHtml(
       ? `<div style="text-align:center;padding:6px;background:${t.promoBg};border:1px solid ${t.promoBorder};border-radius:4px;font-size:${fs.footer};font-weight:700;color:${t.positive};margin-bottom:10px;">✓ ${esc(reportData.promotedTo || "Promoted")}</div>`
       : "";
 
-  // One line under the subject table, as on the school's own printed sheets:
-  // "Grade Points Average: 2.18    Attendance: 54/58" (that term's present / total days).
   const summaryParts = [
-    `<span style="font-weight:600;font-size:${fs.footer};">Grade Points Average: <b style="color:${t.primary};">${gpaPending ? "—" : esc(reportData.overallGpa ?? "—")}</b></span>`,
+    `<span style="font-weight:600;font-size:${fs.footer};">Grade Points Average: <b style="color:${t.primary};">${gpaPending ? "—" : esc(reportData.overallGpa ?? "—")}</b>${
+      hasMissingMarks ? `<span style="display:block;margin-top:2px;font-weight:400;font-size:${fs.legend};">GPA pending until required marks are entered</span>` : ""
+    }</span>`,
   ];
-  if (cols.showAttendance && reportData.attendance) {
-    summaryParts.push(
-      `<span style="font-weight:600;font-size:${fs.footer};">Attendance: <b style="color:${t.primary};">${esc(reportData.attendance.presentDays)}/${esc(reportData.attendance.totalDays)}</b></span>`,
-    );
+  const attendanceSummary = (label: string, attendance?: { presentDays: number; totalDays: number }) =>
+    `<span style="font-weight:600;font-size:${fs.footer};">${label}${attendance
+      ? `: <b style="color:${t.primary};">${esc(attendance.presentDays)}/${esc(attendance.totalDays)}</b>`
+      : " pending"}</span>`;
+  if (cols.showAttendance) {
+    if (reportData.isTermReport === false) {
+      summaryParts.push(attendanceSummary("Final Terminal attendance", reportData.finalTermAttendance));
+      if (cols.showAnnualAttendance) {
+        summaryParts.push(attendanceSummary("Annual attendance", reportData.annualAttendancePending ? undefined : reportData.attendance));
+      }
+    } else if (reportData.attendance) {
+      summaryParts.push(attendanceSummary("Attendance", reportData.attendance));
+    }
   }
   const summaryLineHtml = `<div style="display:flex;gap:${isA5 ? "24px" : "40px"};align-items:center;margin-bottom:8px;padding:6px 8px;background:${t.rankAttBg};${isGradeSheet ? `justify-content:space-between;border:1px solid ${t.border};` : "border-radius:4px;"}flex-wrap:wrap;">${summaryParts.join("")}</div>`;
 
@@ -492,7 +498,7 @@ export function buildReportCardHtml(
     ["Student", reportData.student?.name || "—"],
     [
       "Class / Section",
-      `${reportData.student?.className || ""} / ${reportData.student?.section || ""}`,
+      [reportData.student?.className, reportData.student?.section].filter(Boolean).join(" / ") || "—",
     ],
     ["Roll No.", reportData.student?.rollNo || "—"],
     ["DOB", reportData.student?.dateOfBirth || "—"],

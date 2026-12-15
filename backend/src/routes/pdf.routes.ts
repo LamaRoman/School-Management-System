@@ -30,6 +30,7 @@ async function getColumnSettings(schoolId: string): Promise<ReportCardColumnSett
     showGrade: settings.showGrade,
     showGpa: settings.showGpa,
     showAttendance: settings.showAttendance,
+    showAnnualAttendance: settings.showAnnualAttendance,
     showRemarks: settings.showRemarks,
     showPromotion: settings.showPromotion,
     showNepaliName: settings.showNepaliName,
@@ -50,8 +51,8 @@ function recordedObservations(
   });
 }
 
-async function getObservations(studentId: string, examTypeId: string): Promise<ReportObservation[]> {
-  const ofStudentsGrade = { isActive: true, grade: { sections: { some: { students: { some: { id: studentId } } } } } };
+async function getObservations(studentId: string, examTypeId: string, gradeId: string): Promise<ReportObservation[]> {
+  const ofStudentsGrade = { isActive: true, gradeId };
   const [categories, results] = await Promise.all([
     prisma.observationCategory.findMany({ where: ofStudentsGrade, orderBy: { displayOrder: "asc" } }),
     prisma.observationResult.findMany({ where: { studentId, examTypeId, category: ofStudentsGrade } }),
@@ -160,12 +161,12 @@ router.get("/term/:studentId/:examTypeId", authenticate, authorize("ADMIN", "TEA
 
   const mode = (req.query.mode as string) === "bw" ? "bw" : "color";
 
-  const [reportData, cols, obs] = await Promise.all([
+  const [reportData, cols] = await Promise.all([
     buildTermReportData(studentId, examTypeId, schoolId),
     getColumnSettings(schoolId),
-    getObservations(studentId, examTypeId),
   ]);
   if (!reportData) throw new AppError("No marks found for this student and exam", 404);
+  const obs = await getObservations(studentId, examTypeId, reportData._gradeId);
   const html = buildReportCardHtml(reportData, mode, cols, obs);
   if (req.query.format === "html") return sendPreview(res, html, reportData.paperSize);
   const pdfBuffer = await generatePdf({
@@ -195,7 +196,7 @@ router.get("/final/:studentId/:academicYearId", authenticate, authorize("ADMIN",
     getColumnSettings(schoolId),
   ]);
   if (!reportData) throw new AppError("No report data found for this student", 404);
-  const obs = reportData._examTypeId ? await getObservations(studentId, reportData._examTypeId) : null;
+  const obs = reportData._examTypeId ? await getObservations(studentId, reportData._examTypeId, reportData._gradeId) : null;
   const html = buildReportCardHtml(reportData, mode, cols, obs);
   if (req.query.format === "html") return sendPreview(res, html, reportData.paperSize);
   const pdfBuffer = await generatePdf({
