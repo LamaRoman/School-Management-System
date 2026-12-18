@@ -633,7 +633,7 @@ export function buildBatchReportCardHtml(
         index < reportDataArray.length - 1 ? `page-break-after: always;` : "";
       return `<div style="${pageBreak}">${bodyContent}</div>`;
     })
-    .join("");
+    .join("<!--report-card-break-->");
 
   return `<!DOCTYPE html>
 <html>

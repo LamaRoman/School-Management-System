@@ -143,7 +143,7 @@ router.get("/dl/:token", async (req, res, next) => {
 });
 
 /**
- * `?format=html` on the two single-student routes: the exact HTML the PDF is printed from, for
+ * `?format=html` on individual and class routes: the exact HTML the PDF is printed from, for
  * the on-screen report card, so the screen cannot disagree with the paper. Same route, so the same school scope, student access and publish gate apply; no
  * Puppeteer, so it is cheap. The browser shows it in a sandboxed iframe (no scripts).
  */
@@ -253,6 +253,7 @@ router.get("/class/term/:sectionId/:examTypeId", authenticate, authorize("ADMIN"
 
   if (reportDataArray.length === 0) throw new AppError("No marks found for any student", 404);
   const html = buildBatchReportCardHtml(reportDataArray, mode, examType.paperSize as "A4" | "A5", cols);
+  if (req.query.format === "html") return sendPreview(res, html, examType.paperSize as "A4" | "A5");
   const pdfBuffer = await generatePdf({ html, paperSize: examType.paperSize as "A4" | "A5" });
 
   const sectionWithGrade = await prisma.section.findUniqueOrThrow({
@@ -307,6 +308,7 @@ router.get("/class/final/:sectionId/:academicYearId", authenticate, authorize("A
 
   const paperSize = (finalExamType?.paperSize as "A4" | "A5") || "A4";
   const html = buildBatchReportCardHtml(reportDataArray, mode, paperSize, cols);
+  if (req.query.format === "html") return sendPreview(res, html, paperSize);
   const pdfBuffer = await generatePdf({ html, paperSize });
 
   const sectionWithGrade = await prisma.section.findUniqueOrThrow({

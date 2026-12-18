@@ -466,6 +466,11 @@ describe("Report card design settings", () => {
       for (const path of paths) {
         await request(app).get(path + "?mode=bw").set("Authorization", authorization).expect(200);
       }
+      for (const [i, path] of paths.entries()) {
+        const local = await request(app).get(path + "?mode=bw&format=html").set("Authorization", authorization).expect(200);
+        expect(local.headers["cache-control"]).toBe("no-store");
+        expect(local.body.data.html).toBe(captured[i]);
+      }
       expect(captured).toHaveLength(paths.length);
       for (const html of captured) {
         expect(html).toContain('data-report-design="DESIGN_2"');
