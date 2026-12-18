@@ -3,7 +3,7 @@ import { api } from "./api";
 // Fetches a report card PDF from /pdf/* and either prints it via a hidden iframe
 // or saves it, honouring the filename the server put in Content-Disposition.
 // Shared by the staff report screens.
-export async function openReportCardPdf(path: string, action: "print" | "download"): Promise<void> {
+export async function openReportCardPdf(path: string, action: "print" | "download", signal?: AbortSignal, confirm?: () => Promise<void>): Promise<void> {
   // Phone/tablet browsers can't print a PDF held in a hidden iframe (iOS Safari
   // prints the host page, Android Chrome prints nothing). There, "print" opens
   // the PDF in its own tab so the viewer's own share/print menu is used. The tab
@@ -14,7 +14,7 @@ export async function openReportCardPdf(path: string, action: "print" | "downloa
 
   let res: Response;
   try {
-    res = await api.fetchRaw(path);
+    res = await api.fetchRaw(path, { signal });
   } catch (err) {
     tab?.close();
     throw err;
@@ -25,6 +25,9 @@ export async function openReportCardPdf(path: string, action: "print" | "downloa
   }
 
   const blob = await res.blob();
+  signal?.throwIfAborted();
+  if (confirm) await confirm();
+  signal?.throwIfAborted();
   const blobUrl = window.URL.createObjectURL(blob);
 
   if (viewInTab && tab) {

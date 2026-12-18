@@ -2,7 +2,7 @@
 import { useState, useEffect } from "react";
 import { api } from "@/lib/api";
 import { formatGradeSection } from "@/lib/bsDate";
-import { openReportCardPdf } from "@/lib/reportCardPdf";
+import { useReportPrinting } from "@/components/ui/useReportPrinting";
 import toast from "react-hot-toast";
 import { Printer, Download, ChevronLeft, Users } from "lucide-react";
 import ReportCardPreview from "@/components/ui/ReportCardPreview";
@@ -30,6 +30,7 @@ export default function TeacherMyClassPage() {
   const [selectedStudent, setSelectedStudent] = useState<Student | null>(null);
   const [mode, setMode] = useState<"color" | "bw">("color");
   const [loading, setLoading] = useState(true);
+  const { printReport, printOptions } = useReportPrinting();
   const [downloading, setDownloading] = useState(false);
 
   useEffect(() => {
@@ -81,7 +82,7 @@ export default function TeacherMyClassPage() {
         path = `/pdf/term/${selectedStudent.id}/${selectedExam.id}?mode=${pdfMode}`;
       }
 
-      await openReportCardPdf(path, action);
+      await printReport(path, action);
     } catch {
       toast.error("Failed to generate PDF");
     } finally {
@@ -100,21 +101,10 @@ export default function TeacherMyClassPage() {
         path = `/pdf/class/term/${selectedSection.sectionId}/${selectedExam.id}?mode=${pdfMode}`;
       }
 
-      const res = await api.fetchRaw(path);
-      if (!res.ok) throw new Error("Batch PDF generation failed");
-
-      const blob = await res.blob();
-      const blobUrl = window.URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = blobUrl;
-      const disposition = res.headers.get("Content-Disposition");
-      const filenameMatch = disposition?.match(/filename="(.+)"/);
-      a.download = filenameMatch ? filenameMatch[1] : "class-report-cards.pdf";
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      setTimeout(() => window.URL.revokeObjectURL(blobUrl), 5000);
-      toast.success("Batch PDF downloaded");
+      await printReport(path, "download", {
+        section: formatGradeSection(selectedSection.gradeName, selectedSection.sectionName),
+        exam: selectedExam.name,
+      });
     } catch {
       toast.error("Failed to generate batch PDF");
     } finally {
@@ -152,14 +142,15 @@ export default function TeacherMyClassPage() {
         </div>
       )}
 
+      {selectedExam && students.length > 0 && printOptions}
       {/* Batch download buttons */}
       {selectedExam && students.length > 0 && !selectedStudent && (
         <div className="flex gap-2 mb-4">
           <button onClick={() => downloadBatchPdf("color")} disabled={downloading} className="btn-primary text-xs">
-            <Download size={14} /> {downloading ? "Generating..." : `Download All — ${selectedExam.name} (Color)`}
+            <Download size={14} /> {downloading ? "Generating..." : `Class PDF — ${selectedExam.name} (Color)`}
           </button>
           <button onClick={() => downloadBatchPdf("bw")} disabled={downloading} className="btn-ghost text-xs border border-gray-300">
-            <Download size={14} /> {downloading ? "..." : "Download All (B&W)"}
+            <Download size={14} /> {downloading ? "..." : "Class PDF (B&W)"}
           </button>
         </div>
       )}

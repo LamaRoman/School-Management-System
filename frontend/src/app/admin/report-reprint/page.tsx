@@ -2,7 +2,7 @@
 import { useState, useEffect } from "react";
 import useSWR from "swr";
 import { api } from "@/lib/api";
-import { openReportCardPdf } from "@/lib/reportCardPdf";
+import { useReportPrinting } from "@/components/ui/useReportPrinting";
 import toast from "react-hot-toast";
 import { History, Printer, Download, ChevronLeft } from "lucide-react";
 
@@ -33,6 +33,7 @@ export default function ReportReprintPage() {
   const students = [...(roster ?? [])].sort((a, b) => (a.rollNo ?? Infinity) - (b.rollNo ?? Infinity) || a.name.localeCompare(b.name));
 
   const [examTypes, setExamTypes] = useState<ExamType[]>([]);
+  const { printReport, printOptions } = useReportPrinting();
   const [downloading, setDownloading] = useState(false);
 
   useEffect(() => {
@@ -89,7 +90,7 @@ export default function ReportReprintPage() {
         "final" in reportChoice
           ? `/pdf/final/${selectedStudent.id}/${selectedYear}?mode=${pdfMode}`
           : `/pdf/term/${selectedStudent.id}/${reportChoice.examTypeId}?mode=${pdfMode}`;
-      await openReportCardPdf(path, action);
+      await printReport(path, action);
     } catch (err: any) {
       toast.error(err.message || "Could not generate the PDF");
     } finally {
@@ -239,6 +240,7 @@ export default function ReportReprintPage() {
             </button>
           </div>
 
+          {printOptions}
           {examTypes.length === 0 ? (
             <p className="text-xs text-gray-400">No exam types found for this academic year.</p>
           ) : (
