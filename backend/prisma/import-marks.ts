@@ -21,7 +21,7 @@
 import "dotenv/config";
 import { readFileSync } from "fs";
 import { PrismaClient } from "@prisma/client";
-import { applyPlan, buildPlan, type ImportData } from "../src/services/marksImport.service";
+import { applyPlan, buildPlan, type ImportData } from "../src/modules/exams/marksImport.service";
 
 function arg(name: string): string | undefined {
   const i = process.argv.indexOf(`--${name}`);

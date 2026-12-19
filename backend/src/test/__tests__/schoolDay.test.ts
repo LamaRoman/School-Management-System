@@ -27,7 +27,7 @@ import {
   bsWeekday,
   buildDayStatus,
   isAllowedWeeklyOff,
-} from "../../services/schoolDay.service";
+} from "../../modules/calendar/schoolDay.service";
 
 let schoolA: { id: string };
 let schoolB: { id: string };

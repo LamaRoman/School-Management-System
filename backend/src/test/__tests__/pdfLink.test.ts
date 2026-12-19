@@ -23,7 +23,7 @@ import {
   authHeader,
 } from "../helpers";
 // After ../helpers (it loads the app, and express-async-errors, first).
-import * as pdfService from "../../services/pdf.service";
+import * as pdfService from "../../modules/pdf/pdf.service";
 
 let ctx: Awaited<ReturnType<typeof seedSchoolContext>>;
 let examId: string;

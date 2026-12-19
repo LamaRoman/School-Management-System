@@ -104,7 +104,7 @@ export function Bills() {
               </button>
             ))}
           </div>
-          <p className="text-sm text-slate-600">Balances by {party.toLowerCase()} reflect posted invoices, returns, and payments.</p>
+          <p className="text-sm text-slate-600">Balances by {party.toLowerCase()} reflect posted entries, returns, and payments.</p>
           {group && group.totalCredit !== "0.00" && <p className="text-sm text-slate-600">
             {side === "payable" ? "Supplier advances or credits" : "Customer advances or credits"} <strong className="ml-1 text-primary">{formatMoney(group.totalCredit)}</strong>
           </p>}
@@ -140,7 +140,7 @@ export function Bills() {
               </table>
             </div>
           ) : <p className="text-sm text-slate-600">
-            {group?.parties.length ? `No ${party.toLowerCase()} matches.` : `No posted ${side === "payable" ? "purchase" : "sales"} invoices as of this date.`}
+            {group?.parties.length ? `No ${party.toLowerCase()} matches.` : `No posted ${side === "payable" ? "purchase" : "sales"} entries as of this date.`}
           </p>}
         </>}
     </section>

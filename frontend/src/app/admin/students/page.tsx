@@ -3,10 +3,11 @@ import { useState, useRef } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import useSWR from "swr";
+import StudentPhotoPicker from "@/components/StudentPhotoPicker";
 import { api } from "@/lib/api";
 import { useGrades } from "@/hooks/useReferenceData";
 import toast from "react-hot-toast";
-import { Trash2, Edit2, X, Save, Search, Camera, UserPlus, UserMinus, RotateCcw } from "lucide-react";
+import { Trash2, Edit2, X, Save, Search, UserPlus, UserMinus, RotateCcw } from "lucide-react";
 import BSDatePicker from "@/components/ui/BSDatePicker";
 import { useConfirm } from "@/components/ui/ConfirmDialog";
 
@@ -29,6 +30,9 @@ export default function StudentsPage() {
   const [pickedGrade, setPickedGrade] = useState("");
   const [showForm, setShowForm] = useState(false);
   const [form, setForm] = useState(emptyForm);
+  const [photoChanged, setPhotoChanged] = useState(false);
+  const [readingPhoto, setReadingPhoto] = useState(false);
+  const photoVersion = useRef(0);
   const [editId, setEditId] = useState<string | null>(null);
   const editIdRef = useRef<string | null>(null);
   const [search, setSearch] = useState("");
@@ -65,10 +69,10 @@ export default function StudentsPage() {
   // reachable solely via startEdit, so editId is always set here.
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (saving || !editId) return;
+    if (saving || readingPhoto || !editId) return;
     setSaving(true);
     try {
-      const payload = { ...form, sectionId: selectedSection, rollNo: form.rollNo || undefined };
+      const payload = { ...form, photo: photoChanged ? form.photo : undefined, sectionId: selectedSection, rollNo: form.rollNo || undefined };
       await api.put(`/students/${editId}`, payload);
       toast.success("Student updated");
       setShowForm(false); setEditId(null); editIdRef.current = null; setForm(emptyForm);
@@ -77,13 +81,16 @@ export default function StudentsPage() {
   };
 
   const startEdit = async (s: Student) => {
+    const version = ++photoVersion.current;
+    setPhotoChanged(false);
+    setReadingPhoto(false);
     setForm({ name: s.name, nameNp: s.nameNp || "", rollNo: s.rollNo, dateOfBirth: s.dateOfBirth || "", gender: s.gender || "", fatherName: s.fatherName || "", motherName: s.motherName || "", guardianPhone: s.guardianPhone || "", address: s.address || "", sectionId: selectedSection, photo: undefined });
     setEditId(s.id); setShowForm(true);
     editIdRef.current = s.id;
     try {
       const full = await api.get<{ photo?: string }>(`/students/${s.id}`);
-      if (editIdRef.current !== s.id) return;
-      setForm((f) => ({ ...f, photo: full.photo || "" }));
+      if (editIdRef.current !== s.id || version !== photoVersion.current) return;
+      setForm(f => f.photo === undefined ? { ...f, photo: full.photo || "" } : f);
     } catch { /* leave photo undefined so a save doesn't clear it */ }
   };
 
@@ -194,38 +201,12 @@ export default function StudentsPage() {
             <div><label className="label">Mother's Name</label><input className="input" value={form.motherName} onChange={(e) => setForm({ ...form, motherName: e.target.value })} /></div>
             <div><label className="label">Guardian Phone</label><input className="input" value={form.guardianPhone} onChange={(e) => setForm({ ...form, guardianPhone: e.target.value })} /></div>
             <div><label className="label">Address</label><input className="input" value={form.address} onChange={(e) => setForm({ ...form, address: e.target.value })} /></div>
-            <div className="col-span-full">
-              <label className="label">Photo</label>
-              <div className="flex items-center gap-3">
-                {form.photo ? (
-                  <img src={form.photo} alt="Student" className="w-16 h-16 rounded-lg object-cover border border-gray-200" />
-                ) : (
-                  <div className="w-16 h-16 rounded-lg bg-gray-100 flex items-center justify-center border border-gray-200">
-                    <Camera size={20} className="text-gray-400" />
-                  </div>
-                )}
-                <div className="flex-1">
-                  <input type="file" accept="image/*" className="hidden" id="photo-upload"
-                    onChange={(e) => {
-                      const file = e.target.files?.[0];
-                      if (!file) return;
-                      if (file.size > 500 * 1024) { toast.error("Photo must be under 500KB"); return; }
-                      const reader = new FileReader();
-                      reader.onload = (ev) => setForm({ ...form, photo: ev.target?.result as string });
-                      reader.readAsDataURL(file);
-                    }}
-                  />
-                  <label htmlFor="photo-upload" className="btn-outline text-xs cursor-pointer inline-flex items-center gap-2">
-                    <Camera size={14} /> {form.photo ? "Change Photo" : "Upload Photo"}
-                  </label>
-                  {form.photo && (
-                    <button type="button" onClick={() => setForm({ ...form, photo: "" })} className="ml-2 text-xs text-red-500 hover:underline">Remove</button>
-                  )}
-                  <p className="text-xs text-gray-400 mt-1">Max 500KB. JPG or PNG.</p>
-                </div>
-              </div>
-            </div>
-            <div className="col-span-full flex justify-end"><button type="submit" disabled={saving} className="btn-primary"><Save size={16} /> {saving ? "Saving..." : "Update"}</button></div>
+            <StudentPhotoPicker key={editId} photo={form.photo} processing={readingPhoto}
+              disabled={saving} onProcessing={setReadingPhoto} onChange={photo => {
+                setPhotoChanged(true);
+                setForm(current => ({ ...current, photo }));
+              }} />
+            <div className="col-span-full flex justify-end"><button type="submit" disabled={saving || readingPhoto} className="btn-primary"><Save size={16} /> {saving ? "Saving..." : "Update"}</button></div>
           </form>
         </div>
       )}

@@ -1,7 +1,7 @@
 import app from "./app";
-import { closeBrowser } from "./services/pdf.service";
-import { purgeDueSchools } from "./services/schoolDeletion.service";
-import { cleanupExpiredAuthRecords } from "./middleware/auth";
+import { closeBrowser } from "./modules/pdf/pdf.service";
+import { purgeDueSchools } from "./modules/schools/schoolDeletion.service";
+import { cleanupExpiredAuthRecords } from "./modules/auth/auth";
 import logger from "./utils/logger";
 
 // ─── Validate required env vars on startup ────────────────

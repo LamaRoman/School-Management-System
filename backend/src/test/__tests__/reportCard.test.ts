@@ -18,8 +18,8 @@ import {
   loginAs,
   authHeader,
 } from "../helpers";
-import * as pdfService from "../../services/pdf.service";
-import { closeBrowser, generatePdf, getPdfConcurrency } from "../../services/pdf.service";
+import * as pdfService from "../../modules/pdf/pdf.service";
+import { closeBrowser, generatePdf, getPdfConcurrency } from "../../modules/pdf/pdf.service";
 
 /**
  * Capture the HTML handed to the PDF renderer for the next request, so a test

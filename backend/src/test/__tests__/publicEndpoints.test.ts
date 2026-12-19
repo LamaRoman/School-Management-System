@@ -1,3 +1,4 @@
+import sharp from "sharp";
 /**
  * Unauthenticated /public/* surface (S5, S6a, S6c, S6e, S8)
  *
@@ -214,8 +215,6 @@ describe("S5 — exam types are school-scoped in the PDF builders", () => {
 
 describe("S8 — student photos have a server-side size cap", () => {
   it("rejects a photo far larger than the browser would ever send", async () => {
-    // The browser check is 500KB and lives only in admin/students/page.tsx, so
-    // the effective server cap was express.json's 5mb.
     const oversized = "data:image/png;base64," + "A".repeat(900_000);
 
     const res = await request(app)
@@ -227,15 +226,31 @@ describe("S8 — student photos have a server-side size cap", () => {
     expect(await prisma.student.count({ where: { name: "Oversized Photo" } })).toBe(0);
   });
 
-  it("still accepts a photo the size the UI actually produces", async () => {
-    const realistic = "data:image/png;base64," + "A".repeat(400_000);
-
-    const res = await request(app)
-      .post("/students")
-      .set("Authorization", authHeader(adminToken))
-      .send({ name: "Normal Photo", sectionId, photo: realistic });
-
-    expect(res.status).toBeLessThan(300);
-    await prisma.student.deleteMany({ where: { name: "Normal Photo" } });
+  it("checks decoded size, image content and preserves the stored photo after rejection", async () => {
+    const limit = 300 * 1024;
+    const image = sharp({ create: { width: 4, height: 4, channels: 3, background: "blue" } });
+    const png = await image.png().toBuffer();
+    const padded = (size: number) => "data:image/png;base64," + Buffer.concat([png], size).toString("base64");
+    const auth = authHeader(adminToken);
+    const created = await request(app).post("/students").set("Authorization", auth)
+      .send({ name: "Normal Photo", sectionId, photo: padded(limit - 1) }).expect(201);
+    const { id, photo } = created.body.data;
+    expect(photo).toBeTruthy();
+    for (const invalid of [padded(limit), padded(limit + 1), "data:image/png;base64,AAAA",
+      "data:image/jpeg;base64," + png.toString("base64"), "data:image/gif;base64,R0lGODlh"]) {
+      await request(app).put("/students/" + id).set("Authorization", auth).send({ photo: invalid }).expect(400);
+    }
+    expect((await prisma.student.findUniqueOrThrow({ where: { id } })).photo).toBe(photo);
+    const webp = "data:image/webp;base64," + (await image.webp().toBuffer()).toString("base64");
+    const optimized = await request(app).put("/students/" + id).set("Authorization", auth).send({ photo: webp }).expect(200);
+    expect(optimized.body.data.photo).toBe(webp);
+    const unrelated = await request(app).put("/students/" + id).set("Authorization", auth).send({ name: "Renamed Photo" }).expect(200);
+    expect(unrelated.body.data.photo).toBe(webp);
+    const jpeg = await image.jpeg().toBuffer();
+    await request(app).put("/students/" + id).set("Authorization", auth)
+      .send({ photo: "data:image/jpeg;base64," + jpeg.toString("base64") }).expect(200);
+    await request(app).post("/students/bulk").set("Authorization", auth)
+      .send({ sectionId, students: [{ name: "Rejected photo", photo: padded(limit) }] }).expect(400);
+    expect(await prisma.student.count({ where: { name: "Rejected photo" } })).toBe(0);
   });
 });

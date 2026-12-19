@@ -1,4 +1,4 @@
-import { countReceipts, feeReceiptTiming, normalizeReceiptDate, receiptDateVariants, todayInNepalBS } from "../../services/feeReceiptDate.service";
+import { countReceipts, feeReceiptTiming, normalizeReceiptDate, receiptDateVariants, todayInNepalBS } from "../../modules/fees/feeReceiptDate.service";
 
 describe("fee receipt dates", () => {
   it("changes the accounting date at midnight in Nepal even when it is still the previous UTC day", () => {

@@ -6,6 +6,7 @@
  */
 
 import request from "supertest";
+import sharp from "sharp";
 import {
   app,
   prisma,
@@ -387,11 +388,19 @@ it("enrolls an approved applicant exactly once when several requests arrive toge
   const accountant = await createTestUser(ctx.school.id, "ACCOUNTANT");
   const auth = authHeader((await loginAs(accountant.email)).token);
   const studentName = "Concurrent Enrollment Applicant";
+  const bytes = await sharp({ create: { width: 8, height: 10, channels: 3, background: "green" } }).webp().toBuffer();
+  const photo = "data:image/webp;base64," + bytes.toString("base64");
   const admission = await request(app).post("/admissions").set("Authorization", auth).send({
-    studentName, appliedDate: "2081/01/05", academicYearId: ctx.year.id,
+    studentName, photo, appliedDate: "2081/01/05", academicYearId: ctx.year.id,
     applyingForGradeId: ctx.grade.id, guardianName: "Enrollment Guardian",
   }).expect(201);
   const path = `/admissions/${admission.body.data.id}`;
+  const admissionId = admission.body.data.id;
+  expect(await prisma.admissionPhoto.findUnique({ where: { admissionId } })).toMatchObject({ photo });
+  const roster = await request(app).get("/admissions").set("Authorization", auth).expect(200);
+  expect(roster.text).not.toContain(photo);
+  await request(app).post(path + "/enroll").set("Authorization", auth).send({ sectionId: ctx.section.id }).expect(409);
+  expect(await prisma.admissionPhoto.findUnique({ where: { admissionId } })).toMatchObject({ photo });
   await request(app).post(`${path}/approve`).set("Authorization", auth).send({ reviewedDate: "2081/01/06" }).expect(200);
   const attempts = await Promise.all([1, 2, 3].map(() => request(app)
     .post(`${path}/enroll`).set("Authorization", auth).send({ sectionId: ctx.section.id })));
@@ -400,5 +409,31 @@ it("enrolls an approved applicant exactly once when several requests arrive toge
   expect(winner.body.data).not.toHaveProperty("accountCreated");
   expect(await prisma.user.count({ where: { studentId: winner.body.data.studentId } })).toBe(0);
   const students = await prisma.student.findMany({ where: { name: studentName, sectionId: ctx.section.id } });
-  expect(students).toMatchObject([{ id: winner.body.data.studentId, guardianName: "Enrollment Guardian" }]);
+  expect(await prisma.admissionPhoto.findUnique({ where: { admissionId } })).toBeNull();
+  expect(students).toMatchObject([{ id: winner.body.data.studentId, photo, guardianName: "Enrollment Guardian" }]);
+});
+
+it("keeps application photos optional and rejects invalid or oversized photos before creating a record", async () => {
+  const auth = authHeader(adminToken);
+  const application = { studentName: "Optional photo", academicYearId: ctx.year.id, applyingForGradeId: ctx.grade.id, appliedDate: "2081/01/08" };
+  for (const photo of ["data:image/jpeg;base64,AAAA", "data:image/webp;base64," + Buffer.alloc(300 * 1024).toString("base64")]) {
+    await request(app).post("/admissions").set("Authorization", auth).send({ ...application, photo }).expect(400);
+  }
+  expect(await prisma.admission.count({ where: { studentName: application.studentName } })).toBe(0);
+  const { body } = await request(app).post("/admissions").set("Authorization", auth).send(application).expect(201);
+  const path = "/admissions/" + body.data.id;
+  await request(app).post(path + "/approve").set("Authorization", auth).send({ reviewedDate: "2081/01/09" }).expect(200);
+  const enrolled = await request(app).post(path + "/enroll").set("Authorization", auth).send({ sectionId: ctx.section.id }).expect(200);
+  expect((await prisma.student.findUniqueOrThrow({ where: { id: enrolled.body.data.studentId } })).photo).toBeNull();
+});
+
+it("cleans up an application photo when the pending application is deleted", async () => {
+  const auth = authHeader(adminToken);
+  const bytes = await sharp({ create: { width: 6, height: 8, channels: 3, background: "blue" } }).png().toBuffer();
+  const { body } = await request(app).post("/admissions").set("Authorization", auth).send({
+    studentName: "Deleted application", appliedDate: "2081/01/08", academicYearId: ctx.year.id,
+    applyingForGradeId: ctx.grade.id, photo: "data:image/png;base64," + bytes.toString("base64"),
+  }).expect(201);
+  await request(app).delete("/admissions/" + body.data.id).set("Authorization", auth).expect(200);
+  expect(await prisma.admissionPhoto.findUnique({ where: { admissionId: body.data.id } })).toBeNull();
 });

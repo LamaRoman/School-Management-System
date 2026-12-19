@@ -46,6 +46,7 @@ enum ResultStatus {
 // ─── SCHOOL ─────────────────────────────────────────────
 
 model School {
+  feeNotices FeeNotice[]
   id        String   @id @default(cuid())
   name      String
   nameNp    String?  @map("name_np")
@@ -136,6 +137,8 @@ model Announcement {
 // ─── ACADEMIC YEAR ──────────────────────────────────────
 
 model AcademicYear {
+  feeStarts StudentFeeStart[]
+  feeNotices FeeNotice[]
   id        String   @id @default(cuid())
   schoolId  String   @map("school_id")
   yearBS    String   @map("year_bs")
@@ -357,6 +360,8 @@ model GradingPolicy {
 // ─── STUDENT ────────────────────────────────────────────
 
 model Student {
+  feeStarts StudentFeeStart[]
+  feeNotices FeeNotice[]
   id            String   @id @default(cuid())
   name          String
   nameNp        String?  @map("name_np")
@@ -775,7 +780,67 @@ model StudentFeeOverride {
   @@map("student_fee_overrides")
 }
 
+// Missing rows retain the original full-year behavior, including following promotion.
+model StudentFeeStart {
+  studentId      String @map("student_id")
+  academicYearId String @map("academic_year_id")
+  month          Int
+  student        Student @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  academicYear   AcademicYear @relation(fields: [academicYearId], references: [id], onDelete: Cascade)
+
+  @@id([studentId, academicYearId])
+  @@index([academicYearId])
+  @@map("student_fee_starts")
+}
+
+model FeeNoticeRevision {
+  id String @id @default(cuid())
+  noticeId String @map("notice_id")
+  version Int
+  snapshot Json
+  reason String
+  action String
+  actorId String @map("actor_id")
+  createdAt DateTime @default(now()) @map("created_at")
+  notice FeeNotice @relation(fields: [noticeId], references: [id], onDelete: Cascade)
+  @@unique([noticeId, version])
+  @@map("fee_notice_revisions")
+}
+
+model FeeNotice {
+  dueDate String? @map("due_date")
+  cancelledAt DateTime? @map("cancelled_at")
+  version Int @default(1)
+  history FeeNoticeRevision[]
+  @@index([schoolId, academicYearId, issuedAt])
+  id             String @id @default(cuid())
+  schoolId       String @map("school_id")
+  academicYearId String @map("academic_year_id")
+  studentId      String @map("student_id")
+  month          String
+  sequence       Int
+  reference      String
+  issuedBy       String @map("issued_by")
+  issuedAt       DateTime @default(now()) @map("issued_at")
+  snapshot       Json
+  school         School @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+  student        Student @relation(fields: [studentId], references: [id], onDelete: Restrict)
+  academicYear   AcademicYear @relation(fields: [academicYearId], references: [id], onDelete: Restrict)
+  payments       FeePayment[]
+
+  @@unique([schoolId, reference])
+  @@unique([schoolId, academicYearId, month, sequence])
+  @@unique([schoolId, academicYearId, month, studentId])
+  @@index([studentId, academicYearId])
+  @@map("fee_notices")
+}
+
 model FeePayment {
+  noticeVersion Int? @map("notice_version")
+  noticeId String? @map("notice_id")
+  notice FeeNotice? @relation(fields: [noticeId], references: [id], onDelete: Restrict)
+  externalReceipt String? @map("external_receipt")
+  @@index([noticeId])
   id              String   @id @default(cuid())
   studentId       String   @map("student_id")
   feeCategoryId   String   @map("fee_category_id")
@@ -905,7 +970,16 @@ model Homework {
 }
 // ─── ADMISSION ──────────────────────────────────────────
 
+// Keep photo data out of the application list, even with inline storage.
+model AdmissionPhoto {
+  admissionId String @id @map("admission_id")
+  photo String
+  admission Admission @relation(fields: [admissionId], references: [id], onDelete: Cascade)
+  @@map("admission_photos")
+}
+
 model Admission {
+  pendingPhoto AdmissionPhoto?
   id              String   @id @default(cuid())
   studentName     String   @map("student_name")
   studentNameNp   String?  @map("student_name_np")
@@ -1103,6 +1177,11 @@ model AccountingLedger {
 }
 
 model AccountingJournal {
+  fiscalRef String? @map("fiscal_ref")
+  settledDocumentId String? @map("settled_document_id")
+  settledDocument StockDocument? @relation("LaterSettlement", fields: [settledDocumentId], references: [id], onDelete: SetNull)
+  @@index([settledDocumentId])
+  @@unique([schoolId, fiscalRef])
   id          String      @id @default(cuid())
   schoolId    String      @map("school_id")
   number      Int
@@ -1118,7 +1197,8 @@ model AccountingJournal {
   school    School           @relation(fields: [schoolId], references: [id], onDelete: Cascade)
   createdBy User             @relation(fields: [createdById], references: [id], onDelete: Restrict)
   lines     AccountingLine[]
-  stockDocuments StockDocument[]
+  stockDocuments StockDocument[] @relation("StockPosting")
+  stockSettlements StockDocument[] @relation("StockSettlement")
   bankReconciliationMatches BankReconciliationMatch[]
 
   recognizedFeePayments FeePayment[]
@@ -1241,6 +1321,13 @@ model StockItem {
 }
 
 model StockDocument {
+  subsequentPayments AccountingJournal[] @relation("LaterSettlement")
+  partyPan String? @map("party_pan")
+  evidence Bytes? @map("evidence")
+  evidenceType String? @map("evidence_type")
+  documentDate String? @map("document_date")
+  missingRefReason String? @map("missing_ref_reason")
+  @@index([schoolId, externalRef])
   id              String            @id @default(cuid())
   schoolId        String            @map("school_id")
   journalId       String            @unique @map("journal_id")
@@ -1253,7 +1340,9 @@ model StockDocument {
   vatAmount       Decimal           @default(0) @map("vat_amount") @db.Decimal(16, 2)
 
   school      School              @relation(fields: [schoolId], references: [id], onDelete: Cascade)
-  journal     AccountingJournal   @relation(fields: [schoolId, journalId], references: [schoolId, id], onDelete: NoAction)
+  settlementId String? @unique @map("settlement_id")
+  settlement   AccountingJournal? @relation("StockSettlement", fields: [schoolId, settlementId], references: [schoolId, id], onDelete: NoAction)
+  journal     AccountingJournal   @relation("StockPosting", fields: [schoolId, journalId], references: [schoolId, id], onDelete: NoAction)
   partyLedger AccountingLedger    @relation(fields: [schoolId, partyLedgerId], references: [schoolId, id], onDelete: NoAction)
   original    StockDocument?       @relation("InvoiceReturns", fields: [schoolId, originalId], references: [schoolId, id], onDelete: NoAction)
   returns     StockDocument[]      @relation("InvoiceReturns")
@@ -1267,6 +1356,7 @@ model StockDocument {
 }
 
 model StockDocumentLine {
+  discount Decimal? @db.Decimal(16, 2)
   id             String  @id @default(cuid())
   schoolId       String  @map("school_id")
   documentId     String  @map("document_id")

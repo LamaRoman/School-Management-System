@@ -21,15 +21,19 @@ interface Item {
 interface Catalog { groups: Group[]; items: Item[] }
 interface PartyLedger { id: string; name: string; group: string; managedByStock: boolean; feeRole?: string | null }
 interface InvoiceLine {
-  id: string; quantity: string; unitPrice: string; amount: string; cost: string; vatAmount: string; vatRate?: string | null;
+  id: string; quantity: string; unitPrice: string; discount?: string; amount: string; cost: string; vatAmount: string; vatRate?: string | null;
   item: Pick<Item, "id" | "code" | "name" | "unit">;
   returns: { quantity: string }[];
 }
+interface LinkedVoucher { number: number; fiscalRef?: string; postingDate: string; kind: "PAYMENT" | "RECEIPT"; lines: { debit: string }[] }
 interface Document {
-  id: string; kind: Kind; total: string; vatAmount: string; externalRef: string | null;
+  linkedBalance: string; subsequentPayments: LinkedVoucher[];
+  id: string; kind: Kind; total: string; vatAmount: string; externalRef: string | null; documentDate?: string; missingRefReason?: string;
+  evidenceType?: string; partyPan?: string;
+  settlement?: { number: number; kind: "PAYMENT" | "RECEIPT"; lines: { debit: string }[] };
   partyLedger: { name: string };
-  journal: { number: number; postingDate: string; narration: string };
-  original: { id: string; kind: Kind; journal: { number: number } } | null;
+  journal: { number: number; fiscalRef?: string; postingDate: string; narration: string };
+  original: { id: string; kind: Kind; journal: { number: number; fiscalRef?: string } } | null;
   lines: InvoiceLine[];
 }
 interface DocumentPage { documents: Document[]; nextBefore: number | null }
@@ -261,7 +265,7 @@ function StockCatalog({ catalog, onChange, readOnly }: { catalog: Catalog; onCha
   );
 }
 
-interface DraftItem { key: number; itemId: string; quantity: string; unitPrice: string; vat: string; unit: string }
+interface DraftItem { discount?: string; key: number; itemId: string; quantity: string; unitPrice: string; vat: string; unit: string }
 
 function VoucherForm({ kind, catalog, ledgers, original, onPost, onClose }: {
   kind: Kind; catalog: Catalog; ledgers: PartyLedger[]; original?: Document;
@@ -269,6 +273,12 @@ function VoucherForm({ kind, catalog, ledgers, original, onPost, onClose }: {
 }) {
   const [date, setDate] = useState(getTodayBS);
   const [narration, setNarration] = useState("");
+  const [cashLedger, setCashLedger] = useState("");
+  const [payment, setPayment] = useState("");
+  const [file, setFile] = useState<File>();
+  const [partyPan, setPartyPan] = useState(original?.partyPan ?? "");
+  const [documentDate, setDocumentDate] = useState("");
+  const [reason, setReason] = useState("");
   const [reference, setReference] = useState("");
   const [party, setParty] = useState("");
   const [addingParty, setAddingParty] = useState(false);
@@ -314,7 +324,8 @@ function VoucherForm({ kind, catalog, ledgers, original, onPost, onClose }: {
   let vatPaisa = BigInt(0);
   for (const item of items) {
     if (!/^\d{1,9}(?:\.\d{1,3})?$/.test(item.quantity) || !/^\d{1,11}(?:\.\d{1,2})?$/.test(item.unitPrice)) continue;
-    const line = (minorUnits(item.quantity, 3) * minorUnits(item.unitPrice, 2) + BigInt(500)) / BigInt(1000);
+    const discount = /^\d{1,14}(?:\.\d{1,2})?$/.test(item.discount ?? "") ? minorUnits(item.discount!, 2) : BigInt(0);
+    const line = (minorUnits(item.quantity, 3) * minorUnits(item.unitPrice, 2) + BigInt(500)) / BigInt(1000) - discount;
     subtotalPaisa += line;
     if (!includeVAT || !/^\d{1,3}(?:\.\d{1,2})?$/.test(item.vat)) continue;
     const vat = minorUnits(item.vat, 2);
@@ -326,30 +337,39 @@ function VoucherForm({ kind, catalog, ledgers, original, onPost, onClose }: {
     if (busy || addingParty || partySaving) return;
     setError("");
     if (original && !Object.values(returns).some(value => value && Number(value) > 0)) {
-      setError("Enter a return quantity for at least one invoice line.");
+      setError("Enter a return quantity for at least one transaction line.");
       return;
     }
-    const header = { kind, postingDate: date, externalRef: reference, narration };
+    if (!reference.trim() && !reason.trim()) return setError("Enter a document number or explain why it is unavailable.");
+    if (reference.trim() && !documentDate) return setError("Choose the original document date.");
+    if (file && file.size > 2097152) return setError("Choose an attachment up to 2 MB.");
+    const header = { partyPan: partyPan || undefined, kind, postingDate: date, externalRef: reference.trim(), narration,
+      settlement: cashLedger ? { ledgerId: cashLedger, amount: payment } : undefined,
+      documentDate: documentDate || undefined, missingRefReason: reference.trim() ? undefined : reason.trim() };
     const payload = original ? {
       ...header, originalId: original.id, lines: original.lines.flatMap(line => {
         const quantity = returns[line.id];
         return quantity && Number(quantity) > 0 ? [{ originalLineId: line.id, quantity }] : [];
       }),
     } : {
-      ...header, partyLedgerId: party, lines: items.map(({ itemId, quantity, unitPrice, vat, unit }) => ({
-        itemId, quantity, unitPrice,
+      ...header, partyLedgerId: party, lines: items.map(({ itemId, quantity, unitPrice, discount, vat, unit }) => ({
+        itemId, quantity, unitPrice, discount: discount || undefined,
         ...(purchase && unit.trim() ? { unit: unit.trim() } : {}),
         ...(includeVAT && vat && Number(vat) > 0 ? { vatRate: vat } : {}),
       })),
     };
-    const fingerprint = JSON.stringify(payload);
-    if (retry.current?.fingerprint !== fingerprint) retry.current = { fingerprint, key: crypto.randomUUID() };
     setBusy(true);
     try {
-      const carriesVAT = original ? minorUnits(original.vatAmount ?? "0", 2) > BigInt(0) : includeVAT;
-      // A backend that predates VAT must reject this request instead of ignoring the tax fields.
-      const path = carriesVAT ? "/inventory/documents/with-vat" : "/inventory/documents";
-      const document = await api.post<Document>(path, { ...payload, requestKey: retry.current.key });
+      const evidence = file ? await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onerror = () => reject(new Error("Could not read the attachment."));
+        reader.onload = () => resolve(String(reader.result));
+        reader.readAsDataURL(file);
+      }) : undefined;
+      const fingerprint = JSON.stringify({ ...payload, evidence });
+      if (retry.current?.fingerprint !== fingerprint) retry.current = { fingerprint, key: crypto.randomUUID() };
+      const path = "/inventory/entries";
+      const document = await api.post<Document>(path, { ...payload, evidence, requestKey: retry.current.key });
       onPost(document);
     } catch (err) {
       setError(errorMessage(err));
@@ -366,11 +386,11 @@ function VoucherForm({ kind, catalog, ledgers, original, onPost, onClose }: {
       </div>
       {original ? (
         <p className="rounded-lg bg-slate-100 p-3 text-sm text-primary">
-          Original {voucherName(original.kind, original.journal.number)} · {original.partyLedger.name} · {formatBSDateLong(original.journal.postingDate)}
+          Original {original.journal.fiscalRef ?? voucherName(original.kind, original.journal.number)} · {original.partyLedger.name} · {formatBSDateLong(original.journal.postingDate)}
         </p>
       ) : (
         <p className="text-sm text-slate-600">
-          {kind === "PURCHASE" ? "Record a supplier invoice on credit." : "Record a customer invoice on credit."}
+          {kind === "PURCHASE" ? "Record a purchase from a supplier bill." : "Record a sale from an existing sales document."}
           {!catalog.items.length && " Create a stock item in the Stock tab first."}
         </p>
       )}
@@ -397,7 +417,15 @@ function VoucherForm({ kind, catalog, ledgers, original, onPost, onClose }: {
             )}
           </select>
         </div>}
-        <label className={nameClass}>External reference (optional)<input maxLength={100} className={inputClass} value={reference} onChange={event => setReference(event.target.value)} /></label>
+        <label className={nameClass}>{original ? "Return document no." : "Original bill / receipt no."}<input maxLength={100} className={inputClass} value={reference} onChange={event => setReference(event.target.value)} /></label>
+        <label className={nameClass}>Party PAN / VAT no. (optional)
+          <input className={inputClass} value={partyPan} inputMode="numeric" pattern="[0-9]{9}" maxLength={9} onChange={event => setPartyPan(event.target.value)} />
+        </label>
+        <label className={nameClass}>Supporting bill (PDF, PNG or JPEG, up to 2 MB)
+          <input className={inputClass} type="file" accept="application/pdf,image/jpeg,image/png" onChange={event => setFile(event.target.files?.[0])} />
+        </label>
+        <BSDatePicker label="Document date (BS)" value={documentDate} onChange={setDocumentDate} required={!!reference.trim()} />
+        {!reference.trim() && <label className={nameClass}>Reason if no document number<input className={inputClass} required maxLength={250} value={reason} onChange={event => setReason(event.target.value)} /></label>}
       </div>
       {addingParty && <fieldset id="new-invoice-party" className="rounded-lg border border-slate-200 bg-slate-50 p-3">
         <legend className="px-1 text-sm font-semibold text-primary">{purchase ? "Sundry Creditors" : "Sundry Debtors"}</legend>
@@ -416,7 +444,7 @@ function VoucherForm({ kind, catalog, ledgers, original, onPost, onClose }: {
       </fieldset>}
       {!original && <label className="flex items-center gap-2 text-sm font-medium text-primary">
         <input type="checkbox" checked={includeVAT} onChange={event => setIncludeVAT(event.target.checked)} />
-        {purchase ? "Record recoverable VAT shown on this invoice" : "Add VAT to this invoice"}
+        {purchase ? "Record recoverable VAT from the supplier bill" : "Record VAT from the original sales document"}
       </label>}
       {original ? (
         <div className="space-y-2">
@@ -424,7 +452,7 @@ function VoucherForm({ kind, catalog, ledgers, original, onPost, onClose }: {
             const available = availableReturn(line);
             return (
               <div key={line.id} className="grid items-end gap-2 rounded-lg border border-slate-200 p-3 sm:grid-cols-2">
-                <div className="text-sm"><strong className="text-primary">{line.item.name}</strong><p className="text-slate-600">{displayUnits(available, 3, true)}{line.item.unit && ` ${line.item.unit}`} remaining to return · {amount(line.unitPrice)} per unit</p></div>
+                <div className="text-sm"><strong className="text-primary">{line.item.name}</strong><p className="text-slate-600">{displayUnits(available, 3, true)}{line.item.unit && ` ${line.item.unit}`} remaining to return · {amount(line.unitPrice)} per unit{Number(line.discount) > 0 && " before discount"}</p></div>
                 <label className={nameClass}>Quantity to return
                   <input className={inputClass} type="number" inputMode="decimal" step="0.001" min="0"
                     max={Number(available) / 1000} value={returns[line.id] ?? ""} disabled={available === BigInt(0)}
@@ -448,6 +476,7 @@ function VoucherForm({ kind, catalog, ledgers, original, onPost, onClose }: {
               </select></label>
               <label className={nameClass}>Quantity<input className={inputClass} type="number" inputMode="decimal" min="0.001" step="0.001" value={item.quantity} onChange={event => update({ quantity: event.target.value })} required /></label>
               <label className={nameClass}>{includeVAT ? "Unit price before VAT (Rs)" : "Unit price (Rs)"}<input className={inputClass} type="number" inputMode="decimal" min="0.01" step="0.01" value={item.unitPrice} onChange={event => update({ unitPrice: event.target.value })} required /></label>
+              <label className={nameClass}>Line discount (Rs)<input type="number" min="0" step="0.01" className={inputClass} value={item.discount ?? ""} onChange={event => update({ discount: event.target.value })} /></label>
               {includeVAT && <label className={nameClass}>VAT rate (%)
                 <input className={inputClass} type="number" inputMode="decimal" min="0" max="100" step="0.01"
                   placeholder="Optional" value={item.vat}
@@ -469,10 +498,22 @@ function VoucherForm({ kind, catalog, ledgers, original, onPost, onClose }: {
           }}><Plus size={15} /> Add Item</button>
         </div>
       )}
+      <div className="grid gap-3 sm:grid-cols-2">
+        <label className={nameClass}>{original ? "Refund" : "Payment"} at posting
+          <select className={inputClass} value={cashLedger} onChange={event => setCashLedger(event.target.value)}>
+            <option value="">On account · no cash movement</option>
+            {ledgers.filter(l => ["BANK_ACCOUNTS", "CASH_IN_HAND"].includes(l.group)).map(l =>
+              <option key={l.id} value={l.id}>{l.name}</option>)}
+          </select>
+        </label>
+        {cashLedger && <label className={nameClass}>Amount {purchase || kind === "CREDIT_NOTE" ? "paid" : "received"} (Rs)
+          <input required type="number" min="0.01" step="0.01" className={inputClass} value={payment} onChange={event => setPayment(event.target.value)} />
+        </label>}
+      </div>
       <label className={`block ${nameClass}`}>Narration<textarea className={inputClass} rows={2} maxLength={500} required value={narration} onChange={event => setNarration(event.target.value)} /></label>
       {error && <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-800">{error}</p>}
       <div className="flex flex-wrap items-center justify-between gap-2">
-        {original ? <span className="text-sm text-slate-600">The return uses the original invoice price and VAT.</span> : (
+        {original ? <span className="text-sm text-slate-600">The return uses the original transaction price and VAT.</span> : (
           <dl className="flex flex-wrap gap-x-4 gap-y-1 text-sm text-primary">
             {includeVAT && <><div><dt>Subtotal</dt><dd>Rs {displayUnits(subtotalPaisa, 2)}</dd></div>
               <div><dt>VAT</dt><dd>Rs {displayUnits(vatPaisa, 2)}</dd></div></>}
@@ -485,26 +526,91 @@ function VoucherForm({ kind, catalog, ledgers, original, onPost, onClose }: {
   );
 }
 
-function DocumentDetails({ doc, onReturn, onOriginal, returnAction }: {
+function RecordSettlement({ doc, ledgers }: { doc: Document; ledgers: PartyLedger[] }) {
+  const [date, setDate] = useState(getTodayBS);
+  const [message, setMessage] = useState("");
+  const [busy, setBusy] = useState(false);
+  const pending = useRef<{ signature: string; key: string } | null>(null);
+  const { mutate } = useSWRConfig();
+  const outgoing = (doc.kind === "PURCHASE") === (Number(doc.linkedBalance) > 0);
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (busy) return;
+    const form = event.currentTarget;
+    const fields = new FormData(form);
+    const payload = { ledgerId: fields.get("ledger"), amount: fields.get("amount"), postingDate: date, kind: outgoing ? "PAYMENT" : "RECEIPT" };
+    const signature = JSON.stringify(payload);
+    if (pending.current?.signature !== signature) pending.current = { signature, key: crypto.randomUUID() };
+    setBusy(true);
+    try {
+      const result = await api.post<{ fiscalRef: string }>("/inventory/documents/" + doc.id + "/settlements",
+        { ...payload, requestKey: pending.current.key });
+      setMessage("Recorded " + result.fiscalRef);
+      form.reset();
+      await mutate(key => typeof key === "string" && (key.startsWith("/inventory/documents") || key.startsWith("/accounting/")));
+      pending.current = null;
+    } catch (error) { setMessage(errorMessage(error)); }
+    finally { setBusy(false); }
+  }
+  return <div className="my-3 space-y-2 text-sm">
+    <p>Balance from linked vouchers · {amount(doc.linkedBalance)}</p>
+    {Number(doc.linkedBalance) !== 0 && <form onSubmit={submit} className="space-y-2">
+      <p>Check the party ledger first. Separate manual vouchers are excluded from this balance.</p>
+      <div className="grid gap-3 sm:grid-cols-3">
+        <BSDatePicker label="Posting date" required value={date} onChange={setDate} />
+        <label>Cash or bank<select className={inputClass} required name="ledger"><option value="">Choose account</option>
+          {ledgers.filter(l => ["CASH_IN_HAND", "BANK_ACCOUNTS"].includes(l.group)).map(l => <option key={l.id} value={l.id}>{l.name}</option>)}
+        </select></label>
+        <label>Amount (Rs)<input className={inputClass} name="amount" required type="number" min="0.01" step="0.01" max={Math.abs(Number(doc.linkedBalance))} /></label>
+      </div>
+      <button disabled={busy} className="btn-outline text-xs">{outgoing ? "Record payment" : "Record receipt"}</button>
+    </form>}
+    <p role="status">{message}</p>
+  </div>;
+}
+
+function DocumentDetails({ doc, onReturn, onOriginal, returnAction, ledgers }: {
+  ledgers: PartyLedger[];
   doc: Document; onReturn?: (doc: Document) => void; onOriginal: (number: number) => void; returnAction: string;
 }) {
+  const [downloadError, setDownloadError] = useState("");
+  async function downloadEvidence() {
+    setDownloadError("");
+    try {
+      const response = await api.fetchRaw("/inventory/documents/" + doc.id + "/evidence");
+      if (!response.ok) throw new Error();
+      const link = document.createElement("a");
+      link.href = URL.createObjectURL(await response.blob());
+      link.download = "supporting-document-" + doc.journal.number + "." + doc.evidenceType;
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(link.href), 30000);
+    } catch { setDownloadError("Unable to download the supporting document."); }
+  }
   const original = doc.original;
   const vat = minorUnits(doc.vatAmount ?? "0", 2);
   const showUnit = doc.lines.some(line => Boolean(line.item.unit));
   return (
     <details className="rounded-xl border border-slate-200 p-4">
       <summary className="cursor-pointer text-sm font-semibold text-primary">
-        {voucherName(doc.kind, doc.journal.number)} · {doc.partyLedger.name} · {formatBSDateLong(doc.journal.postingDate)} · {amount(doc.total)}
+        {doc.journal.fiscalRef ?? voucherName(doc.kind, doc.journal.number)} · {doc.partyLedger.name} · {formatBSDateLong(doc.journal.postingDate)} · {amount(doc.total)}
       </summary>
-      <p className="my-2 text-sm text-slate-600">{doc.journal.narration}{doc.externalRef && ` · Ref. ${doc.externalRef}`}</p>
+      <p className="my-2 text-sm text-slate-600">{doc.journal.narration}{doc.externalRef && ` · Original document no. ${doc.externalRef}`}{doc.documentDate && ` · ${doc.documentDate}`}{doc.missingRefReason && ` · No number: ${doc.missingRefReason}`}</p>
+      {doc.partyPan && <p className="text-sm">Party PAN / VAT no. {doc.partyPan}</p>}
+      {doc.evidenceType && <button type="button" className="btn-outline text-xs" onClick={downloadEvidence}>Download supporting document</button>}
+      {downloadError && <p role="alert">{downloadError}</p>}
+      {doc.subsequentPayments?.map(p => <p className="text-sm" key={p.number}>{p.postingDate} · {voucherReference(p)} · {amount(p.lines[0].debit)}</p>)}
+      {onReturn && !doc.original && doc.journal.fiscalRef && <RecordSettlement doc={doc} ledgers={ledgers} />}
+      {doc.settlement && <p className="my-2 text-sm text-slate-600">
+        Settled at posting · {voucherReference(doc.settlement)} · {amount(doc.settlement.lines[0].debit)}
+      </p>}
       {vat > BigInt(0) && <dl className="my-2 flex flex-wrap gap-x-5 gap-y-1 text-sm">
         <div><dt>Subtotal</dt><dd>Rs {displayUnits(minorUnits(doc.total, 2) - vat, 2)}</dd></div>
         <div><dt>VAT</dt><dd>{amount(doc.vatAmount)}</dd></div>
         <div><dt>Total</dt><dd>{amount(doc.total)}</dd></div>
       </dl>}
-      {original && <p className="my-2 text-sm font-medium text-primary">Original invoice{" "}
+      {original && <p className="my-2 text-sm font-medium text-primary">Original transaction{" "}
         <button type="button" className="text-blue-700 underline" onClick={() => onOriginal(original.journal.number)}>
-          {voucherName(original.kind, original.journal.number)}
+          {original.journal.fiscalRef ?? voucherName(original.kind, original.journal.number)}
         </button>
       </p>}
       <div className="overflow-x-auto">
@@ -516,7 +622,7 @@ function DocumentDetails({ doc, onReturn, onOriginal, returnAction }: {
             {doc.lines.map(line => <tr key={line.id}>
               <td className="px-2 py-2 font-medium text-primary">{line.item.name}</td><td className="whitespace-nowrap px-2 py-2">{displayUnits(minorUnits(line.quantity, 3), 3, true)}</td>
               {showUnit && <td className="whitespace-nowrap px-2 py-2">{line.item.unit ?? "—"}</td>}
-              <td className="whitespace-nowrap px-2 py-2">{amount(line.unitPrice)}</td><td className="whitespace-nowrap px-2 py-2">{amount(line.amount)}</td>
+              <td className="whitespace-nowrap px-2 py-2">{amount(line.unitPrice)}{Number(line.discount) > 0 && <small className="block">Line discount {amount(line.discount!)}</small>}</td><td className="whitespace-nowrap px-2 py-2">{amount(line.amount)}</td>
               {vat > BigInt(0) && <td className="whitespace-nowrap px-2 py-2">
                 {amount(line.vatAmount)}
                 {line.vatRate && <span className="ml-1 text-xs text-slate-600">({line.vatRate}%)</span>}
@@ -538,29 +644,34 @@ function Trading({ view, catalog, ledgers, startInvoice, readOnly }: {
   const purchase = view === "purchases";
   const invoiceKind = purchase ? "PURCHASE" : "SALE";
   const returnKind = purchase ? "DEBIT_NOTE" : "CREDIT_NOTE";
-  const returnTab = purchase ? "Debit Notes (Purchase Returns)" : "Credit Notes (Sales Returns)";
+  const returnTab = purchase ? "Purchase Returns" : "Sales Returns";
   const returnAction = purchase ? "Record Purchase Return" : "Record Sales Return";
   const [mode, setMode] = useState<Kind>(invoiceKind);
   const [posting, setPosting] = useState<Kind | undefined>(startInvoice ? invoiceKind : undefined);
   const [original, setOriginal] = useState<Document>();
   const [success, setSuccess] = useState("");
   const [search, setSearch] = useState("");
+  const [billSearch, setBillSearch] = useState("");
+  const [externalRef, setExternalRef] = useState("");
+  const [fiscalRef, setFiscalRef] = useState("");
   const [invoiceNumber, setInvoiceNumber] = useState<number>();
   const [history, setHistory] = useState<number[]>([]);
   const { mutate } = useSWRConfig();
   const before = history.at(-1);
-  const result = useSWR<DocumentPage>(`/inventory/documents?kind=${mode}${before ? `&before=${before}` : ""}${invoiceNumber ? `&invoice=${invoiceNumber}` : ""}`);
+  const result = useSWR<DocumentPage>(`/inventory/documents?kind=${mode}${before ? `&before=${before}` : ""}${invoiceNumber ? `&invoice=${invoiceNumber}` : ""}${fiscalRef ? `&fiscalRef=${encodeURIComponent(fiscalRef)}` : ""}${externalRef ? `&externalRef=${encodeURIComponent(externalRef)}` : ""}`);
 
   function pickMode(kind: Kind) {
     setMode(kind);
     setSearch("");
-    setInvoiceNumber(undefined);
+    setBillSearch("");
+    setExternalRef("");
+    setInvoiceNumber(undefined); setFiscalRef("");
     setHistory([]);
   }
 
   if (!readOnly && posting) return <VoucherForm kind={posting} original={original} catalog={catalog} ledgers={ledgers}
     onClose={() => setPosting(undefined)} onPost={document => {
-      setSuccess(`Posted ${voucherName(document.kind, document.journal.number)} · ${amount(document.total)}`);
+      setSuccess(`Posted ${document.journal.fiscalRef ?? voucherName(document.kind, document.journal.number)} · ${amount(document.total)}`);
       setPosting(undefined);
       pickMode(document.kind);
       void mutate("/inventory/catalog");
@@ -573,29 +684,32 @@ function Trading({ view, catalog, ledgers, startInvoice, readOnly }: {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h2 className="text-lg font-bold text-primary">{purchase ? "Purchases" : "Sales"}</h2>
         {!readOnly && <button className="btn-primary text-sm" onClick={() => { setOriginal(undefined); setPosting(invoiceKind); setSuccess(""); }}>
-          <Plus size={16} /> New {documentTypes[invoiceKind].label}
+          <Plus size={16} /> {purchase ? "Record Purchase" : "Record Sale"}
         </button>}
       </div>
       {success && <p role="status" className="rounded-lg bg-emerald-50 p-3 text-sm font-medium text-emerald-800">{success}</p>}
       <div className="flex flex-wrap gap-2">
-        <button type="button" aria-pressed={mode === invoiceKind} className="btn-outline text-sm" onClick={() => pickMode(invoiceKind)}>Invoices</button>
+        <button type="button" aria-pressed={mode === invoiceKind} className="btn-outline text-sm" onClick={() => pickMode(invoiceKind)}>{purchase ? "Purchase Register" : "Sales Register"}</button>
         <button type="button" aria-pressed={mode === returnKind} className="btn-outline text-sm" onClick={() => pickMode(returnKind)}>{returnTab}</button>
       </div>
       <form className="flex flex-wrap items-end gap-2" onSubmit={event => {
         event.preventDefault();
         const match = /^(?:[a-z]+-)?(\d+)$/i.exec(search.trim());
         const number = match ? Number(match[1]) : 0;
+        setExternalRef(billSearch.trim());
+        setFiscalRef(match ? "" : search.trim().toUpperCase());
         setInvoiceNumber(number > 0 && number <= 2_147_483_647 ? number : undefined);
         setHistory([]);
       }}>
-        <label className={nameClass}>Voucher number<input className={inputClass} value={search} onChange={event => setSearch(event.target.value)} placeholder={purchase ? "e.g. PI-000001" : "e.g. SI-000002"} /></label>
+        <label className={nameClass}>Voucher number<input className={inputClass} value={search} onChange={event => setSearch(event.target.value)} placeholder={purchase ? "e.g. PUR-2083-000001" : "e.g. SAL-2083-000002"} /></label>
+        <label className={nameClass}>Original document no.<input className={inputClass} value={billSearch} maxLength={100} onChange={event => setBillSearch(event.target.value)} placeholder="Exact bill or receipt no." /></label>
         <button className="btn-outline text-sm"><Search size={16} /> Find</button>
-        {invoiceNumber && <button type="button" className="btn-outline text-sm" onClick={() => { setSearch(""); setInvoiceNumber(undefined); }}>Clear</button>}
+        {(invoiceNumber || externalRef || fiscalRef) && <button type="button" className="btn-outline text-sm" onClick={() => pickMode(mode)}>Clear</button>}
       </form>
       {result.error && <p role="alert" className="text-sm text-red-700">Could not load vouchers. <button onClick={() => void result.mutate()} className="underline">Retry</button></p>}
       {result.isLoading && <p role="status" className="text-sm text-slate-600">Loading vouchers…</p>}
       {result.data?.documents.length === 0 && <p className="text-sm text-slate-600">No matching vouchers.</p>}
-      {result.data?.documents.map(doc => <DocumentDetails key={doc.id} doc={doc} returnAction={returnAction}
+      {result.data?.documents.map(doc => <DocumentDetails ledgers={ledgers} key={doc.id} doc={doc} returnAction={returnAction}
         onOriginal={number => { pickMode(invoiceKind); setSearch(voucherName(invoiceKind, number)); setInvoiceNumber(number); }}
         onReturn={readOnly ? undefined : selected => { setOriginal(selected); setPosting(returnKind); setSuccess(""); }} />)}
       {(history.length > 0 || result.data?.nextBefore) && <div className="flex justify-end gap-2">

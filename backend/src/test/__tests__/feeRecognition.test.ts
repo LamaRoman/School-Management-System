@@ -1,5 +1,5 @@
 import request from "supertest";
-import * as receiptCalendar from "../../services/feeReceiptDate.service";
+import * as receiptCalendar from "../../modules/fees/feeReceiptDate.service";
 import {
   app, prisma, authHeader, cleanDatabase, createTestFeeCategory, createTestUser,
   disconnectDatabase, loginAs, seedSchoolContext,

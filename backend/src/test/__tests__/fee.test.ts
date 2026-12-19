@@ -7,8 +7,8 @@
 
 import request from "supertest";
 import { randomUUID } from "node:crypto";
-import { addDaysBS } from "../../services/bsRange.service";
-import { todayInNepalBS } from "../../services/feeReceiptDate.service";
+import { addDaysBS } from "../../modules/calendar/bsRange.service";
+import { todayInNepalBS } from "../../modules/fees/feeReceiptDate.service";
 import {
   app,
   prisma,
@@ -189,7 +189,13 @@ describe("Bulk Payments + Receipts", () => {
     });
   });
 
-  it("should create bulk payments and generate a receipt number", async () => {
+  it("preserves an issued notice across payment and links the receipt to the original reference", async () => {
+    const issue = () => request(app).post("/fees/notices").set("Authorization", authHeader(financeToken))
+      .send({ studentId: ctx.student.id, academicYearId: ctx.year.id, month: "Baisakh" }).expect(200);
+    const [first, retry] = await Promise.all([issue(), issue()]);
+    expect(first.body.data.reference).toMatch(/^FN-.+-01-000001$/);
+    expect(retry.body.data).toEqual(first.body.data);
+    const noticeReference = first.body.data.reference;
     const res = await request(app)
       .post("/fees/payments/bulk")
       .set("Authorization", authHeader(financeToken))
@@ -197,7 +203,7 @@ describe("Bulk Payments + Receipts", () => {
         studentId: ctx.student.id,
         academicYearId: ctx.year.id,
         paymentDate: "2081/01/15",
-        paymentMethod: "CASH",
+        paymentMethod: "CASH", noticeReference, externalReceipt: "SHOP-42",
         items: [
           { feeCategoryId: paymentCategoryId, amount: 2500, paidMonth: "Baisakh" },
         ],
@@ -206,6 +212,28 @@ describe("Bulk Payments + Receipts", () => {
 
     expect(res.body.data.receiptNumber).toMatch(/^RCP-FTS-/);
     expect(res.body.data.totalAmount).toBe(2500);
+    expect((await issue()).body.data).toEqual(first.body.data);
+    const linked = await prisma.feePayment.findFirstOrThrow({
+      where: { receiptNumber: res.body.data.receiptNumber }, include: { notice: true },
+    });
+    expect(linked.notice.reference).toBe(noticeReference);
+    expect(linked.externalReceipt).toBe("SHOP-42");
+    const external = await request(app).get("/fees/receipt/" + linked.receiptNumber)
+      .set("Authorization", authHeader(financeToken)).expect(200);
+    expect(external.body.data).toMatchObject({ printAllowed: false, externalReceipt: "SHOP-42" });
+    for (const search of [noticeReference, "SHOP-42"]) {
+      const receipts = await request(app).get("/accountant-reports/payment-history")
+        .set("Authorization", authHeader(financeToken)).query({ dashboard: "true", search }).expect(200);
+      expect(receipts.body.data.payments).toContainEqual(expect.objectContaining({
+        receiptNumber: linked.receiptNumber, externalReceipt: "SHOP-42", noticeReference, noticeVersion: 1,
+      }));
+    }
+    const history = await request(app).get("/fees/notices").set("Authorization", authHeader(financeToken))
+      .query({ studentId: ctx.student.id, academicYearId: ctx.year.id, reference: noticeReference }).expect(200);
+    expect(history.body.data[0].remaining).toBe(first.body.data.grandTotal - 2500);
+    const bulk = await request(app).post("/fees/notices").set("Authorization", authHeader(financeToken))
+      .send({ sectionId: ctx.section.id, academicYearId: ctx.year.id, month: "Baisakh" }).expect(200);
+    expect(bulk.body.data).toContainEqual(first.body.data);
   });
 
   it("should generate unique receipt numbers for each payment", async () => {
@@ -552,7 +580,7 @@ describe("Fee role authorization", () => {
       ["post", "/fees/structure"], ["post", "/fees/structure/bulk"], ["delete", "/fees/structure/example"],
       ["post", "/fees/assignments"], ["delete", "/fees/assignments/example"],
       ["post", "/fees/overrides"], ["delete", "/fees/overrides/example"],
-      ["post", "/fees/payments/bulk"], ["delete", "/fees/payments/example"],
+      ["post", "/fees/notices"], ["post", "/fees/payments/bulk"], ["delete", "/fees/payments/example"],
     ] as const;
     for (const [method, url] of writes) {
       await request(app)[method](url).set("Authorization", admin).expect(403);
@@ -991,4 +1019,88 @@ it("preserves paid and unpaid past months when rates, scholarships and individua
   expect(await get(`/fees/receipt/${arrearsReceipt.body.data.receiptNumber}`)).toMatchObject({ totalAmount: 1800 });
   const settled = await get(ledgerPath, { academicYearId });
   expect(settled.monthGrid[6]).toMatchObject({ month: "Kartik", totalDue: 1800, totalPaid: 1800, status: "PAID" });
+});
+
+it("filters notices, records revisions, rejects stale edits and keeps cancelled history without changing payments", async () => {
+  const credentials = authHeader(financeToken);
+  const before = await prisma.feePayment.count();
+  const period = { academicYearId: ctx.year.id, month: "Falgun" };
+  const issue = () => request(app).post("/fees/notices").set("Authorization", credentials)
+    .send({ ...period, studentId: ctx.student.id, dueDate: "2081/11/10" });
+  const original = (await issue().expect(200)).body.data;
+  const list = () => request(app).get("/fees/notices").set("Authorization", credentials)
+    .query({ ...period, register: "1", gradeId: ctx.grade.id, sectionId: ctx.section.id, reference: original.reference }).expect(200);
+  const [row] = (await list()).body.data.rows;
+  expect(row.dueDate).toBe("2081/11/10");
+  const change = (version: number, action: string) => request(app).post("/fees/notices/" + row.id + "/change")
+    .set("Authorization", credentials).send({ version, action, reason: "Test correction", dueDate: "2081/11/15" });
+  await change(1, "REVISE").expect(200);
+  expect((await issue()).body.data).toMatchObject({ reference: original.reference, dueDate: "2081/11/15", version: 2 });
+  await change(1, "CANCEL").expect(409);
+  await change(2, "CANCEL").expect(200);
+  await issue().expect(409);
+  expect((await list()).body.data.rows[0].status).toBe("Cancelled");
+  const history = await request(app).get("/fees/notices/" + row.id + "/history").set("Authorization", credentials).expect(200);
+  expect(history.body.data.history[1].snapshot).toEqual(original);
+  expect(await prisma.feePayment.count()).toBe(before);
+});
+
+it("starts fees at enrollment, preserves existing students and protects payments during corrections", async () => {
+  const school = await seedSchoolContext({ schoolCode: "MID", gradeName: "Grade 5", adminEmail: "admin@mid.test" });
+  const accountant = await createTestUser(school.school.id, "ACCOUNTANT", { email: "accountant@mid.test" });
+  const auth = authHeader((await loginAs(accountant.email)).token);
+  const academicYearId = school.year.id;
+  const gradeId = school.grade.id;
+  const sectionId = school.section.id;
+  const post = (path: string) => request(app).post(path).set("Authorization", auth);
+  const get = (path: string, params = {}) => request(app).get(path).set("Authorization", auth).query({ academicYearId, ...params }).expect(200);
+  const admission = await post("/admissions").send({
+    studentName: "Aarav Sharma", appliedDate: "2081/03/05", academicYearId, applyingForGradeId: gradeId, guardianName: "Test Guardian",
+  }).expect(201);
+  const path = `/admissions/${admission.body.data.id}`;
+  await post(path + "/approve").send({ reviewedDate: "2081/03/06" }).expect(200);
+  await post(path + "/enroll").send({ sectionId, feeStartMonth: "invalid" }).expect(400);
+  const { studentId } = (await post(path + "/enroll").send({ sectionId, feeStartMonth: "Ashadh" }).expect(200)).body.data;
+  const [tuition, hostel, annual, exam] = await Promise.all(["Tuition", "Hostel", "Annual", "Exam"].map(name =>
+    createTestFeeCategory(school.school.id, { name })));
+  const subject = await prisma.subject.create({ data: { gradeId, name: "Math", fullTheoryMarks: 100 } });
+  const term = await prisma.examType.create({ data: { academicYearId, name: "First" } });
+  await prisma.examRoutine.create({ data: { gradeId, subjectId: subject.id, examTypeId: term.id, examDate: "2081/02/12" } });
+  await post("/fees/structure/bulk").send({ academicYearId, gradeId, effectiveMonth: "Baisakh", entries: [
+    { feeCategoryId: tuition.id, amount: 2500, frequency: "MONTHLY" },
+    { feeCategoryId: annual.id, amount: 1000, frequency: "ANNUAL" },
+    { feeCategoryId: exam.id, amount: 300, frequency: "PER_EXAM", examTypeId: term.id },
+  ] }).expect(201);
+  await post("/fees/assignments").send({ academicYearId, studentId, feeCategoryId: hostel.id, amount: 4000,
+    frequency: "MONTHLY", effectiveMonth: "Shrawan" }).expect(201);
+  const ledgerPath = "/fees/student-ledger/" + studentId;
+  const ledger = (await get(ledgerPath)).body.data;
+  expect(ledger.feeStartMonth).toBe("Ashadh");
+  expect(ledger.monthGrid.slice(0, 2).map((m: { status: string }) => m.status)).toEqual(["NOT_APPLICABLE", "NOT_APPLICABLE"]);
+  expect(ledger.monthGrid.slice(0, 4).map((m: { totalDue: number }) => m.totalDue)).toEqual([0, 0, 2500, 6500]);
+  expect(ledger.fixedFees).toEqual([expect.objectContaining({ dueMonth: "Ashadh", amount: 1000 })]);
+  expect((await get("/fees/student-ledger/" + school.student.id)).body.data.feeStartMonth).toBe("Baisakh");
+  const earlier = { currentMonth: "Jestha" };
+  const overview = await get("/fees/section-overview", { sectionId, ...earlier });
+  expect(overview.body.data.students).toContainEqual(expect.objectContaining({ id: studentId, beforeFeeStart: true, balance: 0 }));
+  expect((await get("/accountant-reports/defaulters", earlier)).body.data.defaulters).toHaveLength(1);
+  expect((await get("/accountant-reports/monthly-summary", { month: "Jestha" })).body.data.months[1].expected).toBe(2800);
+  expect((await get("/fees/invoice/" + studentId, { month: "Jestha" })).body.data.beforeFeeStart).toBe(true);
+  await post("/fees/notices").send({ academicYearId, studentId, month: "Jestha" }).expect(409);
+  const bulk = await post("/fees/notices").send({ academicYearId, sectionId, month: "Jestha" }).expect(200);
+  expect(bulk.body.data).toHaveLength(1);
+  const pay = (paidMonth: string) => post("/fees/payments/bulk").send({
+    studentId, academicYearId, paymentDate: "2081/03/10", paymentMethod: "CASH",
+    items: [{ feeCategoryId: tuition.id, paidMonth, amount: 2500 }],
+  });
+  await pay("Jestha").expect(409);
+  expect(await prisma.feePayment.count({ where: { studentId } })).toBe(0);
+  await pay("Ashadh").expect(201);
+  const correct = (feeStartMonth: string) => request(app).put(ledgerPath + "/fee-start").set("Authorization", auth)
+    .send({ academicYearId, previousMonth: "Ashadh", feeStartMonth, reason: "Verified admission date" });
+  await correct("Shrawan").expect(409);
+  await correct("Jestha").expect(200);
+  await correct("Baisakh").expect(409);
+  expect((await get(ledgerPath)).body.data.monthGrid[2].totalPaid).toBe(2500);
+  expect(await prisma.auditLog.count({ where: { entityId: studentId, action: "FEE_START_CORRECTED" } })).toBe(1);
 });
