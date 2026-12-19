@@ -1,16 +1,5 @@
-import { LedgerGroup, Prisma } from "@prisma/client";
-import prisma from "../../utils/prisma";
-
-type LedgerTotals = {
-  id: string;
-  code: string;
-  name: string;
-  group: LedgerGroup;
-  debit: Prisma.Decimal;
-  credit: Prisma.Decimal;
-  periodDebit: Prisma.Decimal;
-  periodCredit: Prisma.Decimal;
-};
+import * as repository from "./financialStatements.repository";
+import { LedgerGroup,Prisma } from "@prisma/client";
 
 const classes = {
   CASH_IN_HAND: "assets",
@@ -28,25 +17,8 @@ const classes = {
   INDIRECT_EXPENSES: "expenses",
 } as const satisfies Record<LedgerGroup, string>;
 
-// One statement gives all three reports the same snapshot of the posted books.
-async function ledgerTotals(schoolId: string, from: string, to: string) {
-  return prisma.$queryRaw<LedgerTotals[]>`
-    SELECT ledger.id, ledger.code, ledger.name, ledger."group",
-           SUM(line.debit) AS debit,
-           SUM(line.credit) AS credit,
-           COALESCE(SUM(line.debit) FILTER (WHERE journal.posting_date >= ${from}), 0) AS "periodDebit",
-           COALESCE(SUM(line.credit) FILTER (WHERE journal.posting_date >= ${from}), 0) AS "periodCredit"
-    FROM accounting_journals journal
-    JOIN accounting_lines line ON line.journal_id = journal.id AND line.school_id = journal.school_id
-    JOIN accounting_ledgers ledger ON ledger.id = line.ledger_id AND ledger.school_id = journal.school_id
-    WHERE journal.school_id = ${schoolId} AND journal.posting_date <= ${to}
-    GROUP BY ledger.id, ledger.code, ledger.name, ledger."group"
-    ORDER BY ledger.code
-  `;
-}
-
 export async function financialStatements(schoolId: string, from: string, to: string) {
-  const ledgers = await ledgerTotals(schoolId, from, to);
+  const ledgers = await repository.listLedgerTotals(schoolId, from, to);
   const zero = new Prisma.Decimal(0);
   type StatementLine = { id: string; code: string; name: string; amount: string };
   const accounts = {
