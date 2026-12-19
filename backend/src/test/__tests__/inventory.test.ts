@@ -583,7 +583,12 @@ it("protects bill attachments and prorates discounted net amounts and VAT on ret
   expect(data).toMatchObject({ total: "99", evidenceType: "pdf", partyPan: "123456789" });
   expect(data.evidence).toBeUndefined();
   const path = "/inventory/documents/" + data.id + "/evidence";
-  expect((await request(app).get(path).set("Authorization", auth).expect(200)).body).toEqual(bytes);
+  const download = await request(app).get(path).set("Authorization", auth)
+    .expect("Cache-Control", "private, no-store")
+    .expect("Content-Type", "application/octet-stream")
+    .expect("Content-Disposition", 'attachment; filename="supporting-document.pdf"')
+    .expect(200);
+  expect(download.body).toEqual(bytes);
   await request(app).get(path).set("Authorization", other).expect(404);
   const result = await post({ kind: "DEBIT_NOTE", originalId: data.id, lines: [{ originalLineId: data.lines[0].id, quantity: "1" }] }).expect(201);
   expect(result.body.data).toMatchObject({ total: "49.5", vatAmount: "4.5", lines: [{ discount: "5" }] });

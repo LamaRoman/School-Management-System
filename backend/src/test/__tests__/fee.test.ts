@@ -816,6 +816,22 @@ it("preserves an issued receipt and historical Cash Book after a category rename
   expect(grandTotal).toBe((Math.round(grossTotal * 100) - Math.round(correctionTotal * 100)) / 100);
 });
 
+it("preserves financial report query errors and the school-wide dashboard options", async () => {
+  const report = (path: string) => request(app).get(`/accountant-reports/${path}`)
+    .set("Authorization", authHeader(financeToken));
+
+  await report("daily-cashbook").query({ date: todayInNepalBS() })
+    .expect(400, { error: "date and academicYearId are required" });
+  await report("daily-cashbook").query({ date: todayInNepalBS(), allYears: "true" }).expect(200);
+  await report("payment-history").expect(400, { error: "academicYearId is required" });
+  const history = await report("payment-history").query({ dashboard: "true", page: "-2", limit: "150" }).expect(200);
+  expect(history.body.data).toMatchObject({ page: 1, hasMore: expect.any(Boolean) });
+
+  for (const path of ["defaulters", "discounts", "monthly-summary", "student-count"]) {
+    await report(path).expect(400, { error: "academicYearId is required" });
+  }
+});
+
 describe("Fee precision and overlapping assignments", () => {
   it("bills the grade rate once when a grade adopts an existing individual fee", async () => {
     const school = await seedSchoolContext({ schoolCode: "FOV", adminEmail: "admin@fee-overlap.test" });
