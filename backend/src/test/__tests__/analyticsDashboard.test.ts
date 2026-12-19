@@ -28,7 +28,7 @@ import {
   loginAs,
   authHeader,
 } from "../helpers";
-import { clearDashboardCache } from "../../modules/analytics/analytics.routes";
+import { clearDashboardCache } from "../../modules/analytics/analytics.service";
 
 let adminToken: string;
 let yearId: string;
@@ -317,4 +317,17 @@ describe("GET /analytics/dashboard — daily operations", () => {
       pendingAdmissions: 1,
     });
   });
+});
+
+it("requires a date for the absent students query and falls back to the active year", async () => {
+  const get = () => request(app).get("/analytics/absent-students").set("Authorization", authHeader(adminToken));
+  await get().expect(400, { error: "date is required" });
+  const date = "2081/01/01";
+  await prisma.dailyAttendance.create({
+    data: { studentId: gradeOneStudents[0], date, academicYearId: yearId, status: "ABSENT" },
+  });
+  const implicitYear = await get().query({ date }).expect(200);
+  const explicitYear = await get().query({ date, academicYearId: yearId }).expect(200);
+  expect(implicitYear.body).toEqual(explicitYear.body);
+  expect(implicitYear.body.data[0].sections[0].students[0].id).toBe(gradeOneStudents[0]);
 });

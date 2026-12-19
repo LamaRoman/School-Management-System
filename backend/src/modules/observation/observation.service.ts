@@ -1,6 +1,6 @@
 import { BusinessRuleError } from "../../errors/BusinessRuleError";
 import type { AuthPayload } from "../auth/auth";
-import { assertSectionOwnership } from "../exams/resultStatus.service";
+import { assertSectionOwnership } from "../exams/results/resultStatus.service";
 import { verifyAcademicYear, verifyExamType, verifyGrade, verifySection, verifyStudent } from "../schools/schoolScope";
 import * as observations from "./observation.repository";
 import type { BulkCategories, CreateCategory, SaveResults, UpdateCategory } from "./observation.validation";

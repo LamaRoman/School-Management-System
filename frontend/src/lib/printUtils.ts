@@ -3,7 +3,7 @@
 // No sidebar, no layout chrome — just the document.
 
 import { api } from "./api";
-import { hasTotal, sheetFullMarks, totalCell } from "./gradeSheetExcel";
+import { hasTotal, sheetFullMarks, totalCell } from "@/features/exams/gradeSheets/gradeSheetExcel";
 
 // ─── Core ───────────────────────────────────────────────────────────────────
 

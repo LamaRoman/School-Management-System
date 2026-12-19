@@ -1,11 +1,11 @@
-import prisma from "../../utils/prisma";
+import { findStudentSection, findTeacherId, hasAssignment } from "./students/student.repository";
 import { AppError } from "../../errors/errorHandler";
 
 // Used by report JSON and PDF routes to enforce teacher assignments.
 export async function verifyStudentAccess(userId: string, role: string, studentId: string): Promise<void> {
   if (role === "ADMIN") return;
   if (role === "TEACHER") {
-    const student = await prisma.student.findUnique({ where: { id: studentId }, select: { sectionId: true } });
+    const student = await findStudentSection(studentId);
     if (!student) throw new AppError("Student not found", 404);
     return verifySectionTeacherAccess(userId, student.sectionId);
   }
@@ -18,10 +18,8 @@ export async function verifyStudentAccess(userId: string, role: string, studentI
 // Shared by verifyStudentAccess (single student) and the whole-class batch
 // PDF routes in pdf.routes.ts (which check by sectionId directly).
 export async function verifySectionTeacherAccess(userId: string, sectionId: string): Promise<void> {
-  const user = await prisma.user.findUnique({ where: { id: userId }, select: { teacherId: true } });
-  if (!user?.teacherId) throw new AppError("Teacher record not found", 403);
-  const assigned = await prisma.teacherAssignment.findFirst({
-    where: { teacherId: user.teacherId, sectionId },
-  });
+  const teacherId = await findTeacherId(userId);
+  if (!teacherId) throw new AppError("Teacher record not found", 403);
+  const assigned = await hasAssignment(teacherId, sectionId);
   if (!assigned) throw new AppError("You can only view reports for students in your assigned sections", 403);
 }

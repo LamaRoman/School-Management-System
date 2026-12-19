@@ -1,3 +1,4 @@
+import { env } from "../config/env";
 import { AuthenticationError } from "./AuthenticationError";
 import { AccountLockedError } from "../modules/auth/auth.errors";
 import { BusinessRuleError } from "./BusinessRuleError";
@@ -88,6 +89,6 @@ export function errorHandler(err: Error, req: Request, res: Response, _next: Nex
 
   // Fallback
   return res.status(500).json({
-    error: process.env.NODE_ENV === "development" ? err.message : "Internal server error",
+    error: env.NODE_ENV === "development" ? err.message : "Internal server error",
   });
 }

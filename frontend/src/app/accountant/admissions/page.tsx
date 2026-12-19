@@ -1,2 +1,1 @@
-"use client";
-export { default } from "@/app/admin/admissions/page";
+export { default } from "@/features/admissions/AdmissionPage";

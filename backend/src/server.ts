@@ -1,40 +1,13 @@
+import { env, hasWeakDevelopmentJwtSecret } from "./config/env";
 import app from "./app";
 import { closeBrowser } from "./modules/pdf/pdf.service";
 import { purgeDueSchools } from "./modules/schools/schoolDeletion.service";
 import { cleanupExpiredAuthRecords } from "./modules/auth/auth";
 import logger from "./utils/logger";
 
-// ─── Validate required env vars on startup ────────────────
-const REQUIRED_ENV = ["JWT_SECRET", "DATABASE_URL"];
-for (const key of REQUIRED_ENV) {
-  if (!process.env[key]) {
-    logger.fatal({ key }, "Missing required env var");
-    process.exit(1);
-  }
+if (hasWeakDevelopmentJwtSecret) {
+  logger.warn("JWT_SECRET is a known placeholder or shorter than 32 characters. Set a strong secret before deploying.");
 }
-
-// Reject known-placeholder or too-short JWT secrets. A copy-pasted
-// .env.example ("your-super-secret-jwt-key-change-in-production") or any short
-// secret is trivially brute-forceable/forgeable, which would let anyone mint
-// valid tokens for any user/role. Hard-fail in production; warn in dev.
-const WEAK_JWT_SECRETS = new Set([
-  "your-super-secret-jwt-key-change-in-production",
-  "changeme",
-  "secret",
-  "jwt-secret",
-]);
-const jwtSecret = process.env.JWT_SECRET!;
-if (WEAK_JWT_SECRETS.has(jwtSecret) || jwtSecret.length < 32) {
-  const msg =
-    "JWT_SECRET is a known placeholder or shorter than 32 characters — tokens would be trivially forgeable.";
-  if (process.env.NODE_ENV === "production") {
-    logger.fatal(msg + " Refusing to start.");
-    process.exit(1);
-  }
-  logger.warn(msg + " Set a strong, random secret before deploying.");
-}
-
-const PORT = process.env.PORT || 4000;
 
 // ─── Periodic cleanup ─────────────────────────────────────
 // Purge expired token-blocklist entries (JWT already expired, revocation record
@@ -59,8 +32,8 @@ async function runSchoolDeletion(): Promise<void> {
   }
 }
 
-const server = app.listen(PORT, () => {
-  logger.info({ port: PORT }, "API server running");
+const server = app.listen(env.PORT, () => {
+  logger.info({ port: env.PORT }, "API server running");
   void runSchoolDeletion();
 });
 

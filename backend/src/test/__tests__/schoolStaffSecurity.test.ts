@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import request from "supertest";
-import { todayInNepalBS } from "../../modules/fees/feeReceiptDate.service";
+import { todayInNepalBS } from "../../modules/fees/payments/feeReceiptDate.service";
 import {
   app, prisma, authHeader, cleanDatabase, createTestFeeCategory, createTestUser,
   disconnectDatabase, loginAs, seedSchoolContext,

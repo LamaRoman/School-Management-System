@@ -2,7 +2,7 @@
 
 import { Suspense } from "react";
 import { useSearchParams } from "next/navigation";
-import { FeeManagement } from "@/components/FeeManagement";
+import { FeeManagement } from "@/features/fees/FeeManagement";
 
 function AccountantFees() {
   const studentId = useSearchParams().get("student");

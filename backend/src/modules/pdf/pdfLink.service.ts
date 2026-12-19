@@ -1,3 +1,4 @@
+import { env } from "../../config/env";
 import jwt from "jsonwebtoken";
 import { createHmac, randomUUID } from "crypto";
 import { AppError } from "../../errors/errorHandler";
@@ -22,7 +23,7 @@ const PURPOSE = "pdf-link";
 const PATH_RE = /^\/pdf(\/(?:term|final|class\/term|class\/final)\/[A-Za-z0-9_-]{1,64}\/[A-Za-z0-9_-]{1,64})(?:\?mode=(color|bw))?$/;
 
 function linkSecret(): string {
-  return createHmac("sha256", process.env.JWT_SECRET!).update("pdf-link-v1").digest("hex");
+  return createHmac("sha256", env.JWT_SECRET).update("pdf-link-v1").digest("hex");
 }
 
 /** "/pdf/term/a/b?mode=bw" -> { route: "/term/a/b", mode: "bw" }. Throws 400 for anything else. */
@@ -54,7 +55,7 @@ export function verifyPdfLink(token: string) {
 export function mintShortAccessToken(user: { id: string; email: string; role: string; schoolId: string | null; sessionVersion: number }): string {
   return jwt.sign(
     { jti: randomUUID(), userId: user.id, email: user.email, role: user.role, schoolId: user.schoolId || null, sessionVersion: user.sessionVersion },
-    process.env.JWT_SECRET!,
+    env.JWT_SECRET,
     { algorithm: "HS256", expiresIn: 120 },
   );
 }

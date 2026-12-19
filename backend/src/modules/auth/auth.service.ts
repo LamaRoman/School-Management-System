@@ -1,3 +1,4 @@
+import { env } from "../../config/env";
 import { randomUUID, randomBytes, createHash } from "crypto";
 import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
@@ -40,7 +41,7 @@ async function issueSession(user: SessionUser) {
   const token = jwt.sign({
     jti: randomUUID(), sessionVersion: user.sessionVersion, userId: user.id,
     email: profile.email, role: profile.role, schoolId: profile.schoolId,
-  }, process.env.JWT_SECRET!, { expiresIn: ACCESS_TOKEN_EXPIRY, algorithm: "HS256" });
+  }, env.JWT_SECRET, { expiresIn: ACCESS_TOKEN_EXPIRY, algorithm: "HS256" });
 
   const refreshToken = randomBytes(48).toString("base64url");
   await accounts.createRefreshToken(
@@ -124,7 +125,7 @@ export async function refresh(raw: string) {
 export async function authenticateAccessToken(token: string): Promise<AuthPayload> {
   let payload: AuthPayload;
   try {
-    payload = jwt.verify(token, process.env.JWT_SECRET!, { algorithms: ["HS256"] }) as AuthPayload;
+    payload = jwt.verify(token, env.JWT_SECRET, { algorithms: ["HS256"] }) as AuthPayload;
   } catch {
     throw new AuthenticationError("Invalid or expired token");
   }

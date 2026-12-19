@@ -2,7 +2,7 @@
 import { useState, useEffect } from "react";
 import { api } from "@/lib/api";
 import { formatGradeSection } from "@/lib/bsDate";
-import { useReportPrinting } from "@/components/ui/useReportPrinting";
+import { useReportPrinting } from "@/features/exams/reportCards/useReportPrinting";
 import toast from "react-hot-toast";
 import { Printer, Download, ChevronLeft, Users } from "lucide-react";
 import ReportCardPreview from "@/components/ui/ReportCardPreview";

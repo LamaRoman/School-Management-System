@@ -2,7 +2,7 @@ import bcrypt from "bcryptjs";
 import { BusinessRuleError } from "../../errors/BusinessRuleError";
 import { ConflictError } from "../../errors/ConflictError";
 import { NotFoundError } from "../../errors/NotFoundError";
-import { invalidatePublicOriginsCache } from "../communications/publicOrigins.service";
+import { invalidatePublicOriginsCache } from "../communications/website/publicOrigins.service";
 import { sanitizeSchool } from "./sanitizeSchool";
 import * as schools from "./superAdmin.repository";
 import type { AddSchoolAdmin, CreateSchool, UpdateSchool } from "./superAdmin.validation";

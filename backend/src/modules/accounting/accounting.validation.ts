@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { LedgerGroup,Prisma } from "@prisma/client";
-import { nepaliMonths } from "../fees/feeObligations.service";
+import { nepaliMonths } from "../fees/billing/feeObligations.service";
 
 export const ledgerInput = z.object({
   code: z.string().trim().toUpperCase().regex(/^[A-Z0-9][A-Z0-9-]{0,15}$/),

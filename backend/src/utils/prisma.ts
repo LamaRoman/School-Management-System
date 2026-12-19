@@ -1,10 +1,11 @@
+import { env } from "../config/env";
 import { Prisma, PrismaClient } from "@prisma/client";
 
 const globalForPrisma = globalThis as unknown as { prisma: PrismaClient };
 
 // Append connection pool size if not already set in DATABASE_URL
 function getDatabaseUrl(): string {
-  const url = process.env.DATABASE_URL || "";
+  const url = env.DATABASE_URL;
   if (url.includes("connection_limit")) return url;
   const separator = url.includes("?") ? "&" : "?";
   // Small single-school deployment on a memory-billed host (Railway) — each
@@ -18,14 +19,14 @@ function getDatabaseUrl(): string {
 // queries a route issues, which is how the N+1s on the hot paths (bulk report
 // cards, attendance totals) stay fixed instead of creeping back in.
 function getLogConfig(): Prisma.LogDefinition[] {
-  if (process.env.NODE_ENV === "development") {
+  if (env.NODE_ENV === "development") {
     return [
       { emit: "stdout", level: "query" },
       { emit: "stdout", level: "error" },
       { emit: "stdout", level: "warn" },
     ];
   }
-  if (process.env.NODE_ENV === "test") {
+  if (env.NODE_ENV === "test") {
     return [
       { emit: "event", level: "query" },
       { emit: "stdout", level: "error" },
@@ -43,6 +44,6 @@ export const prisma =
     },
   });
 
-if (process.env.NODE_ENV !== "production") globalForPrisma.prisma = prisma;
+if (env.NODE_ENV !== "production") globalForPrisma.prisma = prisma;
 
 export default prisma;

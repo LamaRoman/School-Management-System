@@ -8,7 +8,7 @@
 import request from "supertest";
 import { randomUUID } from "node:crypto";
 import { addDaysBS } from "../../modules/calendar/bsRange.service";
-import { todayInNepalBS } from "../../modules/fees/feeReceiptDate.service";
+import { todayInNepalBS } from "../../modules/fees/payments/feeReceiptDate.service";
 import {
   app,
   prisma,
@@ -814,6 +814,19 @@ it("preserves an issued receipt and historical Cash Book after a category rename
   expect(nowBook.body.data.corrections).toContainEqual(expect.objectContaining({ receiptNumber, ...original }));
   const { grandTotal, grossTotal, correctionTotal } = nowBook.body.data;
   expect(grandTotal).toBe((Math.round(grossTotal * 100) - Math.round(correctionTotal * 100)) / 100);
+});
+
+it("preserves fee filter errors and checks the academic year before the effective month", async () => {
+  const auth = authHeader(financeToken);
+  const structure = () => request(app).get("/fees/structure").set("Authorization", auth);
+  await structure().query({ academicYearId: "unknown-year", effectiveMonth: "invalid" })
+    .expect(404, { error: "Academic year not found or access denied" });
+  await structure().query({ academicYearId: ctx.year.id, effectiveMonth: "invalid" }).expect(400, {
+    error: "Validation Error",
+    details: [{ field: "", message: "Choose a valid effective month." }],
+  });
+  await request(app).get("/fees/assignments").set("Authorization", auth)
+    .expect(400, { error: "studentId and academicYearId required" });
 });
 
 it("preserves financial report query errors and the school-wide dashboard options", async () => {

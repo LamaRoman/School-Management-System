@@ -1,5 +1,5 @@
 import logger from "../../utils/logger";
-import { invalidatePublicOriginsCache } from "../communications/publicOrigins.service";
+import { invalidatePublicOriginsCache } from "../communications/website/publicOrigins.service";
 import { purgeSchoolUploads } from "../upload/upload.service";
 import * as schools from "./schoolDeletion.repository";
 

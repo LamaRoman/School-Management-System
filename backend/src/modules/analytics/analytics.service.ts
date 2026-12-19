@@ -1,11 +1,11 @@
 import { verifyAcademicYear } from "../schools/schoolScope";
 import {
   calculatePercentage,
-} from "../exams/grading.service";
+} from "../exams/grading/grading.service";
 import { getDayStatus, type DayStatus } from "../calendar/schoolDay.service";
 import { schoolSetupProgress } from "../schools/schoolSetup.service";
-import { BusinessRuleError } from "../../errors/BusinessRuleError";
 import * as repository from "./analytics.repository";
+import type * as validation from "./analytics.validation";
 
 const DASHBOARD_TTL_MS = 5 * 60 * 1000;
 
@@ -49,11 +49,10 @@ export async function setupProgress(schoolId: string) {
   return await schoolSetupProgress(schoolId);
 }
 
-export async function dashboard(schoolId: string, query: Record<string, unknown>) {
-  const { academicYearId, todayBS } = query;
+export async function dashboard(schoolId: string, { academicYearId, todayBS: date }: ReturnType<typeof validation.dashboardQuery>) {
 
-  const year = academicYearId
-    ? await verifyAcademicYear(String(academicYearId), schoolId)
+  const year = academicYearId !== undefined
+    ? await verifyAcademicYear(academicYearId, schoolId)
     : await repository.findActiveYear(schoolId);
 
   if (!year) return null;
@@ -62,7 +61,6 @@ export async function dashboard(schoolId: string, query: Record<string, unknown>
   // Fresh on every request. Group by section in one query and use the same active
   // roster as attendance entry. A section is complete when every student is marked.
   const liveSummary = async () => {
-    const date = typeof todayBS === "string" ? todayBS : "";
     const sectionAttendance = date ? repository.countAttendanceBySection(yearId, date) : Promise.resolve([]);
     const [sections, day, pendingAdmissions] = await Promise.all([
       sectionAttendance,
@@ -246,16 +244,8 @@ export async function dashboard(schoolId: string, query: Record<string, unknown>
   return { ...payload, summary: { ...payload.summary, ...await liveSummary() } };
 }
 
-export async function absentStudents(schoolId: string, query: Record<string, unknown>) {
-  const { date, academicYearId } = query;
-
-  if (!date) {
-    throw new BusinessRuleError("date is required");
-  }
-
-  const yearId = academicYearId
-    ? String(academicYearId)
-    : (await repository.findActiveYear(schoolId))?.id;
+export async function absentStudents(schoolId: string, { date, academicYearId }: ReturnType<typeof validation.absentStudentsQuery>) {
+  const yearId = academicYearId ?? (await repository.findActiveYear(schoolId))?.id;
 
   if (yearId) await verifyAcademicYear(yearId, schoolId);
 
