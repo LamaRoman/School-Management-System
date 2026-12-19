@@ -1,9 +1,4 @@
-// Must run before any other local import — route modules transitively
-// import utils/prisma.ts, which reads process.env.DATABASE_URL at import
-// time (not lazily), so .env has to be loaded before that happens.
-import dotenv from "dotenv";
-dotenv.config();
-
+import { env } from "./config/env";
 import "express-async-errors";
 import express from "express";
 import compression from "compression";
@@ -13,19 +8,19 @@ import prisma from "./utils/prisma";
 import { errorHandler } from "./errors/errorHandler";
 import requestLogger from "./middleware/requestLogger";
 import helmet from "helmet";
-import rateLimit from "express-rate-limit";
+import { createRateLimiters } from "./middleware/rateLimit";
 import pdfRoutes from "./modules/pdf/pdf.routes";
 
 // Routes
 import inventoryRoutes from "./modules/inventory/inventory.routes";
 import accountingRoutes from "./modules/accounting/accounting.routes";
-import accountantReportRoutes from "./modules/accounting/accountantReport.routes";
+import accountantReportRoutes from "./modules/accounting/accountantReports/accountantReport.routes";
 import admissionRoutes from "./modules/academics/admissions/admission.routes";
-import noticeRoutes from "./modules/communications/notice.routes";
-import seatingRoutes from "./modules/exams/seating.routes";
+import noticeRoutes from "./modules/communications/notices/notice.routes";
+import seatingRoutes from "./modules/exams/seating/seating.routes";
 import promotionRoutes from "./modules/academics/promotions/promotion.routes";
-import reportCardSettingsRoutes from "./modules/exams/reportCardSettings.routes";
-import gradeSheetRoutes from "./modules/exams/gradeSheet.routes";
+import reportCardSettingsRoutes from "./modules/exams/reportCards/reportCardSettings.routes";
+import gradeSheetRoutes from "./modules/exams/gradeSheets/gradeSheet.routes";
 import dailyAttendanceRoutes from "./modules/attendance/dailyAttendance.routes";
 import teacherAssignmentRoutes from "./modules/users/teacherAssignments/teacherAssignment.routes";
 import authRoutes from "./modules/auth/auth.routes";
@@ -34,15 +29,15 @@ import academicYearRoutes from "./modules/academics/academicYears/academicYear.r
 import gradeRoutes from "./modules/academics/grades/grade.routes";
 import sectionRoutes from "./modules/academics/sections/section.routes";
 import subjectRoutes from "./modules/academics/subjects/subject.routes";
-import examTypeRoutes from "./modules/exams/examType.routes";
-import gradingPolicyRoutes from "./modules/exams/gradingPolicy.routes";
+import examTypeRoutes from "./modules/exams/examTypes/examType.routes";
+import gradingPolicyRoutes from "./modules/exams/grading/gradingPolicy.routes";
 import studentRoutes from "./modules/users/students/student.routes";
-import markRoutes from "./modules/exams/mark.routes";
+import markRoutes from "./modules/exams/marks/mark.routes";
 import reportRoutes from "./modules/report/report.routes";
 import teacherRoutes from "./modules/users/teachers/teacher.routes";
 import analyticsRoutes from "./modules/analytics/analytics.routes";
-import examRoutineRoutes from "./modules/exams/examRoutine.routes";
-import resultStatusRoutes from "./modules/exams/resultStatus.routes";
+import examRoutineRoutes from "./modules/exams/routines/examRoutine.routes";
+import resultStatusRoutes from "./modules/exams/results/resultStatus.routes";
 import observationRoutes from "./modules/observation/observation.routes";
 import feeRoutes from "./modules/fees/fee.routes";
 import homeworkRoutes from "./modules/homework/homework.routes";
@@ -50,12 +45,12 @@ import staffRoutes from "./modules/users/staff/staff.routes";
 import superAdminRoutes from "./modules/schools/superAdmin.routes";
 import calendarRoutes from "./modules/calendar/calendar.routes";
 import masterCalendarRoutes from "./modules/calendar/masterCalendar.routes";
-import galleryRoutes from "./modules/communications/gallery.routes";
-import publicGalleryRoutes from "./modules/publicGallery/publicGallery.routes";
+import galleryRoutes from "./modules/communications/galleries/gallery.routes";
+import publicGalleryRoutes from "./modules/communications/galleries/publicGallery.routes";
 import publicCalendarRoutes from "./modules/calendar/publicCalendar.routes";
-import announcementRoutes from "./modules/communications/announcement.routes";
-import publicAnnouncementRoutes from "./modules/communications/publicAnnouncement.routes";
-import { isAllowedPublicOrigin } from "./modules/communications/publicOrigins.service";
+import announcementRoutes from "./modules/communications/announcements/announcement.routes";
+import publicAnnouncementRoutes from "./modules/communications/announcements/publicAnnouncement.routes";
+import { isAllowedPublicOrigin } from "./modules/communications/website/publicOrigins.service";
 
 const app = express();
 app.set("trust proxy", 1);
@@ -75,13 +70,13 @@ app.use(helmet());
 // subdomains, so without this each call that needs a preflight pays an extra
 // round trip. Browsers clamp this to their own ceiling (Chrome 2h, Firefox 24h).
 app.use(cors({
-  origin: process.env.FRONTEND_URL || "http://localhost:3000",
+  origin: env.FRONTEND_URL,
   credentials: true,
   maxAge: 86400,
 }));
 app.use(express.json({ limit: "5mb" }));
 app.use(cookieParser());
-if (process.env.NODE_ENV !== "test") {
+if (env.NODE_ENV !== "test") {
   app.use(requestLogger);
 }
 
@@ -104,54 +99,8 @@ app.use(
 );
 
 // ─── Rate limiting (disabled in test environment) ────────
-if (process.env.NODE_ENV !== "test") {
-  const loginLimiter = rateLimit({
-    windowMs: 15 * 60 * 1000,
-    max: 20,
-    message: { error: "Too many login attempts. Please try again in 15 minutes." },
-    standardHeaders: true,
-    legacyHeaders: false,
-  });
-
-  // change-password triggers bcrypt.compare (on currentPassword) and bcrypt.hash
-  // (on newPassword) — both CPU-bound. Apply a strict limiter so an authenticated
-  // attacker can't repeatedly call it to burn CPU.
-  const passwordLimiter = rateLimit({
-    windowMs: 15 * 60 * 1000,
-    max: 5,
-    message: { error: "Too many password change attempts. Please try again later." },
-    standardHeaders: true,
-    legacyHeaders: false,
-  });
-
-  const apiLimiter = rateLimit({
-    windowMs: 15 * 60 * 1000,
-    max: 500,
-    message: { error: "Too many requests. Please slow down." },
-    standardHeaders: true,
-    legacyHeaders: false,
-    // Mounting publicLimiter on /public is not enough on its own: this one is
-    // mounted on "/" and would still run afterwards, re-imposing the 500 cap it
-    // is meant to be exempt from.
-    skip: (req) => req.path.startsWith("/public/") || req.path === "/public",
-  });
-
-  // S6d — /public/* needs its own budget. The general limiter is 500 requests
-  // per 15 minutes *per IP*, and a school's server-rendered website makes every
-  // one of its visitors' requests arrive from a single server IP. Under quite
-  // modest traffic the site would rate-limit itself, presenting as an
-  // intermittently broken gallery that looks like a bug in the website.
-  //
-  // Still limited, just far higher, and these responses are cacheable
-  // (see publicCache) so a well-behaved site should rarely come near it.
-  const publicLimiter = rateLimit({
-    windowMs: 15 * 60 * 1000,
-    max: 5_000,
-    message: { error: "Too many requests. Please slow down." },
-    standardHeaders: true,
-    legacyHeaders: false,
-  });
-
+if (env.NODE_ENV !== "test") {
+  const { loginLimiter, passwordLimiter, publicLimiter, apiLimiter } = createRateLimiters();
   app.use("/auth/login", loginLimiter);
   app.use("/auth/change-password", passwordLimiter);
   app.use("/public", publicLimiter);

@@ -1,5 +1,5 @@
-import { journalSelect } from "./accounting.service";
-import { feeReceiptPartiesSelect } from "../fees/feeReceiptSnapshot.service";
+import { journalSelect } from "./accountingPosting.repository";
+import { feeReceiptPartiesSelect } from "../fees/payments/feeReceiptSnapshot.service";
 import { Prisma } from "@prisma/client";
 import prisma from "../../utils/prisma";
 

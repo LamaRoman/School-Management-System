@@ -14,7 +14,7 @@ import {
   createTestSection,
   createTestStudent,
 } from "../helpers";
-import { buildPlan, applyPlan, type ImportData } from "../../modules/exams/marksImport.service";
+import { buildPlan, applyPlan, type ImportData } from "../../modules/exams/marks/marksImport.service";
 
 const OPTS = { fullMarks: 50 };
 

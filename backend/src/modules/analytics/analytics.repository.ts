@@ -94,10 +94,10 @@ export function listAdditionalSubjects(unknownSubjectIds: string[]) {
   });
 }
 
-export function listAbsentStudents(date: unknown, yearId: string) {
+export function listAbsentStudents(date: string, yearId: string) {
   return prisma.dailyAttendance.findMany({
     where: {
-      date: String(date),
+      date,
       status: "ABSENT",
       academicYearId: yearId,
       student: { isActive: true, section: { grade: { academicYearId: yearId } } },

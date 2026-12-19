@@ -1,6 +1,6 @@
 import { Prisma } from "@prisma/client";
 import prisma from "../../utils/prisma";
-import { publicSchoolFilter } from "../communications/publicOrigins.service";
+import { publicSchoolFilter } from "../communications/website/publicOrigins.service";
 
 const author = { createdBy: { select: { id: true, email: true } } } as const;
 const publicTypes = ["EVENT", "HOLIDAY"] as const;

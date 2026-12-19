@@ -1,7 +1,8 @@
 import { z } from "zod";
 import { Prisma } from "@prisma/client";
-import { nepaliMonths } from "./feeObligations.service";
-import { todayInNepalBS } from "./feeReceiptDate.service";
+import { BusinessRuleError } from "../../errors/BusinessRuleError";
+import { nepaliMonths } from "./billing/feeObligations.service";
+import { todayInNepalBS } from "./payments/feeReceiptDate.service";
 
 const feeAmount = z.number().min(0).max(500_000)
   .refine(amount => new Prisma.Decimal(amount).decimalPlaces() <= 2, "Use at most two decimal places for fees");
@@ -9,7 +10,7 @@ const feeAmount = z.number().min(0).max(500_000)
 const effectiveMonthInput = z.string().refine(month => nepaliMonths.includes(month), "Choose a valid effective month.")
   .transform(month => nepaliMonths.indexOf(month) + 1);
 
-export function effectiveMonth(value: unknown) {
+function effectiveMonth(value: unknown) {
   return value === undefined ? Number(todayInNepalBS().split("/")[1]) : effectiveMonthInput.parse(value);
 }
 
@@ -103,3 +104,98 @@ export const collectPaymentsSchema = z.object({
     paidMonth: z.string().refine(month => nepaliMonths.includes(month), "Choose a valid fee month").optional(),
   })).min(1).max(50),
 });
+
+type Query = Record<string, unknown>;
+
+function optionalQueryText(value: unknown) {
+  return value ? String(value) : undefined;
+}
+
+// Keep month errors behind the existing school and entity checks.
+function parseTimelineMonth(value: unknown) {
+  if (value === undefined) return undefined;
+  const result = effectiveMonthInput.safeParse(value);
+  return result.success === true ? result.data : result.error;
+}
+
+export function resolveTimelineMonth(month: ReturnType<typeof parseTimelineMonth>) {
+  if (month instanceof z.ZodError) throw month;
+  return month ?? effectiveMonth(undefined);
+}
+
+export function structureQuery(query: Query) {
+  return {
+    academicYearId: optionalQueryText(query.academicYearId),
+    gradeId: optionalQueryText(query.gradeId),
+    month: parseTimelineMonth(query.effectiveMonth),
+  };
+}
+
+export function overrideQuery(query: Query) {
+  return {
+    studentId: optionalQueryText(query.studentId),
+    academicYearId: optionalQueryText(query.academicYearId),
+    month: parseTimelineMonth(query.effectiveMonth),
+  };
+}
+
+export function assignmentQuery(query: Query) {
+  const { studentId, academicYearId } = query;
+  if (!studentId || !academicYearId) throw new BusinessRuleError("studentId and academicYearId required");
+  return {
+    studentId: String(studentId),
+    academicYearId: String(academicYearId),
+    month: parseTimelineMonth(query.effectiveMonth),
+  };
+}
+
+export function ledgerQuery(query: Query) {
+  if (!query.academicYearId) throw new BusinessRuleError("academicYearId required");
+  return { academicYearId: String(query.academicYearId), month: parseTimelineMonth(query.effectiveMonth) };
+}
+
+export function sectionOverviewQuery({ sectionId, academicYearId, currentMonth }: Query) {
+  if (!sectionId || !academicYearId) throw new BusinessRuleError("sectionId and academicYearId required");
+  return { sectionId: String(sectionId), academicYearId: String(academicYearId), currentMonth: optionalQueryText(currentMonth) };
+}
+
+export function invoiceQuery({ academicYearId, month }: Query) {
+  if (!academicYearId || !month) throw new BusinessRuleError("academicYearId and month required");
+  return { academicYearId: String(academicYearId), month: String(month) };
+}
+
+export function bulkInvoicesQuery({ sectionId, academicYearId, month }: Query) {
+  if (!sectionId || !academicYearId || !month) throw new BusinessRuleError("sectionId, academicYearId, and month required");
+  return { sectionId: String(sectionId), academicYearId: String(academicYearId), month: String(month) };
+}
+
+export function paymentsQuery({ studentId, academicYearId, page = "1", limit = "100" }: Query) {
+  return {
+    studentId: optionalQueryText(studentId),
+    academicYearId: optionalQueryText(academicYearId),
+    pageNum: Math.max(1, parseInt(String(page))),
+    pageSize: Math.min(500, Math.max(1, parseInt(String(limit)))),
+  };
+}
+
+export function parseStructure(body: { effectiveMonth?: unknown }) {
+  const month = effectiveMonth(body.effectiveMonth);
+  return { month, ...structureScope.parse(body), ...structureEntry.parse(body) };
+}
+
+export function parseReplacementStructure(body: { effectiveMonth?: unknown }) {
+  const month = effectiveMonth(body.effectiveMonth);
+  return { month, ...replaceStructureSchema.parse(body) };
+}
+
+export function timelineRemovalMonth(query: Query, body?: { effectiveMonth?: unknown }) {
+  return effectiveMonth(body?.effectiveMonth ?? query.effectiveMonth);
+}
+
+export function parseOverride({ effectiveMonth, ...input }: z.infer<typeof saveOverrideSchema>) {
+  return { ...input, month: parseTimelineMonth(effectiveMonth) };
+}
+
+export function parseAssignment({ effectiveMonth, ...input }: z.infer<typeof saveAssignmentSchema>) {
+  return { ...input, month: parseTimelineMonth(effectiveMonth) };
+}

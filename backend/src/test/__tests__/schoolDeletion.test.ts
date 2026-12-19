@@ -4,7 +4,7 @@ import {
   app, authHeader, cleanDatabase, createTestFeeCategory, createTestUser, disconnectDatabase,
   loginAs, prisma, seedSchoolContext,
 } from "../helpers";
-import { todayInNepalBS } from "../../modules/fees/feeReceiptDate.service";
+import { todayInNepalBS } from "../../modules/fees/payments/feeReceiptDate.service";
 import { purgeDueSchools } from "../../modules/schools/schoolDeletion.service";
 import * as uploads from "../../modules/upload/upload.service";
 

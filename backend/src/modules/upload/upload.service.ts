@@ -4,8 +4,8 @@
  * If AWS_S3_BUCKET is set, uploads go to S3 and return a public URL.
  * Otherwise, the file is stored as a base64 data URL in the database.
  *
- * S3 client is lazy-initialized on first upload to avoid dotenv timing issues
- * (dotenv.config() runs after imports in app.ts).
+ * The S3 client is initialized on the first upload so deployments without
+ * object storage can use the existing fallback.
  */
 
 import { S3Client, PutObjectCommand, DeleteObjectCommand, DeleteObjectsCommand, ListObjectVersionsCommand } from "@aws-sdk/client-s3";

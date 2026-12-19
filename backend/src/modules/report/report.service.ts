@@ -1,7 +1,7 @@
 import { NotFoundError } from "../../errors/NotFoundError";
 import { verifyGrade,verifyStudent } from "../schools/schoolScope";
 import { verifyStudentAccess } from "../users/studentAccess";
-import { buildTermReportData,buildFinalReportData,serializeReport } from "../exams/reportCard.service";
+import { buildTermReportData,buildFinalReportData,serializeReport } from "../exams/reportCards/reportCard.service";
 import type { AuthPayload } from "../auth/auth";
 import type { z } from "zod";
 import * as validation from "./report.validation";

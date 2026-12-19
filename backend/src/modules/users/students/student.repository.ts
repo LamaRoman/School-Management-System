@@ -10,6 +10,10 @@ function scopedSection(schoolId: string, id: string) {
   return { id, grade: { academicYear: { schoolId } } };
 }
 
+export function findStudentSection(studentId: string) {
+  return prisma.student.findUnique({ where: { id: studentId }, select: { sectionId: true } });
+}
+
 export async function findTeacherId(userId: string) {
   const user = await prisma.user.findUnique({ where: { id: userId }, select: { teacherId: true } });
   return user?.teacherId ?? null;

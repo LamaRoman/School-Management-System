@@ -4,7 +4,7 @@ import { BusinessRuleError } from "../../errors/BusinessRuleError";
 import { ConflictError } from "../../errors/ConflictError";
 import { NotFoundError } from "../../errors/NotFoundError";
 import { createJournal, lockBooks } from "../accounting/accounting.service";
-import { todayInNepalBS } from "../fees/feeReceiptDate.service";
+import { todayInNepalBS } from "../fees/payments/feeReceiptDate.service";
 import type { AuthPayload } from "../auth/auth";
 import type { z } from "zod";
 import * as validation from "./inventory.validation";

@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import request from "supertest";
 import { addDaysBS } from "../../modules/calendar/bsRange.service";
-import { todayInNepalBS } from "../../modules/fees/feeReceiptDate.service";
+import { todayInNepalBS } from "../../modules/fees/payments/feeReceiptDate.service";
 import {
   app, prisma, authHeader, cleanDatabase, createTestFeeCategory, createTestUser,
   disconnectDatabase, loginAs, seedSchoolContext,

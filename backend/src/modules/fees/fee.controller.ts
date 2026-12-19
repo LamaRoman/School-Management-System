@@ -1,10 +1,11 @@
-import type { Request,Response } from "express";
+import type { Request, Response } from "express";
 import { sendSuccess } from "../../shared/http/response";
 import { getSchoolId } from "../auth/auth";
-import * as feeConfig from "./feeConfig.service";
-import * as feeNoticeRegister from "./feeNoticeRegister.service";
-import * as feePayment from "./feePayment.service";
-import * as feeLedger from "./feeLedger.service";
+import * as feeConfig from "./configuration/feeConfig.service";
+import * as feeNoticeRegister from "./notices/feeNoticeRegister.service";
+import * as feePayment from "./payments/feePayment.service";
+import * as feeLedger from "./billing/feeLedger.service";
+import * as validation from "./fee.validation";
 
 export async function listCategories(req: Request, res: Response) {
   sendSuccess(res, await feeConfig.listCategories(getSchoolId(req)));
@@ -23,47 +24,47 @@ export async function deactivateCategory(req: Request, res: Response) {
 }
 
 export async function listStructure(req: Request, res: Response) {
-  sendSuccess(res, await feeConfig.listStructure(getSchoolId(req), req.query));
+  sendSuccess(res, await feeConfig.listStructure(getSchoolId(req), validation.structureQuery(req.query)));
 }
 
 export async function saveStructure(req: Request, res: Response) {
-  sendSuccess(res, await feeConfig.saveStructure(getSchoolId(req), req.body), 201);
+  sendSuccess(res, await feeConfig.saveStructure(getSchoolId(req), validation.parseStructure(req.body)), 201);
 }
 
 export async function replaceStructure(req: Request, res: Response) {
-  sendSuccess(res, await feeConfig.replaceStructure(getSchoolId(req), req.body), 201);
+  sendSuccess(res, await feeConfig.replaceStructure(getSchoolId(req), validation.parseReplacementStructure(req.body)), 201);
 }
 
 export async function removeStructure(req: Request, res: Response) {
-  sendSuccess(res, await feeConfig.removeStructure(getSchoolId(req), { id: req.params.id }, req.query, req.body));
+  sendSuccess(res, await feeConfig.removeStructure(getSchoolId(req), { id: req.params.id }, validation.timelineRemovalMonth(req.query, req.body)));
 }
 
 export async function listOverrides(req: Request, res: Response) {
-  sendSuccess(res, await feeConfig.listOverrides(getSchoolId(req), req.query));
+  sendSuccess(res, await feeConfig.listOverrides(getSchoolId(req), validation.overrideQuery(req.query)));
 }
 
 export async function saveOverride(req: Request, res: Response) {
-  sendSuccess(res, await feeConfig.saveOverride(getSchoolId(req), req.body));
+  sendSuccess(res, await feeConfig.saveOverride(getSchoolId(req), validation.parseOverride(req.body)));
 }
 
 export async function removeOverride(req: Request, res: Response) {
-  sendSuccess(res, await feeConfig.removeOverride(getSchoolId(req), { id: req.params.id }, req.query, req.body));
+  sendSuccess(res, await feeConfig.removeOverride(getSchoolId(req), { id: req.params.id }, validation.timelineRemovalMonth(req.query, req.body)));
 }
 
 export async function listAssignments(req: Request, res: Response) {
-  sendSuccess(res, await feeConfig.listAssignments(getSchoolId(req), req.query));
+  sendSuccess(res, await feeConfig.listAssignments(getSchoolId(req), validation.assignmentQuery(req.query)));
 }
 
 export async function saveAssignment(req: Request, res: Response) {
-  sendSuccess(res, await feeConfig.saveAssignment(getSchoolId(req), req.body), 201);
+  sendSuccess(res, await feeConfig.saveAssignment(getSchoolId(req), validation.parseAssignment(req.body)), 201);
 }
 
 export async function removeAssignment(req: Request, res: Response) {
-  sendSuccess(res, await feeConfig.removeAssignment(getSchoolId(req), { id: req.params.id }, req.query, req.body));
+  sendSuccess(res, await feeConfig.removeAssignment(getSchoolId(req), { id: req.params.id }, validation.timelineRemovalMonth(req.query, req.body)));
 }
 
 export async function listPayments(req: Request, res: Response) {
-  res.json(await feePayment.listPayments(getSchoolId(req), req.query));
+  res.json(await feePayment.listPayments(getSchoolId(req), validation.paymentsQuery(req.query)));
 }
 
 export async function issueNotices(req: Request, res: Response) {
@@ -71,7 +72,7 @@ export async function issueNotices(req: Request, res: Response) {
 }
 
 export async function changeNotice(req: Request, res: Response) {
-  sendSuccess(res, await feeNoticeRegister.changeNotice(getSchoolId(req), req.user!, { id: req.params.id }, req.body));
+  sendSuccess(res, await feeNoticeRegister.changeNotice(getSchoolId(req), req.user!, { id: req.params.id }, validation.changeNoticeSchema.parse(req.body)));
 }
 
 export async function noticeHistory(req: Request, res: Response) {
@@ -81,13 +82,13 @@ export async function noticeHistory(req: Request, res: Response) {
 }
 
 export async function listNotices(req: Request, res: Response) {
-  const notices = await feeNoticeRegister.listNotices(getSchoolId(req), req.query);
+  const notices = await feeNoticeRegister.listNotices(getSchoolId(req), validation.listNoticesSchema.parse(req.query));
   res.set("Cache-Control", "private, no-store");
   sendSuccess(res, notices);
 }
 
 export async function correctFeeStart(req: Request, res: Response) {
-  const data = await feePayment.correctFeeStart(getSchoolId(req), req.user!, { studentId: req.params.studentId }, req.body);
+  const data = await feePayment.correctFeeStart(getSchoolId(req), req.user!, { studentId: req.params.studentId }, validation.correctFeeStartSchema.parse(req.body));
   res.json({ success: true, data });
 }
 
@@ -101,11 +102,11 @@ export async function correctPayment(req: Request, res: Response) {
 }
 
 export async function sectionOverview(req: Request, res: Response) {
-  sendSuccess(res, await feeLedger.sectionOverview(getSchoolId(req), req.query));
+  sendSuccess(res, await feeLedger.sectionOverview(getSchoolId(req), validation.sectionOverviewQuery(req.query)));
 }
 
 export async function studentLedger(req: Request, res: Response) {
-  sendSuccess(res, await feeLedger.studentLedger(getSchoolId(req), { studentId: req.params.studentId }, req.query));
+  sendSuccess(res, await feeLedger.studentLedger(getSchoolId(req), { studentId: req.params.studentId }, validation.ledgerQuery(req.query)));
 }
 
 export async function getReceipt(req: Request, res: Response) {
@@ -117,9 +118,9 @@ export async function months(_req: Request, res: Response) {
 }
 
 export async function invoice(req: Request, res: Response) {
-  sendSuccess(res, await feeLedger.invoice(getSchoolId(req), { studentId: req.params.studentId }, req.query));
+  sendSuccess(res, await feeLedger.invoice(getSchoolId(req), { studentId: req.params.studentId }, validation.invoiceQuery(req.query)));
 }
 
 export async function bulkInvoices(req: Request, res: Response) {
-  sendSuccess(res, await feeLedger.bulkInvoices(getSchoolId(req), req.query));
+  sendSuccess(res, await feeLedger.bulkInvoices(getSchoolId(req), validation.bulkInvoicesQuery(req.query)));
 }

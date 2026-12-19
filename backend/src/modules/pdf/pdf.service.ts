@@ -1,6 +1,6 @@
 import puppeteer, { Browser } from "puppeteer";
 import NepaliDate from "nepali-date-converter";
-import { GRADING_SCALE } from "../exams/grading.service";
+import { GRADING_SCALE } from "../exams/grading/grading.service";
 import logger from "../../utils/logger";
 
 let browserInstance: Browser | null = null;

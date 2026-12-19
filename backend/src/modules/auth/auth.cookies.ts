@@ -1,37 +1,38 @@
+import { env } from "../../config/env";
 import type { CookieOptions, Response } from "express";
 import { ACCESS_COOKIE_MS, REFRESH_TOKEN_MS } from "./auth.config";
 
 function accessCookieOptions(): CookieOptions {
-  const sameSite = (process.env.COOKIE_SAME_SITE as "lax" | "strict" | "none") || "lax";
+  const sameSite = env.COOKIE_SAME_SITE;
   return {
     httpOnly: true,
-    secure: process.env.NODE_ENV === "production" || sameSite === "none",
+    secure: env.NODE_ENV === "production" || sameSite === "none",
     sameSite,
-    domain: process.env.COOKIE_DOMAIN || undefined,
+    domain: env.COOKIE_DOMAIN,
     path: "/",
     maxAge: ACCESS_COOKIE_MS,
   };
 }
 
 function refreshCookieOptions(): CookieOptions {
-  const sameSite = (process.env.COOKIE_SAME_SITE as "lax" | "strict" | "none") || "lax";
+  const sameSite = env.COOKIE_SAME_SITE;
   return {
     httpOnly: true,
-    secure: process.env.NODE_ENV === "production" || sameSite === "none",
+    secure: env.NODE_ENV === "production" || sameSite === "none",
     sameSite,
-    domain: process.env.COOKIE_DOMAIN || undefined,
+    domain: env.COOKIE_DOMAIN,
     path: "/auth", // only sent to /auth endpoints — not every API call
     maxAge: REFRESH_TOKEN_MS,
   };
 }
 
 function clearCookieOptions(path: string): CookieOptions {
-  const sameSite = (process.env.COOKIE_SAME_SITE as "lax" | "strict" | "none") || "lax";
+  const sameSite = env.COOKIE_SAME_SITE;
   return {
     httpOnly: true,
-    secure: process.env.NODE_ENV === "production" || sameSite === "none",
+    secure: env.NODE_ENV === "production" || sameSite === "none",
     sameSite,
-    domain: process.env.COOKIE_DOMAIN || undefined,
+    domain: env.COOKIE_DOMAIN,
     path,
   };
 }

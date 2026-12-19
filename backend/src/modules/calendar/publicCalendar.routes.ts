@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { publicCache } from "../communications/publicOrigins.service";
+import { publicCache } from "../communications/website/publicOrigins.service";
 import { listPublic } from "./calendar.controller";
 
 const router = Router();

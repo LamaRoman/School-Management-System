@@ -14,7 +14,7 @@ import type { ReportCardColumnSettings } from "./pdf.service";
 import {
   PDF_LINK_TTL_SECONDS, parsePdfPath, signPdfLink, verifyPdfLink, mintShortAccessToken,
 } from "./pdfLink.service";
-import { loadTermReportBatch, buildTermReportData, buildFinalReportData } from "../exams/reportCard.service";
+import { loadTermReportBatch, buildTermReportData, buildFinalReportData } from "../exams/reportCards/reportCard.service";
 
 // Helper: fetch column settings from DB
 async function getColumnSettings(schoolId: string): Promise<ReportCardColumnSettings> {

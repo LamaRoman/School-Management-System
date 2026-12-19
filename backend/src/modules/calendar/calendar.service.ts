@@ -1,4 +1,4 @@
-import { revalidateWebsite } from "../communications/websiteRevalidate.service";
+import { revalidateWebsite } from "../communications/website/websiteRevalidate.service";
 import { expandRange, normalizeRange } from "./bsRange.service";
 import * as events from "./calendar.repository";
 import { DEFAULT_WEEKLY_OFF_DAYS } from "./schoolDay.service";

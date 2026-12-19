@@ -37,9 +37,63 @@ it("keeps the old exam routine when a replacement fails and preserves seating re
       },
     });
   }
+  await request(app).get("/seating/allocations").set("Authorization", auth)
+    .expect(400, { error: "examTypeId and academicYearId are required" });
+  await request(app).get("/grade-sheet/term").set("Authorization", auth)
+    .expect(400, { error: "sectionId, examTypeId, and academicYearId are required" });
+  await request(app).put("/exam-types/unknown").set("Authorization", auth).send({ name: "" })
+    .expect(404, { error: "Exam type not found or access denied" });
+
   const { body: { data: allocations } } = await request(app).get("/seating/allocations").set("Authorization", auth)
     .query({ examTypeId: exam.id, academicYearId }).expect(200);
   expect(allocations).toMatchObject([{
     room: { id: room.id, capacity: 2 }, students: [{ id: school.student.id, seatNumber: 1 }], filled: 1,
   }]);
+});
+
+it("scopes exam routines and grading policies with and without optional filters", async () => {
+  async function seedExam(schoolCode: string, adminEmail: string) {
+    const { admin, grade, year } = await seedSchoolContext({ schoolCode, adminEmail });
+    const exam = await prisma.examType.create({ data: { academicYearId: year.id, name: "First term" } });
+    const subject = await prisma.subject.create({ data: { gradeId: grade.id, name: "English", fullTheoryMarks: 100 } });
+    const routine = await prisma.examRoutine.create({
+      data: { examTypeId: exam.id, gradeId: grade.id, subjectId: subject.id, examDate: "2081/02/08" },
+    });
+    const policy = await prisma.gradingPolicy.create({
+      data: { examTypeId: exam.id, gradeId: grade.id, weightagePercent: 100 },
+    });
+    return { admin, grade, exam, subject, routine, policy };
+  }
+
+  const local = await seedExam("EXSCOPEA", "exam-scope-a@example.test");
+  const other = await seedExam("EXSCOPEB", "exam-scope-b@example.test");
+
+  // Legacy records can reference a foreign subject or exam through separate foreign keys.
+  await prisma.examRoutine.createMany({ data: [
+    { examTypeId: local.exam.id, gradeId: local.grade.id, subjectId: other.subject.id, examDate: "2081/02/09" },
+    { examTypeId: other.exam.id, gradeId: local.grade.id, subjectId: local.subject.id, examDate: "2081/02/09" },
+  ] });
+  await prisma.gradingPolicy.create({
+    data: { examTypeId: other.exam.id, gradeId: local.grade.id, weightagePercent: 100 },
+  });
+
+  const auth = authHeader((await loginAs(local.admin.email)).token);
+  const get = (path: string) => request(app).get(path).set("Authorization", auth);
+  const expectIds = (response: { body: { data: { id: string }[] } }, expectedId: string) => {
+    expect(response.body.data.map(({ id }) => id)).toEqual([expectedId]);
+  };
+
+  for (const filters of [{}, { gradeId: local.grade.id }, { examTypeId: local.exam.id }]) {
+    expectIds(await get("/exam-routine").query(filters).expect(200), local.routine.id);
+  }
+  for (const filters of [{}, { gradeId: local.grade.id }]) {
+    expectIds(await get("/grading-policy").query(filters).expect(200), local.policy.id);
+  }
+
+  await get("/exam-routine").query({ gradeId: other.grade.id })
+    .expect(404, { error: "Grade not found or access denied" });
+  await get("/exam-routine").query({ examTypeId: other.exam.id })
+    .expect(404, { error: "Exam type not found or access denied" });
+  await get("/grading-policy").query({ gradeId: other.grade.id })
+    .expect(404, { error: "Grade not found or access denied" });
 });

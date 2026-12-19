@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { nepaliMonths } from "../../fees/feeObligations.service";
+import { nepaliMonths } from "../../fees/billing/feeObligations.service";
 
 export const createAdmissionSchema = z.object({
   studentName: z.string().min(1).max(200),
