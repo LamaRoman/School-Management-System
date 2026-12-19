@@ -6,17 +6,18 @@ export const manualVoucherTypes = {
 };
 
 export const stockVoucherTypes = {
-  PURCHASE: { label: "Purchase Invoice", prefix: "PI" },
-  SALE: { label: "Sales Invoice", prefix: "SI" },
-  DEBIT_NOTE: { label: "Debit Note", prefix: "DN" },
-  CREDIT_NOTE: { label: "Credit Note", prefix: "CN" },
+  PURCHASE: { label: "Purchase Entry", prefix: "PI" },
+  SALE: { label: "Sales Entry", prefix: "SI" },
+  DEBIT_NOTE: { label: "Purchase Return", prefix: "DN" },
+  CREDIT_NOTE: { label: "Sales Return", prefix: "CN" },
 };
 
 export const voucherTypes = { ...manualVoucherTypes, ...stockVoucherTypes };
 export type VoucherKind = keyof typeof voucherTypes;
 
-export function voucherReference(voucher: { kind: VoucherKind; number: number; feeReceiptNumber?: string | null }) {
+export function voucherReference(voucher: { kind: VoucherKind; number: number; fiscalRef?: string | null; feeReceiptNumber?: string | null }) {
   if (voucher.feeReceiptNumber) return voucher.feeReceiptNumber;
+  if (voucher.fiscalRef) return voucher.fiscalRef;
   return `${voucherTypes[voucher.kind].prefix}-${String(voucher.number).padStart(6, "0")}`;
 }
 

@@ -67,6 +67,7 @@ export async function cleanDatabase(): Promise<void> {
 
     // Fee tables
     prisma.feePayment.deleteMany(),
+    prisma.feeNotice.deleteMany(),
     prisma.studentFeeAssignment.deleteMany(),
     prisma.studentFeeOverride.deleteMany(),
     prisma.feeStructure.deleteMany(),

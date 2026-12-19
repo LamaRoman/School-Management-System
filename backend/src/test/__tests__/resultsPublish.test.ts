@@ -15,7 +15,7 @@ import {
   loginAs,
   authHeader,
 } from "../helpers";
-import * as pdfService from "../../services/pdf.service";
+import * as pdfService from "../../modules/pdf/pdf.service";
 
 let adminToken: string;
 let classTeacherToken: string;

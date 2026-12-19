@@ -19,3 +19,16 @@ export function sumFeeAmounts<T>(items: readonly T[], amount: (item: T) => numbe
 export function remainingFee(amount: number, paid: number) {
   return Math.max(0, paisa(amount) - paisa(paid)) / 100;
 }
+
+// The collection screen supplies calendar-ordered months followed by fixed fees.
+export function allocateCollection<T extends { amount: number }>(selection: T[], total: number) {
+  let left = paisa(total);
+  const lines: T[] = [];
+  for (const item of selection) {
+    if (left <= 0) break;
+    const amount = Math.min(left, paisa(item.amount));
+    lines.push({ ...item, amount: amount / 100 });
+    left -= amount;
+  }
+  return lines;
+}

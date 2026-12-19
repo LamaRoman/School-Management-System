@@ -34,6 +34,8 @@ interface FeeItem {
 }
 
 interface Invoice {
+  beforeFeeStart?: boolean;
+  feeStartMonth?: string;
   student: { name: string; className: string; section: string; rollNo?: number };
   month: string;
   yearBS: string;
@@ -436,7 +438,7 @@ export default function FeeCollectionScreen() {
             {/* All clear state */}
             {!hasAnythingDue && advanceCount === 0 && (
               <Card>
-                <Text style={s.allPaid}>✅ All fees paid for {invoice.month}</Text>
+                <Text style={s.allPaid}>{invoice.beforeFeeStart ? `Not applicable · Fees begin in ${invoice.feeStartMonth}` : `✅ All fees paid for ${invoice.month}`}</Text>
                 {canCollect && invoice.advanceMonths.length > 0 && (
                   <Text style={s.hint}>You can still collect advance fees below.</Text>
                 )}

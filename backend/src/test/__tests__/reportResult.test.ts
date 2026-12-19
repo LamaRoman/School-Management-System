@@ -5,7 +5,7 @@
  * entered the GPA prints "—". Pure HTML build — no database, no browser.
  */
 
-import { buildReportCardHtml, defaultColumnSettings } from "../../services/pdf.service";
+import { buildReportCardHtml, defaultColumnSettings } from "../../modules/pdf/pdf.service";
 
 const subject = (name: string, finalGrade: string, gradePoint: number, extra: Record<string, unknown> = {}) => ({
   subjectName: name, creditHour: 4, theoryGrade: finalGrade, practicalGrade: null,

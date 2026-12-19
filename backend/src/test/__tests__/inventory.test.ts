@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import request from "supertest";
-import { todayInNepalBS } from "../../services/feeReceiptDate.service";
-import { addDaysBS } from "../../services/bsRange.service";
+import { todayInNepalBS } from "../../modules/fees/feeReceiptDate.service";
+import { addDaysBS } from "../../modules/calendar/bsRange.service";
 import { app, authHeader, cleanDatabase, createTestUser, disconnectDatabase, loginAs, prisma, seedSchoolContext } from "../helpers";
 
 let auth: string;
@@ -54,6 +54,15 @@ it("posts a purchase, sale, linked debit note and linked credit note atomically"
     lines: [{ itemId: item.id, quantity: "100", unitPrice: "800" }],
   };
   const purchase = (await post(purchasePayload).expect(201)).body.data;
+  const lookup = async (authorization: string, externalRef: string) => {
+    const response = await request(app).get("/inventory/documents").set("Authorization", authorization)
+      .query({ kind: "PURCHASE", externalRef }).expect(200);
+    return response.body.data.documents.map(({ id }) => id);
+  };
+  expect(await lookup(auth, " SUP-123 ")).toEqual([purchase.id]);
+  expect(await lookup(auth, "SUP-12")).toEqual([]);
+  expect(await lookup(other, "SUP-123")).toEqual([]);
+  await post({ ...purchasePayload, externalRef: "sup-123", requestKey: randomUUID() }).expect(409);
   expect((await post(purchasePayload).expect(200)).body.data.id).toBe(purchase.id);
   expect(await balances()).toMatchObject({ "Stock-in-Hand": "80000.00", "Uniform Supplier": "-80000.00" });
 
@@ -528,4 +537,54 @@ it("sets a new item’s quantity and optional unit from its purchase invoice", a
   const unitless = await create("/inventory/items", { code: "NO-UNIT", name: "Unitless item" });
   const invoice = await post({ kind: "PURCHASE", partyLedgerId: supplier.id, lines: [{ ...line, itemId: unitless.id }] }).expect(201);
   expect(invoice.body.data.lines[0]).toMatchObject({ quantity: "50", item: { unit: null } });
+});
+
+it("rolls back an unfunded purchase and posts a partial sale receipt just once", async () => {
+  const cash = await create("/accounting/ledgers", { name: "Shop cash", code: "1098", group: "CASH_IN_HAND" });
+  const vendor = await create("/accounting/ledgers", { name: "Shop vendor", code: "2198", group: "CURRENT_LIABILITIES" });
+  const buyer = await create("/accounting/ledgers", { name: "Shop buyer", code: "1298", group: "CURRENT_ASSETS" });
+  const item = await create("/inventory/items", { code: "PENS", name: "Shop pens" });
+  const entry = (body: object) => request(app).post("/inventory/entries").set("Authorization", auth).send({
+    postingDate: "2083/08/24", documentDate: "2083/08/23", narration: "Shop register", ...body,
+  });
+  const purchase = { kind: "PURCHASE", partyLedgerId: vendor.id, externalRef: "Bill-50", requestKey: randomUUID(),
+    lines: [{ itemId: item.id, quantity: "5", unitPrice: "10" }] };
+  const settlement = { ledgerId: cash.id, amount: "5" };
+  await entry({ ...purchase, externalRef: "" }).expect(400);
+  await entry({ ...purchase, settlement }).expect(409);
+  expect((await catalog()).items).toContainEqual(expect.objectContaining({ id: item.id, quantity: "0" }));
+  await entry(purchase).expect(201);
+  const sale = { ...purchase, kind: "SALE", partyLedgerId: buyer.id, settlement, requestKey: randomUUID() };
+  const response = await entry(sale).expect(201);
+  expect(response.body.data.settlement).toMatchObject({ kind: "RECEIPT", lines: [{ debit: "5" }] });
+  await entry(sale).expect(200);
+  expect(await balances()).toMatchObject({ "Shop cash": "5.00", "Shop buyer": "45.00", "Shop vendor": "-50.00" });
+  const { id, journal } = response.body.data;
+  expect(journal.fiscalRef).toMatch(/^SAL-2083-[0-9]{6}$/);
+  const settle = (key: string, amount: string) => request(app).post("/inventory/documents/" + id + "/settlements")
+    .set("Authorization", auth).send({ ledgerId: cash.id, amount, postingDate: "2083/08/25", requestKey: key, kind: "RECEIPT" });
+  const key = randomUUID();
+  await settle(key, "45").expect(200);
+  await settle(key, "45").expect(200);
+  await settle(randomUUID(), "1").expect(409);
+  const docs = await request(app).get("/inventory/documents").query({ fiscalRef: journal.fiscalRef }).set("Authorization", auth).expect(200);
+  expect(docs.body.data.documents).toMatchObject([{ id, linkedBalance: "0.00" }]);
+  expect(await balances()).toMatchObject({ "Shop cash": "50.00", "Shop buyer": "0.00" });
+});
+
+it("protects bill attachments and prorates discounted net amounts and VAT on return", async () => {
+  const supplier = await create("/accounting/ledgers", { name: "Evidence vendor", code: "2197", group: "CURRENT_LIABILITIES" });
+  const item = await create("/inventory/items", { code: "EVD", name: "Evidence test" });
+  const bytes = Buffer.from("%PDF-1.4\n%%EOF");
+  const input = { kind: "PURCHASE", partyLedgerId: supplier.id, partyPan: "123456789",
+    lines: [{ itemId: item.id, quantity: "2", unitPrice: "50", discount: "10", vatRate: "10" }] };
+  await post({ ...input, evidence: "data:application/pdf;base64,AAAA" }).expect(400);
+  const { body: { data } } = await post({ ...input, evidence: "data:application/pdf;base64," + bytes.toString("base64") }).expect(201);
+  expect(data).toMatchObject({ total: "99", evidenceType: "pdf", partyPan: "123456789" });
+  expect(data.evidence).toBeUndefined();
+  const path = "/inventory/documents/" + data.id + "/evidence";
+  expect((await request(app).get(path).set("Authorization", auth).expect(200)).body).toEqual(bytes);
+  await request(app).get(path).set("Authorization", other).expect(404);
+  const result = await post({ kind: "DEBIT_NOTE", originalId: data.id, lines: [{ originalLineId: data.lines[0].id, quantity: "1" }] }).expect(201);
+  expect(result.body.data).toMatchObject({ total: "49.5", vatAmount: "4.5", lines: [{ discount: "5" }] });
 });

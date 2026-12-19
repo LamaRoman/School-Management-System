@@ -202,7 +202,7 @@ const quickActions = [
 async function printReceipt(receiptNumber: string) {
   try {
     const [data, utils] = await Promise.all([
-      api.get<unknown>(`/fees/receipt/${encodeURIComponent(receiptNumber)}`),
+      api.get<import("@/lib/feePrintUtils").PrintableReceipt>(`/fees/receipt/${encodeURIComponent(receiptNumber)}`),
       import("@/lib/feePrintUtils"),
     ]);
     utils.printReceipt(data);

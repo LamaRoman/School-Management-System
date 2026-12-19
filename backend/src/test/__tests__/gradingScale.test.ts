@@ -14,7 +14,7 @@ import {
   GRADING_SCALE,
   getGradeFromPercentage,
   calculateOverallGpaWeighted,
-} from "../../services/grading.service";
+} from "../../modules/exams/grading.service";
 
 describe("Grading scale", () => {
   it("matches the printed grade sheet exactly", () => {

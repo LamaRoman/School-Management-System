@@ -1,5 +1,5 @@
 import { DeleteObjectsCommand, ListObjectVersionsCommand, S3Client } from "@aws-sdk/client-s3";
-import { purgeSchoolUploads } from "../../services/upload.service";
+import { purgeSchoolUploads } from "../../modules/upload/upload.service";
 
 it("removes object versions and delete markers only under the school's upload prefixes", async () => {
   const environment = jest.replaceProperty(process, "env", {

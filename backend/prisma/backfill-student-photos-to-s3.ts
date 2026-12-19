@@ -20,7 +20,7 @@ import dotenv from "dotenv";
 dotenv.config();
 
 import { PrismaClient } from "@prisma/client";
-import { uploadStudentPhoto } from "../src/services/upload.service";
+import { uploadStudentPhoto } from "../src/modules/upload/upload.service";
 
 async function main() {
   if (!process.env.AWS_S3_BUCKET) {

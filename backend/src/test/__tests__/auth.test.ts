@@ -23,9 +23,9 @@ import {
 // Must come AFTER ../helpers: that import loads the app, which installs express-async-errors
 // before any route module is evaluated. Importing a route module first leaves its async
 // handlers unpatched, so a thrown AppError hangs the request instead of returning 401.
-import { REFRESH_GRACE_MS } from "../../routes/auth.routes";
-import { signPdfLink } from "../../services/pdfLink.service";
-import { cleanupExpiredAuthRecords } from "../../middleware/auth";
+import { REFRESH_GRACE_MS } from "../../modules/auth/auth.routes";
+import { signPdfLink } from "../../modules/pdf/pdfLink.service";
+import { cleanupExpiredAuthRecords } from "../../modules/auth/auth";
 
 beforeAll(async () => {
   await cleanDatabase();

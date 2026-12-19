@@ -28,7 +28,7 @@ import {
   loginAs,
   authHeader,
 } from "../helpers";
-import { clearDashboardCache } from "../../routes/analytics.routes";
+import { clearDashboardCache } from "../../modules/analytics/analytics.routes";
 
 let adminToken: string;
 let yearId: string;

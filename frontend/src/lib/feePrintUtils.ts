@@ -9,11 +9,28 @@ function openPrintWindow(html: string) {
     alert("Please allow popups to print.");
     return;
   }
+  win.document.open();
   win.document.write(html);
   win.document.close();
-  win.onload = () => {
+  win.requestAnimationFrame(() => {
+    // A dense or multilingual notice may exceed an A6 slip. Keep every line on paper.
+    const cells = Array.from(win.document.querySelectorAll<HTMLElement>(".cell-inner"));
+    if (cells.some(el => el.scrollHeight > el.clientHeight + 1 || el.scrollWidth > el.clientWidth + 1)) {
+      const style = win.document.createElement("style");
+      style.textContent = `
+        @page { size: A4; margin: 12mm; }
+        body, .page, .cell, .cell-inner { display: block !important; width: auto !important;
+          height: auto !important; overflow: visible !important; border: none !important;
+          padding: 0 !important; break-after: auto !important; break-inside: auto !important; }
+        .cell:not(.empty) { break-before: page; }
+        .page::before, .page::after, .empty, .cut-line, .cell-spacer { display: none !important; }
+        tr { break-inside: avoid; }
+        td { overflow-wrap: anywhere; }
+      `;
+      win.document.head.appendChild(style);
+    }
     win.print();
-  };
+  });
 }
 
 // ─── Shared styles ──────────────────────────────────────
@@ -35,12 +52,30 @@ const baseStyles = `
 // ─── Shared invoice slip builder ────────────────────────
 // Single source of truth for the invoice slip HTML used in all 3 print modes.
 
-function buildInvoiceSlipHtml(inv: any): string {
-  // currentItems = selected month's unpaid MONTHLY fees only.
-  const items = inv.currentItems || inv.items || [];
+interface PrintLine { category: string; amount: number; paidMonth?: string | null }
+interface Header {
+  school?: { phone?: string; address?: string; name?: string; nameNp?: string };
+  student?: { name?: string; rollNo?: number | null; className?: string; section?: string };
+}
+export interface PrintableNotice extends Header {
+  reference?: string; version?: number; yearBS?: string; month?: string; dueDate?: string | null;
+  noticeDate?: string; archive?: string; totalArrears?: number; currentItems?: PrintLine[];
+  items?: PrintLine[]; otherItems?: PrintLine[];
+}
+export interface PrintableReceipt extends Header {
+  receiptNumber: string; externalReceipt?: string | null; printAllowed?: boolean; receivedFrom?: string;
+  paymentDate: string; paymentMethod: string; feeTiming?: string; advanceMonths?: string[];
+  items: PrintLine[]; totalAmount: number;
+  corrections?: { category: string; paidMonth: string | null; amount: number; date: string | null }[];
+}
+function buildInvoiceSlipHtml(inv: PrintableNotice): string {
+  const items = [
+    ...(inv.totalArrears && inv.totalArrears > 0 ? [{ category: "Previous dues", amount: inv.totalArrears }] : []),
+    ...(inv.currentItems ?? inv.items ?? []), ...(inv.otherItems ?? []),
+  ];
   const school = inv.school || {};
   const student = inv.student || {};
-  const phoneLine = school.phone ? ` • ${school.phone}` : "";
+  const phoneLine = school.phone ? ` • ${escapePrintText(school.phone)}` : "";
 
   // If no items (fully paid), show a "No dues" message
   const tableHtml =
@@ -48,7 +83,7 @@ function buildInvoiceSlipHtml(inv: any): string {
       ? `<table>
           <colgroup><col style="width:70%"><col style="width:30%"></colgroup>
           <thead><tr><th>Description</th><th class="text-right">Amount</th></tr></thead>
-          <tbody>${items.map((item: any) => `<tr><td>${item.category}</td><td class="text-right">Rs ${formatFeeAmount(item.amount)}</td></tr>`).join("")}</tbody>
+          <tbody>${items.map((item: PrintLine) => `<tr><td>${escapePrintText(item.category)}</td><td class="text-right">Rs ${formatFeeAmount(item.amount)}</td></tr>`).join("")}</tbody>
         </table>`
       : `<div style="text-align:center;color:#15803d;font-weight:600;font-size:11px;padding:8px 0;">All dues cleared for this month.</div>`;
 
@@ -58,19 +93,22 @@ function buildInvoiceSlipHtml(inv: any): string {
 
   return `
     <div class="cell-header">
-      <b>${school.name || school.nameNp || "School"}</b>
-      <span>${school.address || ""}${phoneLine}</span>
+      <b>${escapePrintText(school.name || school.nameNp || "School")}</b>
+      <span>${escapePrintText(school.address)}${phoneLine}</span>
     </div>
-    <div class="cell-title">Fee Invoice — ${inv.month} ${inv.yearBS}</div>
+    <div class="cell-title">Monthly Fee Notice — ${escapePrintText(inv.month)} ${escapePrintText(inv.yearBS)}</div>
+    ${inv.archive ? `<strong>${escapePrintText(inv.archive)} · For records only</strong>` : ""}
     <div class="cell-info">
-      <div>Student: <b>${student.name || "—"}</b></div>
-      <div>Class: <b>${student.className || ""} — Section ${student.section || ""}</b></div>
+      ${inv.dueDate ? `<div>Due date (BS) <b>${escapePrintText(inv.dueDate)}</b></div>` : ""}
+      ${inv.reference ? `<div>Ref. No. <b>${escapePrintText(inv.reference)}</b> · v${escapePrintText(inv.version || 1)} · ${escapePrintText(inv.noticeDate)}</div>` : "<b>Preview only</b>"}
+      <div>Student: <b>${escapePrintText(student.name || "—")}</b></div>
+      <div>Class: <b>${escapePrintText(student.className)} — Section ${escapePrintText(student.section)}</b></div>
       <div>Roll: <b>${student.rollNo || "—"}</b></div>
     </div>
     ${tableHtml}
     <div class="cell-spacer"></div>
     ${totalAmount > 0 ? `<div class="cell-total">Total Due: Rs ${formatFeeAmount(totalAmount)}</div>` : ""}
-    <div class="cell-note">Please pay the above amount at the school office. Thank you.</div>
+    <div class="cell-note">For payment information only. This is not a tax invoice or proof of payment.</div>
   `;
 }
 
@@ -96,7 +134,11 @@ export function escapePrintText(value: unknown) {
     .replaceAll('"', "&quot;").replaceAll("'", "&#39;");
 }
 
-export function printReceipt(receipt: any) {
+export function printReceipt(receipt: PrintableReceipt) {
+  if (receipt.printAllowed === false) {
+    alert(receipt.externalReceipt ? "External receipt recorded: " + receipt.externalReceipt : "Receipt printing is disabled.");
+    return;
+  }
   const school = receipt.school || {};
   const student = receipt.student || {};
   const phoneLine = school.phone ? ` • ${escapePrintText(school.phone)}` : "";
@@ -142,7 +184,7 @@ export function printReceipt(receipt: any) {
   <table>
     <colgroup><col style="width:60%"><col style="width:20%"><col style="width:20%"></colgroup>
     <thead><tr><th>Description</th><th>Month</th><th class="text-right">Amount</th></tr></thead>
-    <tbody>${receipt.items.map((item: any) => `<tr><td>${escapePrintText(item.category)}</td><td class="muted">${escapePrintText(item.paidMonth || "—")}${receipt.advanceMonths?.includes(item.paidMonth) ? "<br>Advance" : ""}</td><td class="text-right">Rs ${item.amount.toLocaleString()}</td></tr>`).join("")}</tbody>
+    <tbody>${receipt.items.map((item: PrintLine) => `<tr><td>${escapePrintText(item.category)}</td><td class="muted">${escapePrintText(item.paidMonth || "—")}${item.paidMonth && receipt.advanceMonths?.includes(item.paidMonth) ? "<br>Advance" : ""}</td><td class="text-right">Rs ${item.amount.toLocaleString()}</td></tr>`).join("")}</tbody>
     <tfoot><tr class="total-row"><td colspan="2" class="text-right">Total</td><td class="text-right">Rs ${receipt.totalAmount.toLocaleString()}</td></tr></tfoot>
   </table>
   ${corrections.length ? `<p><strong>${corrections.length === receipt.items.length ? "Voided receipt" : "Partially corrected receipt"}</strong></p>
@@ -160,9 +202,9 @@ export function printReceipt(receipt: any) {
 
 // ─── INDIVIDUAL INVOICE ─────────────────────────────────
 
-export function printInvoice(invoice: any) {
+export function printInvoice(invoice: PrintableNotice) {
   const html = `<!DOCTYPE html>
-<html><head><meta charset="utf-8"><title>Invoice — ${invoice.student?.name || ""}</title>
+<html><head><meta charset="utf-8"><title>Monthly Fee Notice — ${escapePrintText(invoice.student?.name)}</title>
 <style>
   ${baseStyles}
   @page { size: auto; margin: 0; }
@@ -195,7 +237,7 @@ export function printInvoice(invoice: any) {
 
 // ─── BULK INVOICES ──────────────────────────────────────
 
-export function printBulkInvoices(invoices: any[], mode: "compact" | "individual" = "compact") {
+export function printBulkInvoices(invoices: PrintableNotice[], mode: "compact" | "individual" = "compact") {
   if (mode === "compact") {
     printBulkCompact(invoices);
   } else {
@@ -204,7 +246,7 @@ export function printBulkInvoices(invoices: any[], mode: "compact" | "individual
 }
 
 // 4 A6 invoices per A4 page with dashed cut lines
-function printBulkCompact(invoices: any[]) {
+function printBulkCompact(invoices: PrintableNotice[]) {
   const slips = invoices.map(
     (inv) => `<div class="cell"><div class="cell-inner">${buildInvoiceSlipHtml(inv)}</div></div>`
   );
@@ -218,7 +260,7 @@ function printBulkCompact(invoices: any[]) {
   }
 
   const html = `<!DOCTYPE html>
-<html><head><meta charset="utf-8"><title>Fee Invoices — A6 Slips</title>
+<html><head><meta charset="utf-8"><title>Monthly Fee Notices — A6 Slips</title>
 <style>
   ${baseStyles}
   @page { size: A4 portrait; margin: 0; }
@@ -272,7 +314,7 @@ function printBulkCompact(invoices: any[]) {
 }
 
 // One A6 invoice per page — same .cell + .cell-inner structure as compact
-function printBulkIndividual(invoices: any[]) {
+function printBulkIndividual(invoices: PrintableNotice[]) {
   const pages = invoices
     .map(
       (inv) => `<div class="page"><div class="cell"><div class="cell-inner">${buildInvoiceSlipHtml(inv)}</div></div></div>`
@@ -280,7 +322,7 @@ function printBulkIndividual(invoices: any[]) {
     .join("");
 
   const html = `<!DOCTYPE html>
-<html><head><meta charset="utf-8"><title>Fee Invoices</title>
+<html><head><meta charset="utf-8"><title>Monthly Fee Notices</title>
 <style>
   ${baseStyles}
   @page { size: auto; margin: 0; }

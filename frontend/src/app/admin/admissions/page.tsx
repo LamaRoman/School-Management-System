@@ -1,10 +1,12 @@
 "use client";
+import { BS_MONTH_NAMES, getCurrentBSMonthName } from "@/lib/bsDate";
 import { Suspense, useState, useEffect } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import useSWR from "swr";
 import { api } from "@/lib/api";
 import toast from "react-hot-toast";
 import { Plus, Check, X, UserPlus, Trash2 } from "lucide-react";
+import StudentPhotoPicker from "@/components/StudentPhotoPicker";
 import BSDatePicker from "@/components/ui/BSDatePicker";
 import { useConfirm } from "@/components/ui/ConfirmDialog";
 import { useGrades } from "@/hooks/useReferenceData";
@@ -53,7 +55,11 @@ function Admissions() {
   );
   const allAdmissions = admissionsData ?? [];
   const admissions = filterStatus ? allAdmissions.filter(admission => admission.status === filterStatus) : allAdmissions;
+  const [photo, setPhoto] = useState("");
+  const [processingPhoto, setProcessingPhoto] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
   const [showForm, setShowForm] = useState(false);
+  const [feeStartMonth, setFeeStartMonth] = useState(getCurrentBSMonthName);
   const [enrollingId, setEnrollingId] = useState<string | null>(null);
   const [enrollSectionId, setEnrollSectionId] = useState("");
   const [enrollGradeId, setEnrollGradeId] = useState("");
@@ -69,6 +75,8 @@ function Admissions() {
   };
 
   const resetForm = () => {
+    setPhoto("");
+    setProcessingPhoto(false);
     setForm({
       studentName: "", studentNameNp: "", dateOfBirth: "", gender: "",
       fatherName: "", motherName: "", guardianName: "", guardianPhone: "",
@@ -78,12 +86,15 @@ function Admissions() {
   };
 
   const handleSubmit = async () => {
+    if (processingPhoto || submitting) return;
     if (!form.studentName.trim() || !form.applyingForGradeId || !form.appliedDate || !activeYear) {
       toast.error("Student name, grade, and applied date are required");
       return;
     }
+    setSubmitting(true);
     try {
       await api.post("/admissions", {
+        photo: photo || undefined,
         studentName: form.studentName.trim(),
         studentNameNp: form.studentNameNp.trim() || undefined,
         dateOfBirth: form.dateOfBirth || undefined,
@@ -102,7 +113,11 @@ function Admissions() {
       toast.success("Admission application created");
       resetForm();
       reloadAdmissions();
-    } catch (err: any) { toast.error(err.message); }
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Could not submit the application.");
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   const handleApprove = async (id: string) => {
@@ -136,6 +151,7 @@ function Admissions() {
   };
 
   const handleStartEnroll = (admission: Admission) => {
+    setFeeStartMonth(getCurrentBSMonthName());
     setEnrollingId(admission.id);
     setEnrollGradeId(admission.applyingForGrade.id);
     setEnrollSectionId("");
@@ -147,14 +163,16 @@ function Admissions() {
       return;
     }
     try {
+      setSubmitting(true);
       const result = await api.post<{ studentId: string; message: string }>(`/admissions/${enrollingId}/enroll`, {
-        sectionId: enrollSectionId,
+        sectionId: enrollSectionId, feeStartMonth,
       });
       toast.success(result.message);
       setEnrollingId(null);
       setEnrollSectionId("");
       reloadAdmissions();
     } catch (err: any) { toast.error(err.message); }
+    finally { setSubmitting(false); }
   };
 
   const handleDelete = async (id: string) => {
@@ -166,6 +184,7 @@ function Admissions() {
     } catch (err: any) { toast.error(err.message); }
   };
 
+  const applicant = allAdmissions.find(a => a.id === enrollingId);
   const enrollGradeSections = grades.find((g) => g.id === enrollGradeId)?.sections || [];
   const counts = {
     all: allAdmissions.length,
@@ -213,7 +232,7 @@ function Admissions() {
           <h1 className="text-2xl font-display font-bold text-primary">Admissions</h1>
           <p className="text-sm text-gray-500 mt-1">Manage new student admission applications</p>
         </div>
-        <button onClick={() => setShowForm(!showForm)} className="btn-primary text-xs">
+        <button disabled={submitting || processingPhoto} onClick={() => setShowForm(!showForm)} className="btn-primary text-xs">
           <Plus size={14} /> New Application
         </button>
       </div>
@@ -223,7 +242,7 @@ function Admissions() {
         <div className="card p-5 mb-6">
           <div className="flex items-center justify-between mb-4">
             <h2 className="font-semibold text-primary">New Admission Application</h2>
-            <button onClick={resetForm} className="text-gray-400 hover:text-gray-600"><X size={16} /></button>
+            <button disabled={submitting} onClick={resetForm} className="text-gray-400 hover:text-gray-600"><X size={16} /></button>
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div>
@@ -284,11 +303,17 @@ function Admissions() {
             </div>
           </div>
           <div className="mt-3">
+            <StudentPhotoPicker photo={photo} onChange={setPhoto} disabled={submitting}
+              processing={processingPhoto} onProcessing={setProcessingPhoto} />
+          </div>
+          <div className="mt-3">
             <label className="label">Remarks</label>
             <textarea className="input" value={form.remarks} onChange={(e) => setForm({ ...form, remarks: e.target.value })} placeholder="Optional notes" />
           </div>
           <div className="mt-3 flex justify-end">
-            <button onClick={handleSubmit} className="btn-primary text-sm">Submit Application</button>
+            <button onClick={handleSubmit} disabled={processingPhoto || submitting} className="btn-primary text-sm">
+              {submitting ? "Submitting…" : "Submit Application"}
+            </button>
           </div>
         </div>
       )}
@@ -314,31 +339,33 @@ function Admissions() {
         )}
       </div>
 
-      {/* Enroll modal */}
-      {enrollingId && (
-        <div className="card p-4 mb-4 border-2 border-primary">
-          <div className="flex items-center justify-between mb-3">
-            <h3 className="font-semibold text-primary">Enroll Student — Select Section</h3>
-            <button onClick={() => setEnrollingId(null)} className="text-gray-400 hover:text-gray-600"><X size={16} /></button>
+      {applicant && (
+        <section ref={node => { if (node && !node.contains(document.activeElement)) node.scrollIntoView({ block: "nearest" }); }} className="card mb-5 p-5 border border-blue-200">
+          <div className="flex justify-between items-center mb-4">
+            <div><h3 className="font-semibold text-primary">Enroll Student</h3>
+              <p className="text-sm text-slate-600">{applicant.studentName} · {applicant.applyingForGrade.name} · {applicant.academicYear.yearBS} BS</p></div>
+            <button disabled={submitting} aria-label="Close enrollment" onClick={() => setEnrollingId(null)}><X size={16}/></button>
           </div>
-          <div className="flex gap-3 items-end">
-            <div className="flex-1">
-              <label className="label">Section</label>
-              <select className="input" value={enrollSectionId} onChange={(e) => setEnrollSectionId(e.target.value)}>
-                <option value="">Select Section</option>
-                {enrollGradeSections.map((s: any) => (
-                  <option key={s.id} value={s.id}>Section {s.name}</option>
-                ))}
+          <div className="grid gap-4 sm:grid-cols-[1fr_1fr_auto] items-end">
+            <label className="label">Section
+              <select className="input mt-1" disabled={submitting} value={enrollSectionId} onChange={e => setEnrollSectionId(e.target.value)}>
+                <option value="">Select section</option>
+                {enrollGradeSections.map(section => <option key={section.id} value={section.id}>{section.name}</option>)}
               </select>
-            </div>
-            <button onClick={handleEnroll} disabled={!enrollSectionId} className="btn-primary text-xs">
-              <UserPlus size={14} /> Enroll
+            </label>
+            <label className="label">Fee Start Month
+              <select className="input mt-1" disabled={submitting} value={feeStartMonth} onChange={e => setFeeStartMonth(e.target.value)}>
+                {BS_MONTH_NAMES.map(month => <option key={month}>{month}</option>)}
+              </select>
+            </label>
+            <button onClick={handleEnroll} disabled={!enrollSectionId || submitting} className="btn-primary mb-1 text-sm">
+              <UserPlus size={16}/> {submitting ? "Enrolling…" : "Enroll"}
             </button>
           </div>
-        </div>
+          <p className="mt-3 text-sm text-slate-600">Fees begin in <strong>{feeStartMonth}</strong>. {feeStartMonth === BS_MONTH_NAMES[0] ? "Fees apply from the start of the school year." : "Earlier months will be marked “Not applicable” and won’t be charged."}</p>
+        </section>
       )}
 
-      {/* Admissions list */}
       {isEnrolledView ? (
         // Grade-wise grouped view for enrolled students
         <div className="space-y-4">

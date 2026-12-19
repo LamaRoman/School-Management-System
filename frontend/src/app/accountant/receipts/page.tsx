@@ -12,6 +12,8 @@ import { formatBSDateLong, getTodayBS } from "@/lib/bsDate";
 import { groupReceipts, type Payment } from "@/lib/accountantReceipts";
 
 interface ReceiptDetail {
+  printAllowed?: boolean;
+  externalReceipt?: string | null;
   receiptNumber: string;
   school: { name?: string; nameNp?: string; address?: string; phone?: string };
   student: { name: string; className: string; section: string; rollNo: number | null };
@@ -94,7 +96,7 @@ function ReceiptPreview({ number, onClose }: { number: string; onClose: () => vo
       <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
         <h2 id="receipt-preview" className="text-lg font-bold text-primary">Receipt {number}</h2>
         <div className="flex flex-wrap gap-2">
-          {data && <button type="button" className="btn-primary text-sm" onClick={() => window.print()}><Printer size={16} /> Print Receipt</button>}
+          {data && data.printAllowed !== false && <button type="button" className="btn-primary text-sm" onClick={() => window.print()}><Printer size={16} /> Print Receipt</button>}
           <button type="button" className="btn-outline text-sm" onClick={onClose}>Close Preview</button>
         </div>
       </div>
@@ -102,7 +104,7 @@ function ReceiptPreview({ number, onClose }: { number: string; onClose: () => vo
       {!data && !error && <p role="status" className="text-sm text-slate-500">Loading receipt…</p>}
       {data && <>
         <ReceiptContents receipt={data} />
-        <PrintCopy receipt={data} />
+        {data.printAllowed === false ? <p className="text-sm">{data.externalReceipt ? "External receipt · " + data.externalReceipt : "Internal record only"}</p> : <PrintCopy receipt={data} />}
       </>}
     </section>
   );
@@ -133,7 +135,7 @@ function AccountantReceipts({ initialReceipt }: { initialReceipt: string }) {
         <Link href="/accountant/reports?report=daily-cashbook" className="btn-outline text-sm"><CalendarDays size={16} /> Daily Cash Book</Link>
       </header>
       <form className="card flex flex-wrap items-end gap-3 p-4 sm:p-5" onSubmit={applyFilters}>
-        <label className="min-w-52 flex-1 text-sm font-medium text-primary">Receipt number or student name
+        <label className="min-w-52 flex-1 text-sm font-medium text-primary">Receipt, external number, fee notice or student
           <input type="search" className="input mt-1 w-full" value={draft.search} onChange={(event) => setDraft({ ...draft, search: event.target.value })} />
         </label>
         <div className="min-w-44">
@@ -172,6 +174,8 @@ function AccountantReceipts({ initialReceipt }: { initialReceipt: string }) {
                   <tr key={receipt.id} className="hover:bg-slate-50">
                     <td className="whitespace-nowrap px-4 py-3 font-semibold text-primary">
                       {receipt.receiptNumber}
+                      {receipt.externalReceipt && <span className="block text-xs">External · {receipt.externalReceipt}</span>}
+                      {receipt.noticeRefs.map(ref => <span key={ref} className="block text-xs font-normal">{ref}</span>)}
                       {receipt.correctedLines > 0 && <span className="block text-xs font-medium text-amber-800">{receipt.correctedLines === receipt.lineCount ? "Voided" : "Partially corrected"}</span>}
                     </td>
                     <td className="whitespace-nowrap px-4 py-3">{receipt.studentName}</td>
@@ -181,8 +185,8 @@ function AccountantReceipts({ initialReceipt }: { initialReceipt: string }) {
                     <td className="whitespace-nowrap px-4 py-3 font-semibold tabular-nums">{money(receipt.amount)}</td>
                     <td className="px-4 py-3">
                       <button type="button" className="inline-flex items-center gap-1.5 whitespace-nowrap font-medium text-blue-700 hover:underline"
-                        aria-label={`Reprint receipt ${receipt.receiptNumber}`} onClick={() => setSelected(receipt.receiptNumber)}>
-                        <Printer size={15} aria-hidden /> Reprint
+                        aria-label={`View receipt ${receipt.receiptNumber}`} onClick={() => setSelected(receipt.receiptNumber)}>
+                        <Printer size={15} aria-hidden /> View
                       </button>
                     </td>
                   </tr>

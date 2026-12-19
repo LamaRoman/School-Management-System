@@ -27,7 +27,7 @@ import {
   coversDate,
   normalizeRange,
   MAX_RANGE_DAYS,
-} from "../../services/bsRange.service";
+} from "../../modules/calendar/bsRange.service";
 
 let schoolA: { id: string };
 let schoolB: { id: string };

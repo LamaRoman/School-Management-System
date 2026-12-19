@@ -4,9 +4,9 @@ import {
   app, authHeader, cleanDatabase, createTestFeeCategory, createTestUser, disconnectDatabase,
   loginAs, prisma, seedSchoolContext,
 } from "../helpers";
-import { todayInNepalBS } from "../../services/feeReceiptDate.service";
-import { purgeDueSchools } from "../../services/schoolDeletion.service";
-import * as uploads from "../../services/upload.service";
+import { todayInNepalBS } from "../../modules/fees/feeReceiptDate.service";
+import { purgeDueSchools } from "../../modules/schools/schoolDeletion.service";
+import * as uploads from "../../modules/upload/upload.service";
 
 let superAdmin: string;
 const day = 24 * 60 * 60 * 1000;
