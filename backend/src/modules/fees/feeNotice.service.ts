@@ -1,9 +1,10 @@
+import { inTransaction } from "./fee.repository";
+import * as repository from "./feeNotice.repository";
 import { Prisma } from "@prisma/client";
-import prisma from "../../utils/prisma";
-import { AppError } from "../../errors/errorHandler";
+import { BusinessRuleError } from "../../errors/BusinessRuleError";
 import { lockBooks } from "../accounting/accounting.service";
 import { todayInNepalBS } from "./feeReceiptDate.service";
-import { feeStartSelection, startMonthFor, buildExamMonthMap, nepaliMonths, feeObligations, createFeePaymentAllocator, feeAllocationKey, feeMinorUnits, feeRupees, sumFeeAmounts } from "./feeObligations.service";
+import { startMonthFor,buildExamMonthMap,nepaliMonths,feeObligations,createFeePaymentAllocator,feeAllocationKey,feeMinorUnits,feeRupees,sumFeeAmounts } from "./feeObligations.service";
 
 type FeeItem = {
   feeCategoryId: string;
@@ -33,37 +34,26 @@ export async function buildInvoice(
   studentId: string,
   academicYearId: string,
   month: string,
-  db: Prisma.TransactionClient = prisma,
+  db?: Prisma.TransactionClient,
 ): Promise<InvoiceResult> {
   const monthIndex = nepaliMonths.indexOf(month);
-  if (monthIndex === -1) throw new AppError("Invalid month");
+  if (monthIndex === -1) throw new BusinessRuleError("Invalid month");
 
   // Fetch everything in parallel
   const [student, academicYear, overrides, payments, individualAssignments] = await Promise.all([
-    db.student.findUniqueOrThrow({
-      where: { id: studentId },
-      include: { feeStarts: feeStartSelection(academicYearId), section: { include: { grade: true } } },
-    }),
-    db.academicYear.findUnique({ where: { id: academicYearId } }),
-    db.studentFeeOverride.findMany({ where: { studentId, academicYearId } }),
-    db.feePayment.findMany({ where: { studentId, academicYearId, deletedAt: null } }),
-    db.studentFeeAssignment.findMany({
-      where: { studentId, academicYearId },
-      include: { feeCategory: true },
-      orderBy: [{ createdAt: "asc" }, { id: "asc" }],
-    }),
+    repository.findInvoiceStudent(db, studentId, academicYearId),
+    repository.findInvoiceYear(db, academicYearId),
+    repository.listInvoiceOverrides(db, studentId, academicYearId),
+    repository.listInvoicePayments(db, studentId, academicYearId),
+    repository.listInvoiceAssignments(db, studentId, academicYearId),
   ]);
 
   const gradeId = student.section.gradeId;
 
   // These need gradeId from student, so fetch after
   const [structures, examRoutines] = await Promise.all([
-    db.feeStructure.findMany({
-      where: { gradeId, academicYearId },
-      include: { feeCategory: true, examType: true },
-      orderBy: [{ createdAt: "asc" }, { id: "asc" }],
-    }),
-    db.examRoutine.findMany({ where: { gradeId } }),
+    repository.listInvoiceStructure(db, gradeId, academicYearId),
+    repository.listInvoiceExams(db, gradeId),
   ]);
 
   const start = startMonthFor(student);
@@ -131,24 +121,22 @@ export function noticeAmounts(snapshot: InvoiceResult) {
 
 // Printing again returns the original document, even after a payment or a fee change.
 export async function issueNotice(schoolId: string, academicYearId: string, studentId: string, month: string, issuedBy: string, dueDate?: string) {
-  return prisma.$transaction(async tx => {
+  return inTransaction(async tx => {
     await lockBooks(tx, schoolId);
     const period = { schoolId, academicYearId, month };
-    const existing = await tx.feeNotice.findFirst({ where: { ...period, studentId } });
+    const existing = await repository.findIssuedNotice(tx, period, studentId);
     if (existing) return existing.cancelledAt ? null : existing.snapshot;
-    const school = await tx.school.findUniqueOrThrow({
-      where: { id: schoolId }, select: { name: true, nameNp: true, address: true, phone: true },
-    });
+    const school = await repository.findNoticeSchool(tx, schoolId);
     const invoice = await buildInvoice(studentId, academicYearId, month, tx);
     if (invoice.beforeFeeStart) return null;
-    const last = await tx.feeNotice.aggregate({ where: period, _max: { sequence: true } });
+    const last = await repository.findLastSequence(tx, period);
     const sequence = (last._max.sequence ?? 0) + 1;
     const monthCode = String(nepaliMonths.indexOf(month) + 1).padStart(2, "0");
     const reference = `FN-${invoice.yearBS}-${monthCode}-${String(sequence).padStart(6, "0")}`;
     const snapshot = { ...invoice, reference, school, version: 1, dueDate: dueDate ?? null, noticeDate: todayInNepalBS() };
-    const notice = await tx.feeNotice.create({ data: { ...period, studentId, sequence, issuedBy, reference, snapshot, dueDate } });
-    await tx.auditLog.create({ data: { userId: issuedBy, entity: "FeeNotice", entityId: notice.id,
-      action: "NOTICE_ISSUED", detail: { reference, month, version: 1 } } });
+    const notice = await repository.createNotice(tx, { ...period, studentId, sequence, issuedBy, reference, snapshot, dueDate });
+    await repository.recordNoticeAudit(tx, { userId: issuedBy, entity: "FeeNotice", entityId: notice.id,
+      action: "NOTICE_ISSUED", detail: { reference, month, version: 1 } });
     return snapshot;
   });
 }

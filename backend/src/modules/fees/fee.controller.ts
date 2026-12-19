@@ -1,0 +1,125 @@
+import type { Request,Response } from "express";
+import { sendSuccess } from "../../shared/http/response";
+import { getSchoolId } from "../auth/auth";
+import * as feeConfig from "./feeConfig.service";
+import * as feeNoticeRegister from "./feeNoticeRegister.service";
+import * as feePayment from "./feePayment.service";
+import * as feeLedger from "./feeLedger.service";
+
+export async function listCategories(req: Request, res: Response) {
+  sendSuccess(res, await feeConfig.listCategories(getSchoolId(req)));
+}
+
+export async function createCategory(req: Request, res: Response) {
+  sendSuccess(res, await feeConfig.createCategory(getSchoolId(req), req.body), 201);
+}
+
+export async function updateCategory(req: Request, res: Response) {
+  sendSuccess(res, await feeConfig.updateCategory(getSchoolId(req), { id: req.params.id }, req.body));
+}
+
+export async function deactivateCategory(req: Request, res: Response) {
+  sendSuccess(res, await feeConfig.deactivateCategory(getSchoolId(req), { id: req.params.id }));
+}
+
+export async function listStructure(req: Request, res: Response) {
+  sendSuccess(res, await feeConfig.listStructure(getSchoolId(req), req.query));
+}
+
+export async function saveStructure(req: Request, res: Response) {
+  sendSuccess(res, await feeConfig.saveStructure(getSchoolId(req), req.body), 201);
+}
+
+export async function replaceStructure(req: Request, res: Response) {
+  sendSuccess(res, await feeConfig.replaceStructure(getSchoolId(req), req.body), 201);
+}
+
+export async function removeStructure(req: Request, res: Response) {
+  sendSuccess(res, await feeConfig.removeStructure(getSchoolId(req), { id: req.params.id }, req.query, req.body));
+}
+
+export async function listOverrides(req: Request, res: Response) {
+  sendSuccess(res, await feeConfig.listOverrides(getSchoolId(req), req.query));
+}
+
+export async function saveOverride(req: Request, res: Response) {
+  sendSuccess(res, await feeConfig.saveOverride(getSchoolId(req), req.body));
+}
+
+export async function removeOverride(req: Request, res: Response) {
+  sendSuccess(res, await feeConfig.removeOverride(getSchoolId(req), { id: req.params.id }, req.query, req.body));
+}
+
+export async function listAssignments(req: Request, res: Response) {
+  sendSuccess(res, await feeConfig.listAssignments(getSchoolId(req), req.query));
+}
+
+export async function saveAssignment(req: Request, res: Response) {
+  sendSuccess(res, await feeConfig.saveAssignment(getSchoolId(req), req.body), 201);
+}
+
+export async function removeAssignment(req: Request, res: Response) {
+  sendSuccess(res, await feeConfig.removeAssignment(getSchoolId(req), { id: req.params.id }, req.query, req.body));
+}
+
+export async function listPayments(req: Request, res: Response) {
+  res.json(await feePayment.listPayments(getSchoolId(req), req.query));
+}
+
+export async function issueNotices(req: Request, res: Response) {
+  sendSuccess(res, await feeNoticeRegister.issueNotices(getSchoolId(req), req.user!, req.body));
+}
+
+export async function changeNotice(req: Request, res: Response) {
+  sendSuccess(res, await feeNoticeRegister.changeNotice(getSchoolId(req), req.user!, { id: req.params.id }, req.body));
+}
+
+export async function noticeHistory(req: Request, res: Response) {
+  const history = await feeNoticeRegister.noticeHistory(getSchoolId(req), { id: req.params.id });
+  res.set("Cache-Control", "private, no-store");
+  sendSuccess(res, history);
+}
+
+export async function listNotices(req: Request, res: Response) {
+  const notices = await feeNoticeRegister.listNotices(getSchoolId(req), req.query);
+  res.set("Cache-Control", "private, no-store");
+  sendSuccess(res, notices);
+}
+
+export async function correctFeeStart(req: Request, res: Response) {
+  const data = await feePayment.correctFeeStart(getSchoolId(req), req.user!, { studentId: req.params.studentId }, req.body);
+  res.json({ success: true, data });
+}
+
+export async function collectPayments(req: Request, res: Response) {
+  const { created, ...receipt } = await feePayment.collectPayments(getSchoolId(req), req.ip, req.user!, req.body);
+  sendSuccess(res, receipt, created ? 201 : 200);
+}
+
+export async function correctPayment(req: Request, res: Response) {
+  sendSuccess(res, await feePayment.correctPayment(getSchoolId(req), req.ip, req.user!, { id: req.params.id }));
+}
+
+export async function sectionOverview(req: Request, res: Response) {
+  sendSuccess(res, await feeLedger.sectionOverview(getSchoolId(req), req.query));
+}
+
+export async function studentLedger(req: Request, res: Response) {
+  sendSuccess(res, await feeLedger.studentLedger(getSchoolId(req), { studentId: req.params.studentId }, req.query));
+}
+
+export async function getReceipt(req: Request, res: Response) {
+  sendSuccess(res, await feeLedger.getReceipt(getSchoolId(req), { receiptNumber: req.params.receiptNumber }));
+}
+
+export async function months(_req: Request, res: Response) {
+  sendSuccess(res, await feeLedger.months());
+}
+
+export async function invoice(req: Request, res: Response) {
+  sendSuccess(res, await feeLedger.invoice(getSchoolId(req), { studentId: req.params.studentId }, req.query));
+}
+
+export async function bulkInvoices(req: Request, res: Response) {
+  sendSuccess(res, await feeLedger.bulkInvoices(getSchoolId(req), req.query));
+}
