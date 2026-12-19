@@ -1,4 +1,4 @@
-import prisma from "../../utils/prisma";
+import { clearAfterAdminPasswordReset } from "./auth.repository";
 
 /**
  * What must happen after an admin sets someone's password, besides storing the hash.
@@ -13,8 +13,5 @@ import prisma from "../../utils/prisma";
  * may be stored with capitals, so match case-insensitively.
  */
 export async function afterAdminPasswordReset(userId: string, email: string): Promise<void> {
-  await prisma.$transaction([
-    prisma.loginAttempt.deleteMany({ where: { email: { equals: email, mode: "insensitive" } } }),
-    prisma.refreshToken.deleteMany({ where: { userId } }),
-  ]);
+  await clearAfterAdminPasswordReset(userId, email);
 }

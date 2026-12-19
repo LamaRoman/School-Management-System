@@ -12,14 +12,11 @@
  * Fire-and-forget: a slow or unreachable website must never break an admin
  * action (upload, delete, etc.), so failures are only logged.
  */
-import prisma from "../../utils/prisma";
+import { findWebsiteSettings } from "./publicContent.repository";
 import logger from "../../utils/logger";
 
 export async function revalidateWebsite(schoolId: string, tag: string): Promise<void> {
-  const school = await prisma.school.findUnique({
-    where: { id: schoolId },
-    select: { websiteUrl: true, websiteRevalidateSecret: true },
-  });
+  const school = await findWebsiteSettings(schoolId);
 
   if (!school?.websiteUrl || !school.websiteRevalidateSecret) {
     logger.debug({ schoolId }, "Website revalidation skipped — no website linked");

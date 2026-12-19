@@ -1,3 +1,9 @@
+import { AuthenticationError } from "./AuthenticationError";
+import { AccountLockedError } from "../modules/auth/auth.errors";
+import { BusinessRuleError } from "./BusinessRuleError";
+import { ConflictError } from "./ConflictError";
+import { ForbiddenError } from "./ForbiddenError";
+import { NotFoundError } from "./NotFoundError";
 import { Request, Response, NextFunction } from "express";
 import { ZodError } from "zod";
 import { Prisma } from "@prisma/client";
@@ -14,14 +20,6 @@ export class AppError extends Error {
 }
 
 export function errorHandler(err: Error, req: Request, res: Response, _next: NextFunction) {
-  const statusCode = err instanceof AppError ? err.statusCode : 500;
-  if (statusCode >= 500) {
-    logger.error(
-      { err, method: req.method, url: requestLogPath(req.originalUrl), statusCode },
-      `${err.name}: ${err.message}`
-    );
-  }
-
   // Zod validation errors
   if (err instanceof ZodError) {
     return res.status(400).json({
@@ -33,8 +31,31 @@ export function errorHandler(err: Error, req: Request, res: Response, _next: Nex
     });
   }
 
-  // Custom app errors
-  if (err instanceof AppError) {
+  if (err instanceof BusinessRuleError) {
+    return res.status(400).json({ error: err.message });
+  }
+
+  if (err instanceof ConflictError) {
+    return res.status(409).json({ error: err.message });
+  }
+
+  if (err instanceof AuthenticationError) {
+    return res.status(401).json({ error: err.message });
+  }
+
+  if (err instanceof AccountLockedError) {
+    return res.status(429).json({ error: err.message });
+  }
+
+  if (err instanceof ForbiddenError) {
+    return res.status(403).json({ error: err.message });
+  }
+
+  if (err instanceof NotFoundError) {
+    return res.status(404).json({ error: err.message });
+  }
+
+  if (err instanceof AppError && err.statusCode < 500) {
     return res.status(err.statusCode).json({ error: err.message });
   }
 
@@ -51,8 +72,17 @@ export function errorHandler(err: Error, req: Request, res: Response, _next: Nex
     }
   }
 
+  const statusCode = err instanceof AppError ? err.statusCode : 500;
+  logger.error(
+    { err, method: req.method, url: requestLogPath(req.originalUrl), statusCode },
+    `${err.name}: ${err.message}`
+  );
+
+  if (err instanceof AppError) {
+    return res.status(statusCode).json({ error: err.message });
+  }
+
   if (err instanceof Prisma.PrismaClientUnknownRequestError) {
-    logger.error({ err, method: req.method, url: requestLogPath(req.originalUrl) }, "Prisma unknown request error");
     return res.status(500).json({ error: "A database error occurred. Check that all migrations have been applied." });
   }
 

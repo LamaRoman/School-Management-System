@@ -1,5 +1,5 @@
 import type { Prisma } from "@prisma/client";
-import prisma from "../../utils/prisma";
+import * as repository from "./examAttendance.repository";
 
 export interface Days {
   present: number;
@@ -14,17 +14,7 @@ export async function suggestAttendancePeriod(
   yearStart?: string | null,
   yearEnd?: string | null,
 ) {
-  const exams = await prisma.examType.findMany({
-    where: { academicYearId: exam.academicYearId },
-    orderBy: [{ displayOrder: "asc" }, { createdAt: "asc" }, { id: "asc" }],
-    select: {
-      id: true,
-      resultStatuses: {
-        where: { sectionId },
-        select: { attendanceStartDate: true, attendanceEndDate: true },
-      },
-    },
-  });
+  const exams = await repository.listExamPeriods(sectionId, exam.academicYearId);
   const index = exams.findIndex(({ id }) => id === exam.id);
   const previousEnd = exams[index - 1]?.resultStatuses[0]?.attendanceEndDate;
   if (index < 0 || (index > 0 && !previousEnd)) return null;
@@ -33,20 +23,7 @@ export async function suggestAttendancePeriod(
     .map(({ resultStatuses }) => resultStatuses[0]?.attendanceStartDate)
     .filter((date): date is string => !!date)
     .sort()[0];
-  const { _min, _max } = await prisma.dailyAttendance.aggregate({
-    where: {
-      academicYearId: exam.academicYearId,
-      student: { sectionId, isActive: true },
-      date: {
-        gte: yearStart?.replace(/-/g, "/"),
-        lte: yearEnd?.replace(/-/g, "/"),
-        gt: previousEnd ?? undefined,
-        lt: nextStart,
-      },
-    },
-    _min: { date: true },
-    _max: { date: true },
-  });
+  const { _min, _max } = await repository.findAttendanceDateBounds(sectionId, exam.academicYearId, yearStart, yearEnd, previousEnd, nextStart);
   return _min.date && _max.date ? { startDate: _min.date, endDate: _max.date } : null;
 }
 
@@ -59,21 +36,10 @@ export async function saveExamAttendance(
   endDate: string,
   savedAt: Date,
 ): Promise<number> {
-  const students = await db.student.findMany({
-    where: { sectionId, isActive: true },
-    select: { id: true },
-  });
+  const students = await repository.listStudents(db, sectionId);
   if (students.length === 0) return 0;
 
-  const rows = await db.dailyAttendance.groupBy({
-    by: ["studentId", "status"],
-    where: {
-      studentId: { in: students.map(({ id }) => id) },
-      academicYearId: exam.academicYearId,
-      date: { gte: startDate, lte: endDate },
-    },
-    _count: { _all: true },
-  });
+  const rows = await repository.countAttendance(db, students.map(({ id }) => id), startDate, endDate, exam.academicYearId);
   const totals = new Map(students.map(({ id }) => [id, {
     studentId: id,
     examTypeId: exam.id,
@@ -87,29 +53,21 @@ export async function saveExamAttendance(
     if (row.status === "PRESENT") snapshot.presentDays += row._count._all;
   }
 
-  await db.examAttendance.deleteMany({
-    where: { examTypeId: exam.id, studentId: { in: [...totals.keys()] } },
-  });
-  await db.examAttendance.createMany({ data: [...totals.values()] });
+  await repository.deleteSnapshots(db, exam.id, [...totals.keys()]);
+  await repository.saveSnapshots(db, [...totals.values()]);
   return students.length;
 }
 
 /** Use the saved terminal figures for previews, exports, and reprints. */
 export async function termAttendance(studentIds: string[], exam: ExamRef): Promise<Map<string, Days>> {
-  const frozen = await prisma.examAttendance.findMany({
-    where: { examTypeId: exam.id, studentId: { in: studentIds } },
-    select: { studentId: true, presentDays: true, totalDays: true },
-  });
+  const frozen = await repository.findTermSnapshots(studentIds, exam.id);
   return new Map(frozen.map((row) => [row.studentId, { present: row.presentDays, total: row.totalDays }]));
 }
 
 /** Read all required terminal snapshots together for the annual card. */
 export async function annualReportAttendance(studentId: string, termIds: string[], finalExamTypeId?: string) {
   const examTypeIds = [...new Set(finalExamTypeId ? [...termIds, finalExamTypeId] : termIds)];
-  const snapshots = await prisma.examAttendance.findMany({
-    where: { studentId, examTypeId: { in: examTypeIds } },
-    select: { examTypeId: true, presentDays: true, totalDays: true },
-  });
+  const snapshots = await repository.findAnnualSnapshots(studentId, examTypeIds);
   const final = snapshots.find((snapshot) => snapshot.examTypeId === finalExamTypeId);
   const annualAttendancePending = examTypeIds.length === 0 || snapshots.length !== examTypeIds.length;
   return {

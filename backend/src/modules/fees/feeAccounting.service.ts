@@ -1,4 +1,5 @@
-import { FeeLedgerRole, LedgerGroup, Prisma } from "@prisma/client";
+import * as repository from "./feeAccounting.repository";
+import { FeeLedgerRole,LedgerGroup,Prisma } from "@prisma/client";
 import { createJournal } from "../accounting/accounting.service";
 
 const accounts = {
@@ -9,33 +10,24 @@ const accounts = {
 };
 
 async function feeLedger(tx: Prisma.TransactionClient, schoolId: string, feeRole: FeeLedgerRole) {
-  const tagged = await tx.accountingLedger.findUnique({
-    where: { schoolId_feeRole: { schoolId, feeRole } }, select: { id: true },
-  });
+  const tagged = await repository.findTaggedLedger(tx, schoolId, feeRole);
   if (tagged) return tagged.id;
 
   const preferred = accounts[feeRole];
   // Adopt the standard Cash/Bank ledgers only when their code, group, and name agree.
-  const existing = await tx.accountingLedger.findUnique({
-    where: { schoolId_code: { schoolId, code: preferred.code } },
-    select: { id: true, name: true, group: true, inventoryRole: true, feeRole: true },
-  });
+  const existing = await repository.findLedgerByCode(tx, schoolId, preferred.code);
   if (existing && existing.name === preferred.name && existing.group === preferred.group && !existing.inventoryRole && !existing.feeRole) {
-    await tx.accountingLedger.update({ where: { id: existing.id }, data: { feeRole } });
+    await repository.tagLedger(tx, existing.id, feeRole);
     return existing.id;
   }
   let code = preferred.code;
   if (existing) {
-    const taken = new Set((await tx.accountingLedger.findMany({
-      where: { schoolId, code: { startsWith: `${preferred.code}-` } }, select: { code: true },
-    })).map(entry => entry.code));
+    const taken = new Set((await repository.listAlternateCodes(tx, schoolId, preferred.code)).map(entry => entry.code));
     let suffix = 2;
     while (taken.has(`${preferred.code}-${suffix}`)) suffix++;
     code = `${preferred.code}-${suffix}`;
   }
-  const ledger = await tx.accountingLedger.create({
-    data: { ...preferred, schoolId, code, feeRole }, select: { id: true },
-  });
+  const ledger = await repository.createFeeLedger(tx, { ...preferred, schoolId, code, feeRole });
   return ledger.id;
 }
 

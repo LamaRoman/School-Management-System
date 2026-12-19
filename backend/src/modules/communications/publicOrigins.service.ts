@@ -15,37 +15,17 @@
  * allowlist is DB-driven rather than a single global env var, and a new
  * school's site works without redeploying the backend.
  */
-import type { RequestHandler } from "express";
-import prisma from "../../utils/prisma";
+import { listWebsiteUrls } from "./publicContent.repository";
 
-/**
- * S6a — the precondition for being served publicly at all. `websiteUrl != null`
- * makes "has a public site" explicit rather than implied, and `isActive` stops
- * a suspended or non-paying school's content from continuing to be served.
- */
-export const publicSchoolFilter = { isActive: true, websiteUrl: { not: null } } as const;
-
-/**
- * S6e — these responses are public and change rarely, and
- * `websiteRevalidate.service.ts` already provides a webhook to invalidate on
- * change. Caching them at the school's site and any CDN in front of it cuts
- * both database load and Railway egress on what is likely the highest-volume
- * unauthenticated traffic the app serves.
- */
-export const publicCache: RequestHandler = (_req, res, next) => {
-  res.setHeader("Cache-Control", "public, max-age=300, s-maxage=900, stale-while-revalidate=3600");
-  next();
-};
+export { publicSchoolFilter } from "./publicContent.repository";
+export { publicCache } from "./publicCache.middleware";
 
 const CACHE_TTL_MS = 60_000;
 
 let cache: { origins: Set<string>; expiresAt: number } | null = null;
 
 async function loadOrigins(): Promise<Set<string>> {
-  const schools = await prisma.school.findMany({
-    where: publicSchoolFilter,
-    select: { websiteUrl: true },
-  });
+  const schools = await listWebsiteUrls();
 
   const origins = new Set<string>();
   for (const school of schools) {

@@ -155,3 +155,21 @@ it("revokes all issued credentials for the account on sign-out and permits a fre
   const fresh = await loginAs(schoolA.accountant.email);
   await request(app).get("/accounting/journals").set("Authorization", authHeader(fresh.token)).expect(200);
 });
+
+it("only toggles accountants in the caller's school and preserves the response shape", async () => {
+  const accountant = await createTestUser(schoolA.school.id, "ACCOUNTANT");
+  const accountantAuth = authHeader((await loginAs(accountant.email)).token);
+  const toggle = (id: string, auth: string) =>
+    request(app).put("/staff/" + id + "/toggle").set("Authorization", auth);
+
+  await toggle(accountant.id, schoolB.adminAuth).expect(404, { error: "Staff member not found" });
+  await toggle(schoolA.admin.id, schoolA.adminAuth).expect(404, { error: "Staff member not found" });
+  await toggle(accountant.id, accountantAuth).expect(403);
+  await request(app).put("/staff/" + accountant.id + "/reset-password").set("Authorization", schoolB.adminAuth)
+    .send({ password: "Changed@123" }).expect(404, { error: "Staff member not found" });
+
+  const staff = { id: accountant.id, email: accountant.email, role: "ACCOUNTANT" };
+  await toggle(accountant.id, schoolA.adminAuth).expect(200, { data: { ...staff, isActive: false } });
+  await toggle(accountant.id, schoolA.adminAuth).expect(200, { data: { ...staff, isActive: true } });
+  await loginAs(accountant.email);
+});

@@ -89,3 +89,28 @@ it("stops expired attendance and marks saves without affecting current assignmen
   await attendance(first.adminAuth, "ABSENT").expect(200);
   await marks(first.adminAuth, student.id, 90).expect(200);
 });
+
+it("preserves removal and revocation responses and keeps writes inside the school", async () => {
+  const section = await createTestSection(first.grade.id, { name: "Revocation section" });
+  const temporary = await prisma.teacherAssignment.create({
+    data: { teacherId: first.teacher.id, sectionId: section.id, subjectId: first.subject.id, isTemporary: true },
+  });
+  const permanent = await prisma.teacherAssignment.create({
+    data: { teacherId: first.teacher.id, sectionId: section.id, isClassTeacher: true },
+  });
+  const temporaryPath = "/teacher-assignments/" + temporary.id;
+  const permanentPath = "/teacher-assignments/" + permanent.id;
+  const revoke = (path: string, auth: string) => request(app).post(path + "/revoke").set("Authorization", auth);
+
+  await revoke(temporaryPath, second.adminAuth).expect(404, { error: "Assignment not found" });
+  await request(app).delete(permanentPath).set("Authorization", second.adminAuth)
+    .expect(404, { error: "Assignment not found" });
+  await revoke(permanentPath, first.adminAuth).expect(400, { error: "Can only revoke temporary assignments" });
+
+  await revoke(temporaryPath, first.adminAuth).expect(200, { data: { message: "Temporary access revoked" } });
+  const mine = (await request(app).get("/teacher-assignments/my").set("Authorization", first.teacherAuth).expect(200)).body.data;
+  expect(mine.subjectAssignments.map(assignment => assignment.assignmentId)).not.toContain(temporary.id);
+  expect(mine.classTeacherSections.map(assignment => assignment.assignmentId)).toContain(permanent.id);
+  await request(app).delete(permanentPath).set("Authorization", first.adminAuth)
+    .expect(200, { data: { message: "Assignment removed" } });
+});

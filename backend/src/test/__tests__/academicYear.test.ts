@@ -60,3 +60,19 @@ it("keeps one active year for concurrent requests, even in a school with no year
   expect((await activeYear(otherAdmin)).id).toBe(active[0].id);
   expect((await activeYear(admin)).id).toBe(firstSchool.id);
 });
+
+it("preserves detail, delete, and cross-school responses", async () => {
+  const { body } = await createYear(admin, "2086", false).expect(201);
+  const path = `${years}/${body.data.id}`;
+  const activeBefore = (await createYear(otherAdmin, "2086", true).expect(201)).body.data;
+  const notFound = { error: "Record not found." };
+
+  const detail = await request(app).get(path).set("Authorization", admin).expect(200);
+  expect(detail.body.data).toMatchObject({ id: body.data.id, yearBS: "2086", grades: [], examTypes: [] });
+  await request(app).get(path).set("Authorization", otherAdmin).expect(404, notFound);
+  await updateYear(otherAdmin, body.data.id, { isActive: true }).expect(404, notFound);
+  expect(await activeYear(otherAdmin)).toMatchObject({ id: activeBefore.id, isActive: true });
+  await request(app).delete(path).set("Authorization", otherAdmin).expect(404, notFound);
+  await request(app).delete(path).set("Authorization", admin).expect(200, { data: { message: "Academic year deleted" } });
+  await request(app).get(path).set("Authorization", admin).expect(404, notFound);
+});

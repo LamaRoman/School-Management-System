@@ -1104,3 +1104,44 @@ it("starts fees at enrollment, preserves existing students and protects payments
   expect((await get(ledgerPath)).body.data.monthGrid[2].totalPaid).toBe(2500);
   expect(await prisma.auditLog.count({ where: { entityId: studentId, action: "FEE_START_CORRECTED" } })).toBe(1);
 });
+
+it("preserves fee receipt replay status, payment pagination, and private notice responses", async () => {
+  const date = todayInNepalBS();
+  const school = await seedSchoolContext({ schoolCode: "FAPI", yearBS: date.slice(0, 4) });
+  const accountant = await createTestUser(school.school.id, "ACCOUNTANT");
+  const authorization = authHeader((await loginAs(accountant.email)).token);
+  const academicYearId = school.year.id;
+  const studentId = school.student.id;
+  const category = await createTestFeeCategory(school.school.id, { name: "Contract tuition" });
+  await prisma.feeStructure.create({
+    data: { academicYearId, gradeId: school.grade.id, feeCategoryId: category.id, amount: 125, frequency: "MONTHLY" },
+  });
+  const post = (path: string) => request(app).post(path).set("Authorization", authorization);
+  const get = (path: string) => request(app).get(path).set("Authorization", authorization);
+
+  const notice = (await post("/fees/notices").send({ academicYearId, studentId, month: "Baisakh" }).expect(200)).body.data;
+  const register = await get("/fees/notices").query({ academicYearId, reference: notice.reference, register: "1" }).expect(200);
+  expect(register.headers["cache-control"]).toBe("private, no-store");
+  expect(register.body.data.rows).toHaveLength(1);
+  expect(register.body.data.next).toBeNull();
+  const history = await get("/fees/notices/" + register.body.data.rows[0].id + "/history").expect(200);
+  expect(history.headers["cache-control"]).toBe("private, no-store");
+
+  const requestKey = randomUUID();
+  const payment = {
+    studentId, academicYearId, paymentDate: date, requestKey, noticeReference: notice.reference,
+    items: [{ feeCategoryId: category.id, amount: 125, paidMonth: "Baisakh" }],
+  };
+  const recorded = (await post("/fees/payments/bulk").send(payment).expect(201)).body.data;
+  expect(recorded).toEqual({ message: "1 payments recorded", receiptNumber: expect.any(String), totalAmount: 125 });
+  await post("/fees/payments/bulk").send(payment).expect(200, {
+    data: { ...recorded, message: "Payment already recorded" },
+  });
+  await post("/fees/payments/bulk").send({ ...payment, remarks: "Different request" }).expect(409);
+
+  const list = (await get("/fees/payments").query({ academicYearId, studentId, page: 1, limit: 1 }).expect(200)).body;
+  expect(list).toEqual({
+    data: [expect.objectContaining({ receiptNumber: recorded.receiptNumber, amount: 125 })],
+    total: 1, page: 1, pages: 1,
+  });
+});
