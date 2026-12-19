@@ -7,7 +7,7 @@
  * prints its credit hours, a Theory and a Practical grade, a Final Grade and its Grade
  * Point; the Grade Points Average is weighted by credit hours.
  */
-import prisma from "../../utils/prisma";
+import * as repository from "./reportCard.repository";
 import {
   getGradeFromPercentage,
   calculatePercentage,
@@ -17,9 +17,6 @@ import {
 } from "./grading.service";
 import { resolveReportPlacement, type ReportPlacement } from "./reportPlacement.service";
 import { termAttendance, annualReportAttendance, cardAttendance, type Days } from "./examAttendance.service";
-
-/** Include only the school fields printed on the report card. */
-const CARD_SCHOOL_FIELDS = { name: true, nameNp: true, address: true, logo: true } as const;
 
 export interface ReportSubject {
   subjectName: string;
@@ -71,38 +68,22 @@ export async function loadTermReportBatch(
   schoolId: string
 ): Promise<TermReportBatch> {
   const [section, examType, school] = await Promise.all([
-    prisma.section.findUniqueOrThrow({
-      where: { id: sectionId },
-      include: { grade: true },
-    }),
+    repository.findSectionWithGrade(sectionId),
     // S5 — same scoping as the single-student builder below.
-    prisma.examType.findFirstOrThrow({ where: { id: examTypeId, academicYear: { schoolId } } }),
-    prisma.school.findUnique({ where: { id: schoolId }, select: CARD_SCHOOL_FIELDS }),
+    repository.findSchoolExam(examTypeId, schoolId),
+    repository.findSchoolDetails(schoolId),
   ]);
 
   const [academicYear, students, gradeSubjects] = await Promise.all([
-    prisma.academicYear.findUniqueOrThrow({ where: { id: examType.academicYearId } }),
-    prisma.student.findMany({
-      where: { sectionId, isActive: true },
-      include: { section: { include: { grade: true } } },
-    }),
-    prisma.subject.findMany({
-      where: { gradeId: section.gradeId },
-      orderBy: { displayOrder: "asc" },
-    }),
+    repository.findYear(examType.academicYearId),
+    repository.listSectionStudents(sectionId),
+    repository.listGradeSubjects(section.gradeId),
   ]);
 
   const studentIds = students.map((s) => s.id);
   const [marks, optional, attendanceByStudent] = await Promise.all([
-    prisma.mark.findMany({
-      where: { studentId: { in: studentIds }, examTypeId, academicYearId: examType.academicYearId },
-      include: { subject: true },
-      orderBy: { subject: { displayOrder: "asc" } },
-    }),
-    prisma.studentOptionalSubject.findMany({
-      where: { studentId: { in: studentIds } },
-      select: { studentId: true, subjectId: true },
-    }),
+    repository.listSectionMarks(studentIds, examTypeId, examType.academicYearId),
+    repository.listSectionElectives(studentIds),
     termAttendance(studentIds, examType),
   ]);
 
@@ -142,35 +123,25 @@ export async function loadTermReportBatch(
  */
 async function loadStudentBatch(studentId: string, examTypeId: string, schoolId: string): Promise<TermReportBatch | null> {
   const [student, examType, marks, optional, school] = await Promise.all([
-    prisma.student.findUniqueOrThrow({
-      where: { id: studentId },
-      include: { section: { include: { grade: true } } },
-    }),
+    repository.findStudentWithSection(studentId),
     // S5 — scoped to the school rather than looked up by bare id: an unguarded hole in a
     // boundary this codebase is otherwise rigorous about.
-    prisma.examType.findFirstOrThrow({ where: { id: examTypeId, academicYear: { schoolId } } }),
-    prisma.mark.findMany({
-      where: { studentId, examTypeId },
-      include: { subject: true },
-      orderBy: { subject: { displayOrder: "asc" } },
-    }),
-    prisma.studentOptionalSubject.findMany({ where: { studentId }, select: { subjectId: true } }),
-    prisma.school.findUnique({ where: { id: schoolId }, select: CARD_SCHOOL_FIELDS }),
+    repository.findSchoolExam(examTypeId, schoolId),
+    repository.listStudentExamMarks(studentId, examTypeId),
+    repository.listStudentElectives(studentId),
+    repository.findSchoolDetails(schoolId),
   ]);
   const validMarks = marks.filter((mark) => mark.academicYearId === examType.academicYearId);
   const legacyResult = student.section.grade.academicYearId !== examType.academicYearId
-    ? await prisma.consolidatedResult.findUnique({
-        where: { studentId_academicYearId: { studentId, academicYearId: examType.academicYearId } },
-        select: { gradeId: true },
-      })
+    ? await repository.findHistoricalGrade(studentId, examType.academicYearId)
     : null;
   const placement = await resolveReportPlacement(
     studentId, examType.academicYearId, student, legacyResult?.gradeId, validMarks.map((mark) => mark.subject.gradeId),
   );
   if (!placement) return null;
   const [academicYear, gradeSubjects, attendanceByStudent] = await Promise.all([
-    prisma.academicYear.findUniqueOrThrow({ where: { id: examType.academicYearId } }),
-    prisma.subject.findMany({ where: { gradeId: placement.grade.id }, orderBy: { displayOrder: "asc" } }),
+    repository.findYear(examType.academicYearId),
+    repository.listGradeSubjects(placement.grade.id),
     termAttendance([studentId], examType),
   ]);
   return {
@@ -297,21 +268,13 @@ export async function buildFinalReportData(
 ) {
   // Two rounds of parallel queries, not one after another (see loadStudentBatch).
   const [student, academicYear, allMarks, school, consolidated, finalExamType, optional] = await Promise.all([
-    prisma.student.findUniqueOrThrow({
-      where: { id: studentId },
-      include: { section: { include: { grade: true } } },
-    }),
-    prisma.academicYear.findFirstOrThrow({ where: { id: academicYearId, schoolId } }),
-    prisma.mark.findMany({
-      where: { studentId, academicYearId, examType: { academicYearId } },
-      include: { subject: { select: { gradeId: true } } },
-    }),
-    prisma.school.findUnique({ where: { id: schoolId }, select: CARD_SCHOOL_FIELDS }),
-    prisma.consolidatedResult.findUnique({
-      where: { studentId_academicYearId: { studentId, academicYearId } },
-    }),
-    prisma.examType.findFirst({ where: { isFinal: true, academicYearId } }),
-    prisma.studentOptionalSubject.findMany({ where: { studentId }, select: { subjectId: true } }),
+    repository.findStudentWithSection(studentId),
+    repository.findSchoolYear(academicYearId, schoolId),
+    repository.listAnnualMarks(studentId, academicYearId),
+    repository.findSchoolDetails(schoolId),
+    repository.findConsolidatedResult(studentId, academicYearId),
+    repository.findFinalExam(academicYearId),
+    repository.listStudentElectives(studentId),
   ]);
   const placement = await resolveReportPlacement(
     studentId, academicYearId, student, consolidated?.gradeId, allMarks.map((mark) => mark.subject.gradeId),
@@ -319,12 +282,8 @@ export async function buildFinalReportData(
   if (!placement) return null;
   const gradeId = placement.grade.id;
   const [policies, gradeSubjects] = await Promise.all([
-    prisma.gradingPolicy.findMany({
-      where: { gradeId, examType: { academicYearId } },
-      include: { examType: true },
-      orderBy: { examType: { displayOrder: "asc" } },
-    }),
-    prisma.subject.findMany({ where: { gradeId }, orderBy: { displayOrder: "asc" } }),
+    repository.listGradingPolicies(gradeId, academicYearId),
+    repository.listGradeSubjects(gradeId),
   ]);
 
   if (policies.length === 0) return null;

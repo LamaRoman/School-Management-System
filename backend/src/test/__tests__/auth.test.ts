@@ -400,6 +400,25 @@ describe("POST /auth/logout", () => {
 // ─── REFRESH TOKENS ─────────────────────────────────────────────────────────────
 
 describe("POST /auth/refresh", () => {
+  it("prefers the browser cookie and preserves cookie clearing on rejected refreshes", async () => {
+    const { refreshToken } = await loginAs("admin@authtest.com");
+    const refreshed = await request(app).post("/auth/refresh")
+      .set("Cookie", `refreshToken=${refreshToken}`)
+      .send({ refreshToken: "invalid-body-token" })
+      .expect(200);
+    expect(refreshed.body.data.user.email).toBe("admin@authtest.com");
+
+    const missing = await request(app).post("/auth/refresh").send({}).expect(401, { error: "Refresh token required" });
+    const invalid = await request(app).post("/auth/refresh")
+      .set("Cookie", "refreshToken=invalid-cookie-token")
+      .send({ refreshToken: refreshed.body.data.refreshToken })
+      .expect(401, { error: "Invalid or expired refresh token" });
+    const clearedCookieNames = (response: { headers: Record<string, unknown> }) =>
+      (response.headers["set-cookie"] as string[]).map(cookie => cookie.split("=")[0]);
+    expect(new Set(clearedCookieNames(missing))).toEqual(new Set(["zs_access_token"]));
+    expect(new Set(clearedCookieNames(invalid))).toEqual(new Set(["zs_access_token", "refreshToken"]));
+  });
+
   it("should issue new access + refresh tokens", async () => {
     const { refreshToken } = await loginAs("admin@authtest.com");
 

@@ -1,4 +1,5 @@
-import type { PrismaClient } from "@prisma/client";
+import * as repository from "./marksImport.repository";
+import type { MarksImportDb } from "./marksImport.repository";
 
 // Import a class's marks from a sheet (roll no, name, one column per subject) into one
 // section and one exam. Used by prisma/import-marks.ts, which is run by hand against a
@@ -12,8 +13,6 @@ import type { PrismaClient } from "@prisma/client";
 export interface ImportRow { rollNo: number; name: string; marks: Record<string, number | null> }
 export interface ImportData { subjects: string[]; rows: ImportRow[] }
 export interface ImportOptions { fullMarks: number }
-
-type Db = Pick<PrismaClient, "section" | "examType" | "subject" | "student" | "mark" | "$transaction">;
 
 const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, "");
 // Sheet headings are usually shortened ("Math", "Social").
@@ -43,21 +42,14 @@ export interface Plan {
 
 export interface Target { sectionId: string; examName: string }
 
-export async function buildPlan(db: Db, target: Target, data: ImportData, opts: ImportOptions): Promise<Plan> {
+export async function buildPlan(db: MarksImportDb, target: Target, data: ImportData, opts: ImportOptions): Promise<Plan> {
   const problems: string[] = [];
 
-  const section = await db.section.findUnique({
-    where: { id: target.sectionId },
-    include: {
-      grade: { include: { academicYear: { include: { school: { select: { name: true } } } }, subjects: true } },
-      students: { select: { id: true, name: true, rollNo: true } },
-      teachers: { where: { isClassTeacher: true }, include: { teacher: { select: { name: true } } } },
-    },
-  });
+  const section = await repository.findSectionForPlan(db, target.sectionId);
   if (!section) throw new Error(`No section with id ${target.sectionId}`);
   const year = section.grade.academicYear;
 
-  const exam = await db.examType.findFirst({ where: { academicYearId: year.id, name: target.examName } });
+  const exam = await repository.findExam(db, year.id, target.examName);
   if (!exam) throw new Error(`No exam called "${target.examName}" in ${year.school.name} ${year.yearBS}`);
 
   // Subjects: match each sheet column to an existing subject of this grade, else plan to create it.
@@ -108,10 +100,7 @@ export async function buildPlan(db: Db, target: Target, data: ImportData, opts: 
       else if (v > opts.fullMarks) problems.push(`${r.name} / ${col}: ${v} is above full marks ${opts.fullMarks}.`);
     }
   }
-  const existingMarks = await db.mark.findMany({
-    where: { examTypeId: exam.id, academicYearId: year.id, studentId: { in: section.students.map((s) => s.id) } },
-    select: { studentId: true, subjectId: true, theoryMarks: true },
-  });
+  const existingMarks = await repository.listExistingMarks(db, exam.id, year.id, section.students.map(student => student.id));
   const stored = new Map(existingMarks.map((m) => [`${m.studentId}|${m.subjectId}`, m.theoryMarks]));
   const marks = { create: 0, update: 0, unchanged: 0 };
   for (const r of data.rows) {
@@ -137,25 +126,23 @@ export async function buildPlan(db: Db, target: Target, data: ImportData, opts: 
 }
 
 /** Writes the plan. Refuses if it has problems. Returns what was written. */
-export async function applyPlan(db: Db, target: Target, data: ImportData, opts: ImportOptions) {
+export async function applyPlan(db: MarksImportDb, target: Target, data: ImportData, opts: ImportOptions) {
   const plan = await buildPlan(db, target, data, opts);
   if (plan.problems.length > 0) throw new Error(`Not applying: ${plan.problems.length} problem(s). Run a dry run to see them.`);
 
-  const section = await db.section.findUniqueOrThrow({ where: { id: target.sectionId }, include: { grade: true } });
+  const section = await repository.findSection(db, target.sectionId);
   const yearId = section.grade.academicYearId;
 
-  return db.$transaction(async (tx: any) => {
+  return repository.inTransaction(db, async tx => {
     let subjectsCreated = 0, studentsCreated = 0;
 
     const subjectIds = new Map<string, string>();
-    const gradeSubjects = await tx.subject.findMany({ where: { gradeId: section.gradeId } });
-    const maxOrder = gradeSubjects.reduce((m: number, s: any) => Math.max(m, s.displayOrder), -1);
+    const gradeSubjects = await repository.listSubjects(tx, section.gradeId);
+    const maxOrder = gradeSubjects.reduce((m, s) => Math.max(m, s.displayOrder), -1);
     for (const s of plan.subjects) {
-      const existing = gradeSubjects.find((g: any) => g.name === s.name);
+      const existing = gradeSubjects.find(g => g.name === s.name);
       if (existing) { subjectIds.set(s.sheet, existing.id); continue; }
-      const created = await tx.subject.create({
-        data: { name: s.name, fullTheoryMarks: opts.fullMarks, fullPracticalMarks: 0, gradeId: section.gradeId, displayOrder: maxOrder + 1 + subjectsCreated },
-      });
+      const created = await repository.createTheorySubject(tx, section.gradeId, s.name, opts.fullMarks, maxOrder + 1 + subjectsCreated);
       subjectIds.set(s.sheet, created.id);
       subjectsCreated++;
     }
@@ -164,23 +151,21 @@ export async function applyPlan(db: Db, target: Target, data: ImportData, opts: 
       const planned = plan.students.find((s) => s.rollNo === row.rollNo)!;
       let studentId: string;
       if (planned.action === "create") {
-        studentId = (await tx.student.create({ data: { name: row.name, rollNo: row.rollNo, sectionId: section.id } })).id;
+        studentId = (await repository.createStudent(tx, section.id, row.name, row.rollNo)).id;
         studentsCreated++;
       } else {
-        studentId = (await tx.student.findFirstOrThrow({ where: { sectionId: section.id, rollNo: row.rollNo } })).id;
+        studentId = (await repository.findStudent(tx, section.id, row.rollNo)).id;
       }
       for (const col of data.subjects) {
         const v = row.marks[col];
         if (v == null) continue;
         const subjectId = subjectIds.get(col)!;
-        await tx.mark.upsert({
-          where: { studentId_subjectId_examTypeId_academicYearId: { studentId, subjectId, examTypeId: plan.exam.id, academicYearId: yearId } },
-          update: { theoryMarks: v, practicalMarks: 0, isAbsent: false },
-          create: { studentId, subjectId, examTypeId: plan.exam.id, academicYearId: yearId, theoryMarks: v, practicalMarks: 0 },
-        });
+        await repository.upsertTheoryMark(tx, {
+          studentId, subjectId, examTypeId: plan.exam.id, academicYearId: yearId,
+        }, v);
       }
     }
     // Upserts of identical values change nothing, so report only what actually changed.
     return { subjectsCreated, studentsCreated, marksWritten: plan.marks.create + plan.marks.update };
-  }, { timeout: 60_000 });
+  });
 }

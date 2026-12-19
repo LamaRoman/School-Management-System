@@ -437,3 +437,21 @@ it("cleans up an application photo when the pending application is deleted", asy
   await request(app).delete("/admissions/" + body.data.id).set("Authorization", auth).expect(200);
   expect(await prisma.admissionPhoto.findUnique({ where: { admissionId: body.data.id } })).toBeNull();
 });
+
+it("allows an admin to change a student's section within their school", async () => {
+  const student = await createTestStudent(ctx.section.id, { name: "Moving student" });
+  const target = await createTestSection(ctx.grade.id, { name: "Transfer destination" });
+  const foreign = await createTestSchool({ code: "STF" });
+  const foreignYear = await createTestAcademicYear(foreign.id);
+  const foreignGrade = await createTestGrade(foreignYear.id);
+  const foreignSection = await createTestSection(foreignGrade.id);
+  const path = "/students/" + student.id;
+  const auth = authHeader(adminToken);
+
+  const moved = await request(app).put(path).set("Authorization", auth).send({ sectionId: target.id }).expect(200);
+  expect(moved.body.data.sectionId).toBe(target.id);
+  await request(app).put(path).set("Authorization", auth).send({ sectionId: foreignSection.id }).expect(404, {
+    error: "Section not found or access denied",
+  });
+  expect((await prisma.student.findUniqueOrThrow({ where: { id: student.id } })).sectionId).toBe(target.id);
+});

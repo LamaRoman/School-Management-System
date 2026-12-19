@@ -1,22 +1,18 @@
-import { AppError } from "../../errors/errorHandler";
+import { ConflictError } from "../../errors/ConflictError";
+import { NotFoundError } from "../../errors/NotFoundError";
 import logger from "../../utils/logger";
-import prisma from "../../utils/prisma";
+import * as schools from "./school.repository";
 import { deleteLogo, uploadLogo } from "../upload/upload.service";
 
 async function readSchoolLogo(schoolId: string) {
-  const school = await prisma.school.findUnique({
-    where: { id: schoolId, deleteAfter: null }, select: { logo: true },
-  });
-  if (!school) throw new AppError("School not found", 404);
+  const school = await schools.findLogo(schoolId);
+  if (!school) throw new NotFoundError("School not found");
   return school.logo;
 }
 
 async function saveSchoolLogo(schoolId: string, previous: string | null, logo: string | null) {
-  const saved = await prisma.school.updateMany({
-    where: { id: schoolId, deleteAfter: null, logo: previous },
-    data: { logo },
-  });
-  if (!saved.count) throw new AppError("The school or logo changed. Refresh and try again.", 409);
+  const saved = await schools.saveLogo(schoolId, previous, logo);
+  if (!saved.count) throw new ConflictError("The school or logo changed. Refresh and try again.");
 }
 
 async function deleteUnusedLogo(schoolId: string, logo: string | null) {
@@ -24,8 +20,7 @@ async function deleteUnusedLogo(schoolId: string, logo: string | null) {
   try {
     // Check the current database state, including when a write returned an
     // error and the caller cannot know whether it committed.
-    const referenced = await prisma.school.findFirst({ where: { logo }, select: { id: true } });
-    if (!referenced) await deleteLogo(logo, schoolId);
+    if (!await schools.isLogoReferenced(logo)) await deleteLogo(logo, schoolId);
   } catch (err) {
     logger.warn({ err, schoolId }, "Could not clean up an unreferenced logo");
   }

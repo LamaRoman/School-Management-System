@@ -444,3 +444,32 @@ describe("Student registration without sign-in accounts", () => {
     expect(await prisma.student.count({ where: { sectionId: ctx.section.id, rollNo: 45 } })).toBe(0);
   });
 });
+
+it("preserves the teacher roster, all-teachers list, and school-scoped detail contract", async () => {
+  const auth = authHeader(adminToken);
+  const email = "roster.teacher@provisioning.test";
+  const created = await request(app).post("/teachers").set("Authorization", auth)
+    .send({ name: "Roster Teacher", email, password: "Teach@123" }).expect(201);
+  const teacher = created.body.data;
+  const linkedUser = { id: expect.any(String), email, isActive: true };
+  const foreignSchool = await prisma.school.create({ data: { name: "Other Teacher School", code: "OTR" } });
+  const foreignTeacher = await prisma.teacher.create({ data: { schoolId: foreignSchool.id, name: "Other Teacher" } });
+
+  const active = await request(app).get("/teachers").set("Authorization", auth).expect(200);
+  expect(active.body.data).toContainEqual(expect.objectContaining({ id: teacher.id, assignments: [], user: linkedUser }));
+
+  const detail = await request(app).get("/teachers/" + teacher.id).set("Authorization", auth).expect(200);
+  expect(detail.body.data).toEqual(teacher);
+  expect(detail.body.data.user).toEqual(linkedUser);
+  await request(app).get("/teachers/" + foreignTeacher.id).set("Authorization", auth)
+    .expect(404, { error: "Record not found." });
+
+  await request(app).delete("/teachers/" + teacher.id).set("Authorization", auth).expect(200);
+  const activeAfter = await request(app).get("/teachers").set("Authorization", auth).expect(200);
+  expect(activeAfter.body.data.map(row => row.id)).not.toContain(teacher.id);
+  const all = await request(app).get("/teachers/all").set("Authorization", auth).expect(200);
+  expect(all.body.data).toContainEqual(expect.objectContaining({
+    id: teacher.id, isActive: false, user: expect.objectContaining({ isActive: false }),
+  }));
+  expect(all.body.data.map(row => row.id)).not.toContain(foreignTeacher.id);
+});

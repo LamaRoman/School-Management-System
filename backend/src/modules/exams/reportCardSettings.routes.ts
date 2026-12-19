@@ -1,77 +1,12 @@
 import { Router } from "express";
-import { z } from "zod";
-import prisma from "../../utils/prisma";
-import { authenticate, authorize, getSchoolId } from "../auth/auth";
+import { authenticate, authorize } from "../auth/auth";
+import { validateBody } from "../../middleware/validate";
+import * as validation from "./reportCardSettings.validation";
+import * as controller from "./reportCardSettings.controller";
 
 const router = Router();
 
-// GET /api/report-card-settings
-router.get("/", authenticate, async (req, res) => {
-  const schoolId = getSchoolId(req);
-  const school = await prisma.school.findUnique({ where: { id: schoolId } });
-  if (!school) {
-    return res.json({ data: null });
-  }
-
-  let settings = await prisma.reportCardSettings.findUnique({
-    where: { schoolId: school.id },
-  });
-
-  // Auto-create default settings if none exist
-  if (!settings) {
-    settings = await prisma.reportCardSettings.create({
-      data: {
-        schoolId: school.id,
-        showTheoryPrac: true,
-        showGrade: true,
-        showGpa: true,
-        showAttendance: true,
-        showRemarks: true,
-        showPromotion: true,
-        showNepaliName: false,
-        logoPosition: "center",
-        logoSize: "medium",
-      },
-    });
-  }
-
-  res.json({ data: settings });
-});
-
-// PUT /api/report-card-settings
-router.put("/", authenticate, authorize("ADMIN"), async (req, res) => {
-  const schoolId = getSchoolId(req);
-  const schema = z.object({
-    design: z.enum(["DESIGN_1", "DESIGN_2"]).optional(),
-    showTheoryPrac: z.boolean().optional(),
-    showGrade: z.boolean().optional(),
-    showGpa: z.boolean().optional(),
-    showAttendance: z.boolean().optional(),
-    showAnnualAttendance: z.boolean().optional(),
-    showRemarks: z.boolean().optional(),
-    showPromotion: z.boolean().optional(),
-    showNepaliName: z.boolean().optional(),
-    logoPosition: z.enum(["left", "center", "center-inline", "right"]).optional(),
-    logoSize: z.enum(["small", "medium", "large"]).optional(),
-  });
-
-  const data = schema.parse(req.body);
-
-  const school = await prisma.school.findUnique({ where: { id: schoolId } });
-  if (!school) {
-    return res.status(404).json({ error: "School not found" });
-  }
-
-  const settings = await prisma.reportCardSettings.upsert({
-    where: { schoolId: school.id },
-    update: data,
-    create: {
-      schoolId: school.id,
-      ...data,
-    },
-  });
-
-  res.json({ data: settings });
-});
+router.get("/", authenticate, controller.get);
+router.put("/", authenticate, authorize("ADMIN"), validateBody(validation.updateSchema), controller.update);
 
 export default router;

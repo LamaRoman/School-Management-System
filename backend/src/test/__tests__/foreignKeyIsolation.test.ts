@@ -485,3 +485,31 @@ describe("exam routine by-id handlers are school-scoped", () => {
     expect(await prisma.examRoutine.count({ where: { id: own.id } })).toBe(0);
   });
 });
+
+describe("academic relationship updates", () => {
+  it("rejects foreign parents without changing the original rows", async () => {
+    await request(app).put("/grades/" + mine.gradeOneId).set("Authorization", authHeader(adminToken))
+      .send({ name: "Blocked grade", academicYearId: foreign.yearId }).expect(404);
+    await request(app).put("/sections/" + mine.sectionOneId).set("Authorization", authHeader(adminToken))
+      .send({ name: "Blocked move", gradeId: foreign.gradeOneId }).expect(404);
+    await request(app).put("/subjects/" + mine.subjectOneId).set("Authorization", authHeader(adminToken))
+      .send({ name: "Blocked move", gradeId: foreign.gradeOneId }).expect(404);
+    expect(await prisma.grade.findUniqueOrThrow({ where: { id: mine.gradeOneId } })).toMatchObject({ academicYearId: mine.yearId });
+    expect(await prisma.section.findUniqueOrThrow({ where: { id: mine.sectionOneId } })).toMatchObject({ gradeId: mine.gradeOneId });
+    expect(await prisma.subject.findUniqueOrThrow({ where: { id: mine.subjectOneId } })).toMatchObject({ gradeId: mine.gradeOneId });
+  });
+
+  it("keeps foreign grades outside reads and writes", async () => {
+    const auth = authHeader(adminToken);
+    const list = await request(app).get("/grades").set("Authorization", auth).expect(200);
+    expect(list.body.data.map(g => g.id)).not.toContain(foreign.gradeOneId);
+    await request(app).get("/grades").query({ academicYearId: foreign.yearId }).set("Authorization", auth).expect(404);
+    await request(app).post("/grades").set("Authorization", auth)
+      .send({ name: "Foreign", displayOrder: 4, academicYearId: foreign.yearId }).expect(404);
+    const path = "/grades/" + foreign.gradeOneId;
+    await request(app).get(path).set("Authorization", auth).expect(404);
+    await request(app).put(path).set("Authorization", auth).send({ name: "" }).expect(404);
+    await request(app).put(path).set("Authorization", auth).send({ name: "Changed" }).expect(404);
+    await request(app).delete(path).set("Authorization", auth).expect(404);
+  });
+});

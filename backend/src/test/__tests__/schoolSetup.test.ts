@@ -71,3 +71,40 @@ it("updates the checklist from a new school through first enrollment, with schoo
   await create("/academic-years", { yearBS: "2084", isActive: true });
   expect(await progress()).toEqual({ ...blank, academicYear: true, teachers: true });
 });
+
+it("preserves the super-admin school, administrator, and stats response shapes", async () => {
+  const owner = await createTestUser(null, "SUPER_ADMIN", { password });
+  const auth = authHeader((await loginAs(owner.email, password)).token);
+  const get = (path: string) => request(app).get(path).set("Authorization", auth);
+  const post = (path: string, data: object) => request(app).post(path).set("Authorization", auth).send(data);
+  const statsBefore = (await get("/super-admin/stats").expect(200)).body.data;
+
+  const { body: { data: created } } = await post("/super-admin/schools", {
+    name: "School contract", code: "SCON", adminEmail: "first@school-contract.test",
+    adminPassword: password, websiteRevalidateSecret: "test-only-value",
+  }).expect(201);
+  expect(created.admin).toEqual({ id: expect.any(String), email: "first@school-contract.test", role: "ADMIN" });
+  expect(created.school).not.toHaveProperty("websiteRevalidateSecret");
+
+  const path = "/super-admin/schools/" + created.school.id;
+  const { body: { data: admin } } = await post(path + "/admins", {
+    email: "second@school-contract.test", password,
+  }).expect(201);
+  expect(admin).toEqual({ id: expect.any(String), email: "second@school-contract.test", role: "ADMIN" });
+  const admins = (await get(path + "/admins").expect(200)).body.data;
+  expect(admins.map(row => row.id)).toEqual([created.admin.id, admin.id]);
+  expect(admins[1]).toEqual({ ...admin, isActive: true, createdAt: expect.any(String) });
+
+  const detail = (await get(path).expect(200)).body.data;
+  expect(detail._count).toEqual({ users: 2, academicYears: 0, teachers: 0 });
+  expect(detail).not.toHaveProperty("websiteRevalidateSecret");
+  const listing = (await get("/super-admin/schools").expect(200)).body.data;
+  expect(listing.find(row => row.id === detail.id)).toEqual({ ...detail, studentCount: 0 });
+  const statsAfter = (await get("/super-admin/stats").expect(200)).body.data;
+  expect(statsAfter).toEqual({
+    totalSchools: statsBefore.totalSchools + 1,
+    activeSchools: statsBefore.activeSchools + 1,
+    totalUsers: statsBefore.totalUsers + 2,
+    totalStudents: statsBefore.totalStudents,
+  });
+});

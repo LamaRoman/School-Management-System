@@ -14,7 +14,7 @@ export async function verifyStudentAccess(userId: string, role: string, studentI
 
 // S7 — a teacher may view/print reports only for sections they're assigned to
 // (any assignment, class teacher or subject teacher), matching
-// authorizeStudentRead's isTeacherOfSection check in student.routes.ts.
+// authorizeStudentRead's assignment check in students/student.service.ts.
 // Shared by verifyStudentAccess (single student) and the whole-class batch
 // PDF routes in pdf.routes.ts (which check by sectionId directly).
 export async function verifySectionTeacherAccess(userId: string, sectionId: string): Promise<void> {

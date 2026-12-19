@@ -1,6 +1,5 @@
 import NepaliDate from "nepali-date-converter";
-import { Prisma } from "@prisma/client";
-import prisma from "../../utils/prisma";
+import { findDayInputs } from "./calendar.repository";
 import { AppError } from "../../errors/errorHandler";
 
 // Is a school day "closed" — a weekly day off, a school-specific holiday, or a national
@@ -68,19 +67,7 @@ export function buildDayStatus(
 export async function getDayStatus(schoolId: string, date: string): Promise<DayStatus> {
   bsWeekday(date); // validate before touching the database
 
-  // One round trip, not three: the admin dashboard calls this on every load (including
-  // cache hits) and a test pins that path's query count.
-  const [row] = await prisma.$queryRaw<
-    { weekly_off_days: number[] | null; school_holidays: string[] | null; national_holidays: string[] | null }[]
-  >(Prisma.sql`
-    SELECT
-      (SELECT s.weekly_off_days FROM schools s WHERE s.id = ${schoolId}) AS weekly_off_days,
-      (SELECT array_agg(e.title ORDER BY e.title) FROM calendar_events e
-         WHERE e.school_id = ${schoolId} AND e.type = 'HOLIDAY'
-           AND e.date <= ${date} AND COALESCE(e.end_date, e.date) >= ${date}) AS school_holidays,
-      (SELECT array_agg(m.title ORDER BY m.title) FROM master_calendar_events m
-         WHERE m.date = ${date} AND m.type = 'HOLIDAY') AS national_holidays
-  `);
+  const [row] = await findDayInputs(schoolId, date);
 
   const weeklyOff = row?.weekly_off_days?.length ? row.weekly_off_days : DEFAULT_WEEKLY_OFF_DAYS;
   return buildDayStatus(date, weeklyOff, row?.school_holidays ?? [], row?.national_holidays ?? []);

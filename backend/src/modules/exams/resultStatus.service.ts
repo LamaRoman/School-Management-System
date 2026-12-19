@@ -1,5 +1,5 @@
-import prisma from "../../utils/prisma";
-import { AppError } from "../../errors/errorHandler";
+import * as repository from "./resultCompleteness.repository";
+import { ForbiddenError } from "../../errors/ForbiddenError";
 import { isMarkComplete } from "./grading.service";
 import { activeTeacherAssignment } from "../users/teacherAssignmentScope";
 
@@ -31,30 +31,13 @@ export async function getCompleteness(
   sectionId: string,
   examTypeId: string
 ): Promise<Completeness> {
-  const section = await prisma.section.findUniqueOrThrow({
-    where: { id: sectionId },
-    select: { gradeId: true },
-  });
+  const section = await repository.findGradeOfSection(sectionId);
 
   const [students, subjects, marks, optionalEnrolments] = await Promise.all([
-    prisma.student.findMany({
-      where: { sectionId, isActive: true },
-      select: { id: true, name: true, rollNo: true },
-      orderBy: { rollNo: "asc" },
-    }),
-    prisma.subject.findMany({
-      where: { gradeId: section.gradeId },
-      select: { id: true, name: true, isOptional: true, fullPracticalMarks: true },
-      orderBy: { displayOrder: "asc" },
-    }),
-    prisma.mark.findMany({
-      where: { examTypeId, student: { sectionId } },
-      select: { studentId: true, subjectId: true, theoryMarks: true, practicalMarks: true, isAbsent: true },
-    }),
-    prisma.studentOptionalSubject.findMany({
-      where: { student: { sectionId } },
-      select: { studentId: true, subjectId: true },
-    }),
+    repository.listActiveStudents(sectionId),
+    repository.listSubjects(section.gradeId),
+    repository.listMarks(examTypeId, sectionId),
+    repository.listEnrollments(sectionId),
   ]);
 
   const entered = new Map(marks.map((m) => [`${m.studentId}::${m.subjectId}`, m]));
@@ -96,10 +79,7 @@ export async function getCompleteness(
 
 /** Is this teacher the class teacher of this section? (W1a) */
 export async function isClassTeacherOf(teacherId: string, sectionId: string): Promise<boolean> {
-  const assignment = await prisma.teacherAssignment.findFirst({
-    where: { teacherId, sectionId, isClassTeacher: true, ...activeTeacherAssignment() },
-    select: { id: true },
-  });
+  const assignment = await repository.findClassTeacher(teacherId, sectionId);
   return assignment !== null;
 }
 
@@ -119,9 +99,9 @@ export async function assertSectionOwnership(
   what: string
 ): Promise<void> {
   if (role !== "TEACHER") return;
-  const user = await prisma.user.findUnique({ where: { id: userId }, select: { teacherId: true } });
-  if (!user?.teacherId) throw new AppError("Teacher record not found", 403);
+  const user = await repository.findTeacher(userId);
+  if (!user?.teacherId) throw new ForbiddenError("Teacher record not found");
   if (!(await isClassTeacherOf(user.teacherId, sectionId))) {
-    throw new AppError(`Only this section's class teacher can ${what}`, 403);
+    throw new ForbiddenError(`Only this section's class teacher can ${what}`);
   }
 }

@@ -1,0 +1,16 @@
+import { Router } from "express";
+import { validateBody } from "../../../middleware/validate";
+import { authenticate, authorize } from "../../auth/auth";
+import * as controller from "./teacherAssignment.controller";
+import { createTeacherAssignmentSchema } from "./teacherAssignment.validation";
+
+const router = Router();
+const admin = authorize("ADMIN");
+
+router.get("/", authenticate, controller.list);
+router.get("/my", authenticate, controller.listMine);
+router.post("/", authenticate, admin, validateBody(createTeacherAssignmentSchema), controller.create);
+router.delete("/:id", authenticate, admin, controller.remove);
+router.post("/:id/revoke", authenticate, admin, controller.revoke);
+
+export default router;

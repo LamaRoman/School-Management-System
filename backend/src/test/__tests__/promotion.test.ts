@@ -202,3 +202,71 @@ describe("POST /promotion/promote — happy path", () => {
     expect(graduated.isActive).toBe(false);
   });
 });
+
+it("copies the year structure atomically, including subject settings and active observation categories", async () => {
+  const source = await prisma.academicYear.findUniqueOrThrow({ where: { id: sourceYearId } });
+  const target = await createTestAcademicYear(source.schoolId, { yearBS: "2083", isActive: false });
+  const term = await prisma.examType.create({
+    data: { academicYearId: sourceYearId, name: "Copy term", isFinal: true, paperSize: "A4" },
+  });
+  const existingTerm = await prisma.examType.create({ data: { academicYearId: target.id, name: term.name } });
+  const emptyGrade = await createTestGrade(sourceYearId, { name: "No sections", displayOrder: 11 });
+  await prisma.subject.create({
+    data: {
+      gradeId: srcGradeId, name: "Science", fullTheoryMarks: 75, fullPracticalMarks: 25, creditHour: 3, isOptional: true,
+    },
+  });
+  await prisma.gradingPolicy.create({
+    data: { gradeId: srcGradeId, examTypeId: term.id, weightagePercent: 60 },
+  });
+  await prisma.observationCategory.createMany({
+    data: [{ gradeId: srcGradeId, name: "Active" }, { gradeId: srcGradeId, name: "Archived", isActive: false }],
+  });
+
+  const copy = () => request(app).post("/promotion/copy-structure").set("Authorization", authHeader(adminToken))
+    .send({ sourceYearId, targetYearId: target.id });
+
+  await copy().expect(409);
+  expect(await prisma.grade.count({ where: { academicYearId: target.id } })).toBe(0);
+  expect(await prisma.examType.count({ where: { academicYearId: target.id } })).toBe(1);
+  await prisma.examType.delete({ where: { id: existingTerm.id } });
+
+  const results = await Promise.all([copy(), copy()]);
+  expect(results.map(result => result.status).sort()).toEqual([200, 400]);
+  expect(results.find(result => result.status === 200)?.body.data).toEqual({
+    message: "Copied 3 grades, 1 exam types, and grading policies to 2083 B.S.", gradesCreated: 3, examTypesCreated: 1,
+  });
+
+  const grades = await prisma.grade.findMany({
+    where: { academicYearId: target.id },
+    include: { sections: true, subjects: true, observationCategories: true, gradingPolicies: { include: { examType: true } } },
+  });
+  expect(grades.find(grade => grade.name === emptyGrade.name)?.sections).toMatchObject([{ name: "A" }]);
+  expect(grades.find(grade => grade.name === "Grade I")).toMatchObject({
+    sections: [{ name: "A" }],
+    subjects: [{ name: "Science", fullTheoryMarks: 75, fullPracticalMarks: 25, creditHour: 3, isOptional: true }],
+    observationCategories: [{ name: "Active", isActive: true }],
+    gradingPolicies: [{ weightagePercent: 60, examType: { academicYearId: target.id, isFinal: true, paperSize: "A4" } }],
+  });
+});
+
+it("preserves student listing and transfer response contracts", async () => {
+  const auth = authHeader(adminToken);
+  const student = await createTestStudent(srcSectionId, { name: "Transfer student", rollNo: 19 });
+  await request(app).get("/promotion/students").set("Authorization", auth).expect(400, {
+    error: "sourceYearId and gradeId are required",
+  });
+  const { body } = await request(app).get("/promotion/students").set("Authorization", auth)
+    .query({ sourceYearId, gradeId: srcGradeId }).expect(200);
+  expect(body.data.grade).toEqual({ id: srcGradeId, name: "Grade I" });
+  expect(body.data.students).toContainEqual(expect.objectContaining({
+    id: student.id, sectionId: srcSectionId, sectionName: "A", promoted: false, totalPercentage: null, remarks: null,
+  }));
+
+  const transferred = await request(app).post("/promotion/transfer").set("Authorization", auth)
+    .send({ studentId: student.id, newSectionId: nextSectionId }).expect(200);
+  expect(transferred.body.data).toMatchObject({
+    student: { id: student.id, rollNo: 19, sectionId: nextSectionId, section: { grade: { name: "Grade II" } } },
+    message: "Transfer student transferred from Grade I Section A to Grade II Section A",
+  });
+});
