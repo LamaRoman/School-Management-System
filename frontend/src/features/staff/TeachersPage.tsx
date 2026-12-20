@@ -1,6 +1,7 @@
 "use client";
-import { useState, useEffect } from "react";
-import { api } from "@/lib/api";
+import { useState } from "react";
+import useSWR from "swr";
+import { api, getErrorMessage } from "@/lib/api";
 import toast from "react-hot-toast";
 import { Plus, Edit2, X, KeyRound, UserCheck, UserX } from "lucide-react";
 import { useConfirm } from "@/components/ui/ConfirmDialog";
@@ -67,8 +68,6 @@ function buildAssignmentSummary(assignments: Assignment[]): { label: string; isC
 
 export default function AdminTeachersPage() {
   const confirm = useConfirm();
-  const [teachers, setTeachers] = useState<Teacher[]>([]);
-  const [loading, setLoading] = useState(true);
   const [showForm, setShowForm] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [showInactive, setShowInactive] = useState(false);
@@ -81,15 +80,11 @@ export default function AdminTeachersPage() {
     name: "", nameNp: "", phone: "", email: "", password: "",
   });
 
-  const fetchTeachers = async () => {
-    try {
-      const url = showInactive ? "/teachers/all" : "/teachers";
-      const data = await api.get<Teacher[]>(url);
-      setTeachers(data);
-    } catch (err) { console.error(err); } finally { setLoading(false); }
-  };
-
-  useEffect(() => { fetchTeachers(); }, [showInactive]);
+  const { data, isLoading: loading, mutate: fetchTeachers } = useSWR<Teacher[]>(
+    showInactive ? "/teachers/all" : "/teachers",
+    { onError: (error) => console.error(error) }
+  );
+  const teachers = data ?? [];
 
   const resetForm = () => {
     setForm({ name: "", nameNp: "", phone: "", email: "", password: "" });
@@ -113,7 +108,7 @@ export default function AdminTeachersPage() {
       toast.success("Teacher added with login account");
       resetForm();
       fetchTeachers();
-    } catch (e: any) { toast.error(e.message); }
+    } catch (e) { toast.error(getErrorMessage(e)); }
   };
 
   const handleStartEdit = (t: Teacher) => {
@@ -143,7 +138,7 @@ export default function AdminTeachersPage() {
       toast.success("Updated");
       resetForm();
       fetchTeachers();
-    } catch (e: any) { toast.error(e.message); }
+    } catch (e) { toast.error(getErrorMessage(e)); }
   };
 
   const handleDeactivate = async (id: string, name: string) => {
@@ -152,7 +147,7 @@ export default function AdminTeachersPage() {
       await api.delete(`/teachers/${id}`);
       toast.success(`${name} deactivated`);
       fetchTeachers();
-    } catch (e: any) { toast.error(e.message); }
+    } catch (e) { toast.error(getErrorMessage(e)); }
   };
 
   const handleReactivate = async (id: string) => {
@@ -160,7 +155,7 @@ export default function AdminTeachersPage() {
       await api.put(`/teachers/${id}`, { isActive: true });
       toast.success("Reactivated");
       fetchTeachers();
-    } catch (e: any) { toast.error(e.message); }
+    } catch (e) { toast.error(getErrorMessage(e)); }
   };
 
   const resetTarget = teachers.find((t) => t.id === resetPasswordId);
@@ -194,7 +189,7 @@ export default function AdminTeachersPage() {
       toast.success(res.message);
       closeResetPassword();
       fetchTeachers();
-    } catch (e: any) { toast.error(e.message); }
+    } catch (e) { toast.error(getErrorMessage(e)); }
   };
 
   if (loading) return <div className="card p-8 text-center text-gray-400">Loading...</div>;

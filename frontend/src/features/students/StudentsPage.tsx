@@ -4,7 +4,7 @@ import { useRouter } from "next/navigation";
 import Link from "next/link";
 import useSWR from "swr";
 import StudentPhotoPicker from "./photos/StudentPhotoPicker";
-import { api } from "@/lib/api";
+import { api, getErrorMessage } from "@/lib/api";
 import { useGrades } from "@/hooks/useReferenceData";
 import toast from "react-hot-toast";
 import { Trash2, Edit2, X, Save, Search, UserPlus, UserMinus, RotateCcw } from "lucide-react";
@@ -77,7 +77,7 @@ export default function StudentsPage() {
       toast.success("Student updated");
       setShowForm(false); setEditId(null); editIdRef.current = null; setForm(emptyForm);
       reloadStudents();
-    } catch (err: any) { toast.error(err.message); } finally { setSaving(false); }
+    } catch (err) { toast.error(getErrorMessage(err)); } finally { setSaving(false); }
   };
 
   const startEdit = async (s: Student) => {
@@ -96,18 +96,18 @@ export default function StudentsPage() {
 
   const handleDelete = async (id: string) => {
     if (!await confirm({ title: "Deactivate student", message: "The student will be deactivated and will not appear in active lists.", confirmLabel: "Deactivate", variant: "warning" })) return;
-    try { await api.delete(`/students/${id}`); toast.success("Student deactivated"); reloadStudents(); } catch (err: any) { toast.error(err.message); }
+    try { await api.delete(`/students/${id}`); toast.success("Student deactivated"); reloadStudents(); } catch (err) { toast.error(getErrorMessage(err)); }
   };
 
   const handleReactivate = async (s: Student) => {
-    try { await api.put(`/students/${s.id}`, { isActive: true }); toast.success(`${s.name} reactivated`); reloadStudents(); } catch (err: any) { toast.error(err.message); }
+    try { await api.put(`/students/${s.id}`, { isActive: true }); toast.success(`${s.name} reactivated`); reloadStudents(); } catch (err) { toast.error(getErrorMessage(err)); }
   };
 
   // Irreversible. Says what will be erased, with this student's numbers, and needs the
   // phrase typed; the server checks the phrase and that the student is deactivated too.
   const handlePermanentDelete = async (s: Student) => {
     let impact: { marks: number; attendanceDays: number; feePayments: number; feeAmount: number };
-    try { impact = await api.get(`/students/${s.id}/delete-impact`); } catch (err: any) { toast.error(err.message); return; }
+    try { impact = await api.get(`/students/${s.id}/delete-impact`); } catch (err) { toast.error(getErrorMessage(err)); return; }
     if (impact.feePayments > 0) {
       toast.error("This student has fee history and must remain deactivated to preserve their receipts.");
       return;
@@ -122,7 +122,7 @@ export default function StudentsPage() {
       await api.delete(`/students/${s.id}/permanent`, { confirm: "delete permanently" });
       toast.success(`${s.name} permanently deleted`);
       reloadStudents();
-    } catch (err: any) { toast.error(err.message); }
+    } catch (err) { toast.error(getErrorMessage(err)); }
   };
 
   const rowActions = (s: Student, size: number, pad: string) =>
@@ -172,7 +172,7 @@ export default function StudentsPage() {
         </div>
       </div>
       <div className="flex flex-wrap gap-2 mb-6">
-        {sections.map((sec: any) => (
+        {sections.map((sec) => (
           <button key={sec.id} onClick={() => setPickedSection(sec.id)}
             className={`px-3 py-1 rounded-md text-xs font-medium transition-all ${selectedSection === sec.id ? "bg-accent text-white" : "bg-white border border-gray-200 text-gray-500 hover:border-accent"}`}>
             Section {sec.name}
@@ -197,8 +197,8 @@ export default function StudentsPage() {
                 <option value="">Select</option><option>Male</option><option>Female</option><option>Other</option>
               </select>
             </div>
-            <div><label className="label">Father's Name</label><input className="input" value={form.fatherName} onChange={(e) => setForm({ ...form, fatherName: e.target.value })} /></div>
-            <div><label className="label">Mother's Name</label><input className="input" value={form.motherName} onChange={(e) => setForm({ ...form, motherName: e.target.value })} /></div>
+            <div><label className="label">Father&apos;s Name</label><input className="input" value={form.fatherName} onChange={(e) => setForm({ ...form, fatherName: e.target.value })} /></div>
+            <div><label className="label">Mother&apos;s Name</label><input className="input" value={form.motherName} onChange={(e) => setForm({ ...form, motherName: e.target.value })} /></div>
             <div><label className="label">Guardian Phone</label><input className="input" value={form.guardianPhone} onChange={(e) => setForm({ ...form, guardianPhone: e.target.value })} /></div>
             <div><label className="label">Address</label><input className="input" value={form.address} onChange={(e) => setForm({ ...form, address: e.target.value })} /></div>
             <StudentPhotoPicker key={editId} photo={form.photo} processing={readingPhoto}

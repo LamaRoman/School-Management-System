@@ -1,7 +1,7 @@
 "use client";
 import { useState } from "react";
 import useSWR from "swr";
-import { api } from "@/lib/api";
+import { api, getErrorMessage } from "@/lib/api";
 import toast from "react-hot-toast";
 import { Plus, Trash2, Edit2, X, ChevronLeft, ChevronRight, Download, Loader2 } from "lucide-react";
 import BSDatePicker from "@/components/ui/BSDatePicker";
@@ -97,8 +97,8 @@ export default function MasterCalendarPage() {
       }
       resetForm();
       void fetchEvents();
-    } catch (err: any) {
-      toast.error(err.message);
+    } catch (err) {
+      toast.error(getErrorMessage(err));
     } finally {
       setSaving(false);
     }
@@ -110,8 +110,8 @@ export default function MasterCalendarPage() {
       await api.delete(`/master-calendar/${id}`);
       toast.success("Event deleted");
       void fetchEvents();
-    } catch (err: any) {
-      toast.error(err.message);
+    } catch (err) {
+      toast.error(getErrorMessage(err));
     }
   };
 
@@ -126,8 +126,8 @@ export default function MasterCalendarPage() {
       const res = await api.post<{ fetched: number; imported: number; skipped: number }>("/master-calendar/import", { year: viewYear });
       toast.success(`Imported ${res.imported} holiday${res.imported !== 1 ? "s" : ""} for ${viewYear}${res.skipped ? ` · ${res.skipped} already present` : ""}`);
       void fetchEvents();
-    } catch (err: any) {
-      toast.error(err.message);
+    } catch (err) {
+      toast.error(getErrorMessage(err));
     } finally {
       setImporting(false);
     }

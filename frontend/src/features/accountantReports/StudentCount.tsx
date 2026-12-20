@@ -1,13 +1,22 @@
-import { useState, useEffect } from "react";
-import { api } from "@/lib/api";
+import useSWR from "swr";
+import type { AcademicYear } from "@/hooks/useReferenceData";
 
-export function StudentCount({ activeYear, onBack }: { activeYear: any; onBack: () => void }) {
-  const [data, setData] = useState<any>(null);
-  const [loading, setLoading] = useState(true);
+interface EnrollmentTotals {
+  total: number;
+  male: number;
+  female: number;
+  other: number;
+}
 
-  useEffect(() => {
-    api.get<any>(`/accountant-reports/student-count?academicYearId=${activeYear.id}`).then(setData).catch(() => {}).finally(() => setLoading(false));
-  }, []);
+interface StudentCountData {
+  grades: (EnrollmentTotals & { gradeName: string })[];
+  grand: EnrollmentTotals;
+}
+
+export function StudentCount({ activeYear, onBack }: { activeYear: AcademicYear; onBack: () => void }) {
+  const { data, isLoading: loading } = useSWR<StudentCountData>(
+    `/accountant-reports/student-count?academicYearId=${activeYear.id}`
+  );
 
   if (loading) return <div className="card p-8 text-center text-gray-400 animate-pulse">Loading...</div>;
 
@@ -26,7 +35,7 @@ export function StudentCount({ activeYear, onBack }: { activeYear: any; onBack: 
         <div className="card overflow-hidden">
           <table className="w-full text-sm">
             <thead><tr className="table-header"><th className="text-left px-4 py-2">Grade</th><th className="text-right px-4 py-2">Male</th><th className="text-right px-4 py-2">Female</th><th className="text-right px-4 py-2">Other</th><th className="text-right px-4 py-2 font-bold">Total</th></tr></thead>
-            <tbody>{data.grades.map((g: any) => (
+            <tbody>{data.grades.map((g) => (
               <tr key={g.gradeName} className="border-t border-gray-100">
                 <td className="px-4 py-2 font-medium text-primary">{g.gradeName}</td>
                 <td className="px-4 py-2 text-right">{g.male}</td>

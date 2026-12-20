@@ -1,6 +1,6 @@
 "use client";
 import { useState } from "react";
-import { api } from "@/lib/api";
+import { api, getErrorMessage } from "@/lib/api";
 import toast from "react-hot-toast";
 import { X, Eye, EyeOff, KeyRound } from "lucide-react";
 
@@ -26,8 +26,8 @@ export default function ChangePasswordModal({ onClose }: Props) {
       });
       toast.success("Password changed successfully");
       onClose();
-    } catch (err: any) {
-      toast.error(err.message || "Failed to change password");
+    } catch (err) {
+      toast.error(getErrorMessage(err, "Failed to change password"));
     } finally {
       setSaving(false);
     }

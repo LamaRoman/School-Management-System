@@ -1,6 +1,6 @@
 "use client";
 import { useState } from "react";
-import { api } from "@/lib/api";
+import { api, getErrorMessage } from "@/lib/api";
 import toast from "react-hot-toast";
 import { Plus, Trash2, X, Eye, EyeOff } from "lucide-react";
 import { useConfirm } from "@/components/ui/ConfirmDialog";
@@ -54,8 +54,8 @@ export default function ObservationsPage() {
       setNewNameNp("");
       setShowForm(false);
       fetchCategories(selectedGrade);
-    } catch (err: any) {
-      toast.error(err.message);
+    } catch (err) {
+      toast.error(getErrorMessage(err));
     }
   };
 
@@ -70,8 +70,8 @@ export default function ObservationsPage() {
       setBulkSelected([]);
       setShowBulk(false);
       fetchCategories(selectedGrade);
-    } catch (err: any) {
-      toast.error(err.message);
+    } catch (err) {
+      toast.error(getErrorMessage(err));
     }
   };
 
@@ -80,8 +80,8 @@ export default function ObservationsPage() {
       await api.put(`/observations/categories/${id}`, { isActive: !isActive });
       toast.success(isActive ? "Deactivated" : "Activated");
       fetchCategories(selectedGrade);
-    } catch (err: any) {
-      toast.error(err.message);
+    } catch (err) {
+      toast.error(getErrorMessage(err));
     }
   };
 
@@ -91,8 +91,8 @@ export default function ObservationsPage() {
       await api.delete(`/observations/categories/${id}`);
       toast.success("Removed");
       fetchCategories(selectedGrade);
-    } catch (err: any) {
-      toast.error(err.message);
+    } catch (err) {
+      toast.error(getErrorMessage(err));
     }
   };
 

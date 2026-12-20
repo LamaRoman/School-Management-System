@@ -2,7 +2,7 @@
 
 import { Suspense, useState } from "react";
 import { useSearchParams } from "next/navigation";
-import { AlertTriangle, BookOpen, FileBarChart, Users, Calendar, Receipt } from "lucide-react";
+import { type LucideIcon, AlertTriangle, BookOpen, FileBarChart, Users, Calendar, Receipt } from "lucide-react";
 import { useActiveYear } from "@/hooks/useReferenceData";
 import { DailyCashBook } from "./DailyCashBook";
 import { PaymentHistory } from "./PaymentHistory";
@@ -43,7 +43,7 @@ function Reports({ initialView }: { initialView: ReportView }) {
 }
 
 function ReportMenu({ onSelect }: { onSelect: (v: ReportView) => void }) {
-  const reports: { key: ReportView; title: string; description: string; icon: any }[] = [
+  const reports: { key: ReportView; title: string; description: string; icon: LucideIcon }[] = [
     { key: "daily-cashbook", title: "Daily Cash Book", description: "Today's collections summary for principal's signature", icon: Calendar },
     { key: "payment-history", title: "Payment History", description: "Search by receipt number, student, or date range", icon: Receipt },
     { key: "defaulters", title: "Fee Defaulter Report", description: "Students with overdue fees by grade/section", icon: AlertTriangle },

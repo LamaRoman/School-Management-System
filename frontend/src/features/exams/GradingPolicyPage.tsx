@@ -1,7 +1,7 @@
 "use client";
-import { useState, useEffect, useRef } from "react";
+import { useState } from "react";
 import useSWR, { useSWRConfig } from "swr";
-import { api } from "@/lib/api";
+import { api, getErrorMessage } from "@/lib/api";
 import toast from "react-hot-toast";
 import { Save } from "lucide-react";
 import { useConfirm } from "@/components/ui/ConfirmDialog";
@@ -34,19 +34,16 @@ export default function GradingPolicyPage() {
   // Seeded once per *grade*, not on every change of `savedPolicies`: SWR hands
   // back a fresh array whenever it revalidates in the background, and reseeding
   // from that would discard weightages the admin had already typed.
-  const seededFor = useRef<string | null>(null);
-  useEffect(() => {
-    if (seededFor.current === policyKey) return;
-    if (!savedPolicies) {
-      seededFor.current = null;
+  const [seededPolicyKey, setSeededKey] = useState<string | null>(null);
+  if (seededPolicyKey !== policyKey) {
+    if (policyKey && savedPolicies) {
+      setPolicies(Object.fromEntries(savedPolicies.map((p) => [p.examTypeId, p.weightagePercent])));
+      setSeededKey(policyKey);
+    } else if (seededPolicyKey !== null) {
       setPolicies({});
-      return;
+      setSeededKey(null);
     }
-    const map: Record<string, number> = {};
-    savedPolicies.forEach((p) => { map[p.examTypeId] = p.weightagePercent; });
-    setPolicies(map);
-    seededFor.current = policyKey;
-  }, [policyKey, savedPolicies]);
+  }
 
   // Both save paths can write policies for grades other than the selected one,
   // so they drop every cached grading policy rather than just this grade's.
@@ -66,7 +63,7 @@ export default function GradingPolicyPage() {
       });
       toast.success("Grading policy saved");
       invalidatePolicies();
-    } catch (err: any) { toast.error(err.message); }
+    } catch (err) { toast.error(getErrorMessage(err)); }
     finally { setSaving(false); }
   };
 
@@ -82,7 +79,7 @@ export default function GradingPolicyPage() {
       }
       toast.success("Applied to all grades");
       invalidatePolicies();
-    } catch (err: any) { toast.error(err.message); }
+    } catch (err) { toast.error(getErrorMessage(err)); }
   };
 
   if (loading) return <div className="text-center py-8 text-gray-400">Loading...</div>;

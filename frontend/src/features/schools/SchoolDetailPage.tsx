@@ -1,8 +1,9 @@
 "use client";
-import { useEffect, useState } from "react";
+import Image from "next/image";
+import { useCallback, useEffect, useState } from "react";
 import { useParams } from "next/navigation";
 import toast from "react-hot-toast";
-import { api } from "@/lib/api";
+import { api, getErrorMessage } from "@/lib/api";
 import { ArrowLeft, Plus, UserCheck, Upload, Copy, Check } from "lucide-react";
 import Link from "next/link";
 import { useConfirm } from "@/components/ui/ConfirmDialog";
@@ -56,6 +57,29 @@ export default function SchoolDetailPage() {
     setTimeout(() => setCopiedId(false), 1500);
   };
 
+  const fetchData = useCallback(() => {
+    return Promise.all([
+      api.get<SchoolDetail>(`/super-admin/schools/${id}`),
+      api.get<Admin[]>(`/super-admin/schools/${id}/admins`),
+    ]).then(([s, a]) => {
+      setSchool(s);
+      setAdmins(a);
+      setEditForm({
+        name: s.name,
+        code: s.code || "",
+        address: s.address || "",
+        phone: s.phone || "",
+        email: s.email || "",
+        websiteUrl: s.websiteUrl || "",
+        // The secret is never sent back by the API. Leave the field blank —
+        // an empty value on save keeps the existing secret unchanged.
+        websiteRevalidateSecret: "",
+      });
+    }).catch((err) => console.error(err)).finally(() => setLoading(false));
+  }, [id]);
+
+  useEffect(() => { void fetchData(); }, [fetchData]);
+
   const handleLogoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -71,41 +95,13 @@ export default function SchoolDetailPage() {
       });
       if (!res.ok) throw new Error("Upload failed");
       fetchData();
-    } catch (err: any) {
-      toast.error(err.message || "Upload failed");
+    } catch (err) {
+      toast.error(getErrorMessage(err, "Upload failed"));
     } finally {
       setUploading(false);
       e.target.value = "";
     }
   };
-
-  const fetchData = async () => {
-    try {
-      const [s, a] = await Promise.all([
-        api.get<SchoolDetail>(`/super-admin/schools/${id}`),
-        api.get<Admin[]>(`/super-admin/schools/${id}/admins`),
-      ]);
-      setSchool(s);
-      setAdmins(a);
-      setEditForm({
-        name: s.name,
-        code: s.code || "",
-        address: s.address || "",
-        phone: s.phone || "",
-        email: s.email || "",
-        websiteUrl: s.websiteUrl || "",
-        // The secret is never sent back by the API. Leave the field blank —
-        // an empty value on save keeps the existing secret unchanged.
-        websiteRevalidateSecret: "",
-      });
-    } catch (err) {
-      console.error(err);
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  useEffect(() => { fetchData(); }, [id]);
 
   const handleAddAdmin = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -116,8 +112,8 @@ export default function SchoolDetailPage() {
       setAdminForm({ email: "", password: "" });
       setShowAddAdmin(false);
       fetchData();
-    } catch (err: any) {
-      setError(err.message);
+    } catch (err) {
+      setError(getErrorMessage(err));
     } finally {
       setSaving(false);
     }
@@ -142,8 +138,8 @@ export default function SchoolDetailPage() {
       setShowAddAdmin(false);
       toast.success("School deletion scheduled");
       void fetchData();
-    } catch (err: any) {
-      toast.error(err.message || "Could not schedule school deletion");
+    } catch (err) {
+      toast.error(getErrorMessage(err, "Could not schedule school deletion"));
     } finally {
       setDeleting(false);
     }
@@ -159,8 +155,8 @@ export default function SchoolDetailPage() {
       await api.put(`/super-admin/schools/${id}`, editForm);
       setEditing(false);
       fetchData();
-    } catch (err: any) {
-      toast.error(err.message);
+    } catch (err) {
+      toast.error(getErrorMessage(err));
     } finally {
       setSaving(false);
     }
@@ -179,7 +175,7 @@ export default function SchoolDetailPage() {
         <div className="flex items-start justify-between mb-4">
           <div className="flex items-start gap-4">
             {school.logo ? (
-              <img src={school.logo} alt="" className="w-16 h-16 object-contain rounded-lg border border-gray-200 bg-white p-1" />
+              <Image unoptimized width={64} height={64} src={school.logo} alt="" className="w-16 h-16 object-contain rounded-lg border border-gray-200 bg-white p-1" />
             ) : (
               <div className="w-16 h-16 rounded-lg border-2 border-dashed border-gray-300 flex items-center justify-center text-gray-400 text-[10px]">No logo</div>
             )}
@@ -257,8 +253,8 @@ export default function SchoolDetailPage() {
                 </div>
               </div>
               <p className="text-xs text-gray-400 mt-1">
-                Setting these lets this school's website read its gallery from <code>/public/gallery/{school.code || id}</code> and get
-                notified when content changes. Prefer the school code over the raw ID in the website's config — both work, but the code keeps the internal ID out of public pages.
+                Setting these lets this school&apos;s website read its gallery from <code>/public/gallery/{school.code || id}</code> and get
+                notified when content changes. Prefer the school code over the raw ID in the website&apos;s config — both work, but the code keeps the internal ID out of public pages.
                 The secret must match the <code>REVALIDATE_SECRET</code> configured on that website.
               </p>
             </div>

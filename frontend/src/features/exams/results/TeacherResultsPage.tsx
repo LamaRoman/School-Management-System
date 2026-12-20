@@ -1,7 +1,7 @@
 "use client";
-import { useState, useEffect } from "react";
+import { useState } from "react";
 import useSWR, { mutate } from "swr";
-import { api } from "@/lib/api";
+import { api, getErrorMessage } from "@/lib/api";
 import { formatGradeSection } from "@/lib/bsDate";
 import { useMyAssignments, type ClassTeacherSection } from "@/hooks/useReferenceData";
 import { ReportCardAttendance, type AttendanceDates, type AttendancePeriod } from "./ReportCardAttendance";
@@ -38,7 +38,7 @@ interface StatusData {
 
 export default function TeacherResultsPage() {
   const [pickedSection, setPickedSection] = useState<ClassTeacherSection | null>(null);
-  const [selectedExam, setSelectedExam] = useState<string>("");
+  const [pickedExam, setPickedExam] = useState("");
   const [saving, setSaving] = useState(false);
 
   const { classTeacherSections: mySections, loading } = useMyAssignments();
@@ -49,13 +49,10 @@ export default function TeacherResultsPage() {
     selectedSection ? `/exam-types?academicYearId=${selectedSection.academicYearId}` : null
   );
   const examTypes = examTypesData ?? [];
+  const selectedExam = examTypes.some((exam) => exam.id === pickedExam) ? pickedExam : (examTypes[0]?.id ?? "");
   const statusKey = selectedSection && examTypes.some((exam) => exam.id === selectedExam)
     ? `/result-status/section/${selectedSection.sectionId}/${selectedExam}`
     : null;
-
-  useEffect(() => {
-    setSelectedExam(examTypesData?.[0]?.id ?? "");
-  }, [examTypesData]);
 
   // The buttons below write, so the status is keyed by the section and exam it
   // describes: a late response cannot land under a different selection and let
@@ -76,8 +73,8 @@ export default function TeacherResultsPage() {
       });
       toast.success(path === "ready" ? "Marks entry marked complete" : "Re-opened for entry");
       loadStatus();
-    } catch (err: any) {
-      toast.error(err.message);
+    } catch (err) {
+      toast.error(getErrorMessage(err));
     } finally { setSaving(false); }
   };
 
@@ -116,7 +113,7 @@ export default function TeacherResultsPage() {
 
       <div className="flex flex-wrap gap-2 mb-6">
         {examTypes.map((et) => (
-          <button key={et.id} onClick={() => setSelectedExam(et.id)}
+          <button key={et.id} onClick={() => setPickedExam(et.id)}
             className={`px-3 py-1.5 rounded-lg text-sm font-medium transition-all ${selectedExam === et.id ? "bg-primary text-white" : "bg-white border border-gray-200 text-gray-600 hover:border-primary"}`}>
             {et.name}
           </button>

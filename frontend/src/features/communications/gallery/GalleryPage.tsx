@@ -1,6 +1,7 @@
 "use client";
-import { useEffect, useState } from "react";
-import { api } from "@/lib/api";
+import { useState } from "react";
+import useSWR from "swr";
+import { api, getErrorMessage } from "@/lib/api";
 import toast from "react-hot-toast";
 import { Trash2, Upload, Image as ImageIcon } from "lucide-react";
 import { useConfirm } from "@/components/ui/ConfirmDialog";
@@ -17,27 +18,14 @@ interface GalleryPhoto {
 
 export default function GalleryPage() {
   const confirm = useConfirm();
-  const [photos, setPhotos] = useState<GalleryPhoto[]>([]);
-  const [loading, setLoading] = useState(true);
+  const { data, isLoading: loading, mutate: reload } = useSWR<GalleryPhoto[]>("/gallery", {
+    onError: (error) => toast.error(getErrorMessage(error)),
+  });
+  const photos = data ?? [];
   const [uploading, setUploading] = useState(false);
   const [caption, setCaption] = useState("");
   const [description, setDescription] = useState("");
   const [files, setFiles] = useState<File[]>([]);
-
-  const fetchPhotos = async () => {
-    try {
-      const data = await api.get<GalleryPhoto[]>("/gallery");
-      setPhotos(data);
-    } catch (err: any) {
-      toast.error(err.message);
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  useEffect(() => {
-    fetchPhotos();
-  }, []);
 
   const handleUpload = async () => {
     if (files.length === 0) {
@@ -62,9 +50,9 @@ export default function GalleryPage() {
       setFiles([]);
       const input = document.getElementById("photo-input") as HTMLInputElement | null;
       if (input) input.value = "";
-      fetchPhotos();
-    } catch (err: any) {
-      toast.error(err.message || "Upload failed");
+      void reload();
+    } catch (err) {
+      toast.error(getErrorMessage(err, "Upload failed"));
     } finally {
       setUploading(false);
     }
@@ -83,9 +71,9 @@ export default function GalleryPage() {
     try {
       await api.delete(`/gallery/${photo.id}`);
       toast.success("Photo deleted");
-      fetchPhotos();
-    } catch (err: any) {
-      toast.error(err.message);
+      void reload();
+    } catch (err) {
+      toast.error(getErrorMessage(err));
     }
   };
 

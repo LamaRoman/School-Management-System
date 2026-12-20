@@ -28,9 +28,11 @@ export default function SuperAdminLayout({ children }: { children: React.ReactNo
   const pathname = usePathname();
 
   // Close the mobile drawer after navigating.
-  useEffect(() => {
+  const [previousPathname, setPreviousPathname] = useState(pathname);
+  if (pathname !== previousPathname) {
+    setPreviousPathname(pathname);
     setNavOpen(false);
-  }, [pathname]);
+  }
 
   useEffect(() => {
     if (!loading && !user) router.replace("/login");

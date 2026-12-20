@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { api } from "@/lib/api";
+import { api, getErrorMessage } from "@/lib/api";
 import BSDatePicker from "@/components/ui/BSDatePicker";
 import toast from "react-hot-toast";
 
@@ -33,8 +33,8 @@ export function ReportCardAttendance({ sectionId, examTypeId, saved, suggested, 
       });
       onSaved(result);
       toast.success(`Saved report-card attendance for ${result.studentCount} students`);
-    } catch (err: any) {
-      toast.error(err.message);
+    } catch (err) {
+      toast.error(getErrorMessage(err));
     } finally {
       setSaving(false);
     }
