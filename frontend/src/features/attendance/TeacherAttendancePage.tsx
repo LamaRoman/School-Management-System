@@ -1,7 +1,7 @@
 "use client";
-import { useState, useEffect } from "react";
+import { useState } from "react";
 import useSWR from "swr";
-import { api } from "@/lib/api";
+import { api, getErrorMessage } from "@/lib/api";
 import BSDatePicker from "@/components/ui/BSDatePicker";
 import { useMyAssignments, type ClassTeacherSection } from "@/hooks/useReferenceData";
 import toast from "react-hot-toast";
@@ -69,7 +69,11 @@ export default function AttendancePage() {
   } = useSWR<AttendanceRecord[]>(attendanceKey);
 
   // Unsaved taps belong to one section + day.
-  useEffect(() => { setEdits({}); }, [attendanceKey]);
+  const [previousAttendanceKey, setPreviousAttendanceKey] = useState(attendanceKey);
+  if (attendanceKey !== previousAttendanceKey) {
+    setPreviousAttendanceKey(attendanceKey);
+    setEdits({});
+  }
 
   const showRecords = (raw: AttendanceRecord[], e: Record<string, "PRESENT" | "ABSENT">): AttendanceRecord[] =>
     raw.map((r) => ({ ...r, status: e[r.studentId] ?? r.status ?? (closed ? null : "PRESENT") }));
@@ -112,8 +116,8 @@ export default function AttendancePage() {
       const present = stored.filter((r) => r.status === "PRESENT").length;
       const absent = stored.filter((r) => r.status === "ABSENT").length;
       toast.success(`Saved: ${present} present, ${absent} absent`);
-    } catch (err: any) {
-      toast.error(err.message);
+    } catch (err) {
+      toast.error(getErrorMessage(err));
     } finally { setSaving(false); }
   };
 

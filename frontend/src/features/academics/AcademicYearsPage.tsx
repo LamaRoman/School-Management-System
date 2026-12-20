@@ -1,6 +1,6 @@
 "use client";
 import { useState, useEffect } from "react";
-import { api } from "@/lib/api";
+import { api, getErrorMessage } from "@/lib/api";
 import toast from "react-hot-toast";
 import { Plus, Trash2, Star } from "lucide-react";
 import { useConfirm } from "@/components/ui/ConfirmDialog";
@@ -35,8 +35,8 @@ export default function AcademicYearsPage() {
       setShowForm(false);
       setForm({ yearBS: "", startDate: "", endDate: "" });
       fetchYears();
-    } catch (err: any) {
-      toast.error(err.message);
+    } catch (err) {
+      toast.error(getErrorMessage(err));
     }
   };
 
@@ -45,8 +45,8 @@ export default function AcademicYearsPage() {
       await api.put(`/academic-years/${id}`, { isActive: true });
       toast.success("Active year updated");
       fetchYears();
-    } catch (err: any) {
-      toast.error(err.message);
+    } catch (err) {
+      toast.error(getErrorMessage(err));
     }
   };
 
@@ -56,8 +56,8 @@ export default function AcademicYearsPage() {
       await api.delete(`/academic-years/${id}`);
       toast.success("Deleted");
       fetchYears();
-    } catch (err: any) {
-      toast.error(err.message);
+    } catch (err) {
+      toast.error(getErrorMessage(err));
     }
   };
 

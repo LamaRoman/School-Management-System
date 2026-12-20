@@ -1,13 +1,25 @@
-import { useState, useEffect } from "react";
-import { api } from "@/lib/api";
+import useSWR from "swr";
+import type { AcademicYear } from "@/hooks/useReferenceData";
 
-export function DiscountReport({ activeYear, onBack }: { activeYear: any; onBack: () => void }) {
-  const [data, setData] = useState<any>(null);
-  const [loading, setLoading] = useState(true);
+interface DiscountReportData {
+  discounts: {
+    id: string;
+    studentName: string;
+    className: string;
+    section: string;
+    category: string;
+    discountType: string;
+    discountPercent: number | null;
+    overrideAmount: number | null;
+    reason: string;
+  }[];
+  summary: { totalDiscounts: number };
+}
 
-  useEffect(() => {
-    api.get<any>(`/accountant-reports/discounts?academicYearId=${activeYear.id}`).then(setData).catch(() => {}).finally(() => setLoading(false));
-  }, []);
+export function DiscountReport({ activeYear, onBack }: { activeYear: AcademicYear; onBack: () => void }) {
+  const { data, isLoading: loading } = useSWR<DiscountReportData>(
+    `/accountant-reports/discounts?academicYearId=${activeYear.id}`
+  );
 
   if (loading) return <div className="card p-8 text-center text-gray-400 animate-pulse">Loading...</div>;
 
@@ -18,11 +30,11 @@ export function DiscountReport({ activeYear, onBack }: { activeYear: any; onBack
 
       <div className="card p-3 mb-4 text-center"><p className="text-2xl font-bold text-primary">{data?.summary?.totalDiscounts || 0}</p><p className="text-xs text-gray-500">Total Discounts Applied</p></div>
 
-      {data?.discounts?.length > 0 ? (
+      {data && data.discounts.length > 0 ? (
         <div className="card overflow-hidden">
           <table className="w-full text-xs">
             <thead><tr className="table-header"><th className="text-left px-3 py-2">Student</th><th className="text-left px-3 py-2">Class</th><th className="text-left px-3 py-2">Category</th><th className="text-center px-3 py-2">Type</th><th className="text-center px-3 py-2">Discount</th><th className="text-left px-3 py-2">Reason</th></tr></thead>
-            <tbody>{data.discounts.map((d: any) => (
+            <tbody>{data.discounts.map((d) => (
               <tr key={d.id} className="border-t border-gray-100">
                 <td className="px-3 py-2 font-medium text-primary">{d.studentName}</td>
                 <td className="px-3 py-2">{d.className} {d.section}</td>

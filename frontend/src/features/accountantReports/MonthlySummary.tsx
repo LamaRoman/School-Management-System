@@ -1,15 +1,27 @@
-import { useState, useEffect } from "react";
-import { api } from "@/lib/api";
+import useSWR from "swr";
+import type { AcademicYear } from "@/hooks/useReferenceData";
 import { formatFeeAmount } from "@/lib/feeAmounts";
 import { Printer } from "lucide-react";
 
-export function MonthlySummary({ activeYear, onBack }: { activeYear: any; onBack: () => void }) {
-  const [data, setData] = useState<any>(null);
-  const [loading, setLoading] = useState(true);
+interface MonthlyFeeTotals {
+  expected: number;
+  collected: number;
+  receiptCount: number;
+}
 
-  useEffect(() => {
-    api.get<any>(`/accountant-reports/monthly-summary?academicYearId=${activeYear.id}`).then(setData).catch(() => {}).finally(() => setLoading(false));
-  }, []);
+interface MonthlySummaryData {
+  months: (MonthlyFeeTotals & { month: string })[];
+  fixedFees: MonthlyFeeTotals;
+  byCategory: { name: string; amount: number }[];
+  totalCollected: number;
+  totalExpected: number;
+  studentCount: number;
+}
+
+export function MonthlySummary({ activeYear, onBack }: { activeYear: AcademicYear & { yearNp?: string }; onBack: () => void }) {
+  const { data, isLoading: loading } = useSWR<MonthlySummaryData>(
+    `/accountant-reports/monthly-summary?academicYearId=${activeYear.id}`
+  );
 
   const fixedFees = data?.fixedFees;
   const feeRows = [
@@ -32,13 +44,13 @@ export function MonthlySummary({ activeYear, onBack }: { activeYear: any; onBack
     <h1>Monthly Financial Summary</h1>
     <h2>Academic Year ${activeYear.yearNp || ""} · ${data.studentCount || 0} Active Students</h2>
     <table><thead><tr><th>Month</th><th class="text-right">Expected</th><th class="text-right">Collected</th><th class="text-right">Receipts</th><th class="text-right">Collection %</th></tr></thead>
-    <tbody>${feeRows.map((m: any) => {
+    <tbody>${feeRows.map((m) => {
       const expected = m.expected || 0;
       const pct = expected > 0 ? Math.round((m.collected / expected) * 100) : 0;
       return `<tr><td>${m.month}</td><td class="text-right">Rs ${formatFeeAmount(expected)}</td><td class="text-right">${m.collected > 0 ? `Rs ${formatFeeAmount(m.collected)}` : "—"}</td><td class="text-right">${m.receiptCount || "—"}</td><td class="text-right">${m.collected > 0 ? `${pct}%` : "—"}</td></tr>`;
     }).join("") || ""}</tbody>
     <tfoot><tr class="bold"><td>Total</td><td class="text-right">Rs ${formatFeeAmount(totalExpectedYear)}</td><td class="text-right">Rs ${formatFeeAmount(data.totalCollected ?? 0)}</td><td></td><td class="text-right">${totalExpectedYear > 0 ? Math.round(((data.totalCollected || 0) / totalExpectedYear) * 100) : 0}%</td></tr></tfoot></table>
-    ${data.byCategory?.length > 0 ? `<h3 style="font-size:13px;margin-bottom:8px">Collection by Category</h3><table><tbody>${data.byCategory.map((c: any) => `<tr><td>${c.name}</td><td class="text-right bold">Rs ${formatFeeAmount(c.amount)}</td></tr>`).join("")}</tbody></table>` : ""}
+    ${data.byCategory?.length > 0 ? `<h3 style="font-size:13px;margin-bottom:8px">Collection by Category</h3><table><tbody>${data.byCategory.map((c) => `<tr><td>${c.name}</td><td class="text-right bold">Rs ${formatFeeAmount(c.amount)}</td></tr>`).join("")}</tbody></table>` : ""}
     </body></html>`);
     win.document.close();
     win.onload = () => win.print();
@@ -64,7 +76,7 @@ export function MonthlySummary({ activeYear, onBack }: { activeYear: any; onBack
         <div className="card overflow-hidden mb-4">
           <table className="w-full text-sm">
             <thead><tr className="table-header"><th className="text-left px-4 py-2">Month</th><th className="text-right px-4 py-2">Expected</th><th className="text-right px-4 py-2">Collected</th><th className="text-right px-4 py-2">Receipts</th><th className="text-right px-4 py-2">%</th></tr></thead>
-            <tbody>{feeRows.map((m: any) => {
+            <tbody>{feeRows.map((m) => {
               const expected = m.expected || 0;
               const pct = expected > 0 ? Math.round((m.collected / expected) * 100) : 0;
               return (
@@ -85,10 +97,10 @@ export function MonthlySummary({ activeYear, onBack }: { activeYear: any; onBack
         </div>
       )}
 
-      {data?.byCategory?.length > 0 && (
+      {data && data.byCategory.length > 0 && (
         <div className="card p-4">
           <h3 className="text-sm font-semibold text-primary mb-2">Collection by Category</h3>
-          {data.byCategory.map((c: any) => (
+          {data.byCategory.map((c) => (
             <div key={c.name} className="flex justify-between py-1 border-b border-gray-100 text-sm">
               <span className="text-gray-600">{c.name}</span><span className="font-semibold">Rs {formatFeeAmount(c.amount)}</span>
             </div>

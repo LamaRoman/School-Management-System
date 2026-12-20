@@ -1,9 +1,9 @@
 "use client";
 import { BS_MONTH_NAMES, getCurrentBSMonthName } from "@/lib/bsDate";
-import { Suspense, useState, useEffect } from "react";
+import { Suspense, useState } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import useSWR from "swr";
-import { api } from "@/lib/api";
+import { api, getErrorMessage } from "@/lib/api";
 import toast from "react-hot-toast";
 import { Plus, Check, X, UserPlus, Trash2 } from "lucide-react";
 import { useConfirm } from "@/components/ui/ConfirmDialog";
@@ -118,7 +118,7 @@ function Admissions() {
       });
       toast.success("Admission approved");
       reloadAdmissions();
-    } catch (err: any) { toast.error(err.message); }
+    } catch (err) { toast.error(getErrorMessage(err)); }
   };
 
   const handleApproveAll = async () => {
@@ -138,7 +138,7 @@ function Admissions() {
       });
       toast.success("Admission rejected");
       reloadAdmissions();
-    } catch (err: any) { toast.error(err.message); }
+    } catch (err) { toast.error(getErrorMessage(err)); }
   };
 
   const handleStartEnroll = (admission: Admission) => {
@@ -162,7 +162,7 @@ function Admissions() {
       setEnrollingId(null);
       setEnrollSectionId("");
       reloadAdmissions();
-    } catch (err: any) { toast.error(err.message); }
+    } catch (err) { toast.error(getErrorMessage(err)); }
     finally { setSubmitting(false); }
   };
 
@@ -172,7 +172,7 @@ function Admissions() {
       await api.delete(`/admissions/${id}`);
       toast.success("Deleted");
       reloadAdmissions();
-    } catch (err: any) { toast.error(err.message); }
+    } catch (err) { toast.error(getErrorMessage(err)); }
   };
 
   const applicant = allAdmissions.find(a => a.id === enrollingId);
@@ -188,6 +188,11 @@ function Admissions() {
   // Pagination
   const PAGE_SIZE = 20;
   const [currentPage, setCurrentPage] = useState(1);
+  const [previousFilter, setPreviousFilter] = useState(filterStatus);
+  if (filterStatus !== previousFilter) {
+    setPreviousFilter(filterStatus);
+    setCurrentPage(1);
+  }
   const isEnrolledView = filterStatus === "ENROLLED";
 
   // Group enrolled by grade
@@ -205,9 +210,6 @@ function Admissions() {
   const paginatedAdmissions = isEnrolledView
     ? admissions
     : admissions.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE);
-
-  // Reset page when filter changes
-  useEffect(() => { setCurrentPage(1); }, [filterStatus]);
 
   if (loading || loadingAdmissions) return <div className="card p-8 text-center text-gray-400">Loading admissions…</div>;
   if (admissionsError && !admissionsData) return (

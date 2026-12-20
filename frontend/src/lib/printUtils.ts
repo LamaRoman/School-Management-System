@@ -50,7 +50,15 @@ const baseStyles = `
 
 // ─── School info + header settings fetchers (cached) ────────────────────────
 
-let cachedSchool: any = null;
+export interface SchoolInfo {
+  name: string;
+  nameNp: string | null;
+  address: string | null;
+  phone: string | null;
+  logo?: string | null;
+}
+
+let cachedSchool: SchoolInfo | null = null;
 let cachedHeaderSettings: HeaderSettings | null = null;
 
 interface HeaderSettings {
@@ -65,10 +73,10 @@ const DEFAULT_HEADER_SETTINGS: HeaderSettings = {
   showNepaliName: false,
 };
 
-export async function getSchoolInfo(): Promise<{ name: string; nameNp: string; address: string; phone: string; logo?: string | null }> {
+export async function getSchoolInfo(): Promise<SchoolInfo> {
   if (cachedSchool) return cachedSchool;
   try {
-    cachedSchool = await api.get<any>("/school");
+    cachedSchool = await api.get<SchoolInfo>("/school");
   } catch {
     cachedSchool = { name: "School", nameNp: "", address: "", phone: "", logo: null };
   }
@@ -90,7 +98,7 @@ export async function getHeaderSettings(): Promise<HeaderSettings> {
 
 const LOGO_SIZE_PX: Record<string, number> = { small: 36, medium: 56, large: 75 };
 
-function schoolHeaderHtml(school: any, settings: HeaderSettings = DEFAULT_HEADER_SETTINGS): string {
+function schoolHeaderHtml(school: SchoolInfo, settings: HeaderSettings = DEFAULT_HEADER_SETTINGS): string {
   const phoneLine = school.phone ? ` • ${school.phone}` : "";
   const nepaliLine = settings.showNepaliName && school.nameNp ? `<h2>${school.nameNp}</h2>` : "";
   const nameBlock = `<h1>${school.name || "School"}</h1>${nepaliLine}<p>${school.address || ""}${phoneLine}</p>`;
@@ -446,7 +454,7 @@ function certificateBody(d: CertificateData): string {
 
 export function buildCertificateHtml(
   d: CertificateData,
-  school: { name: string; nameNp: string; address: string; phone: string; logo?: string | null },
+  school: SchoolInfo,
 ): string {
   const phoneLine = school.phone ? ` &bull; ${certEsc(school.phone)}` : "";
   const logo = school.logo ? `<img class="c-logo" src="${school.logo}" alt="" />` : "";

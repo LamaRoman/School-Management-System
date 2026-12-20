@@ -2,13 +2,28 @@ import { useState } from "react";
 import { api } from "@/lib/api";
 import { formatFeeAmount } from "@/lib/feeAmounts";
 import { BS_MONTH_NAMES, getCurrentBSMonthName } from "@/lib/bsDate";
-import { useGrades } from "@/hooks/useReferenceData";
+import { useGrades, type AcademicYear } from "@/hooks/useReferenceData";
 
-export function DefaulterReport({ activeYear, onBack }: { activeYear: any; onBack: () => void }) {
+interface DefaulterReportData {
+  defaulters?: {
+    studentId: string;
+    studentName: string;
+    className: string;
+    section: string;
+    guardianPhone: string;
+    expectedUpTo: number;
+    totalPaid: number;
+    balance: number;
+    monthsPending: number;
+  }[];
+  summary: { totalStudents: number; totalDefaulters: number; totalDue: number };
+}
+
+export function DefaulterReport({ activeYear, onBack }: { activeYear: AcademicYear; onBack: () => void }) {
   const { grades } = useGrades();
   const [selectedGrade, setSelectedGrade] = useState("");
   const [currentMonth, setCurrentMonth] = useState(getCurrentBSMonthName());
-  const [data, setData] = useState<any>(null);
+  const [data, setData] = useState<DefaulterReportData | null>(null);
   const [loading, setLoading] = useState(false);
 
   const fetchData = async () => {
@@ -16,7 +31,7 @@ export function DefaulterReport({ activeYear, onBack }: { activeYear: any; onBac
     try {
       let url = `/accountant-reports/defaulters?academicYearId=${activeYear.id}&currentMonth=${currentMonth}`;
       if (selectedGrade) url += `&gradeId=${selectedGrade}`;
-      const result = await api.get<any>(url);
+      const result = await api.get<DefaulterReportData>(url);
       setData(result);
     } catch { setData(null); } finally { setLoading(false); }
   };
@@ -28,7 +43,7 @@ export function DefaulterReport({ activeYear, onBack }: { activeYear: any; onBac
 
       <div className="card p-4 mb-4">
         <div className="flex gap-3 items-end">
-          <div className="flex-1"><label className="label">Grade (optional)</label><select className="input" value={selectedGrade} onChange={(e) => setSelectedGrade(e.target.value)}><option value="">All Grades</option>{grades.map((g: any) => <option key={g.id} value={g.id}>{g.name}</option>)}</select></div>
+          <div className="flex-1"><label className="label">Grade (optional)</label><select className="input" value={selectedGrade} onChange={(e) => setSelectedGrade(e.target.value)}><option value="">All Grades</option>{grades.map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}</select></div>
           <div className="flex-1"><label className="label">Up To Month</label><select className="input" value={currentMonth} onChange={(e) => setCurrentMonth(e.target.value)}>{BS_MONTH_NAMES.map((m) => <option key={m} value={m}>{m}</option>)}</select></div>
           <button onClick={fetchData} className="btn-primary text-sm">Generate</button>
         </div>
@@ -44,11 +59,11 @@ export function DefaulterReport({ activeYear, onBack }: { activeYear: any; onBac
             <div className="card p-3 flex-1 text-center"><p className="text-2xl font-bold text-primary">{data.summary?.totalStudents}</p><p className="text-xs text-gray-500">Total Students</p></div>
           </div>
 
-          {data.defaulters?.length > 0 ? (
+          {data.defaulters && data.defaulters.length > 0 ? (
             <div className="card overflow-hidden">
               <table className="w-full text-xs">
                 <thead><tr className="table-header"><th className="text-left px-3 py-2">Student</th><th className="text-left px-3 py-2">Class</th><th className="text-left px-3 py-2">Phone</th><th className="text-right px-3 py-2">Expected</th><th className="text-right px-3 py-2">Paid</th><th className="text-right px-3 py-2">Balance</th><th className="text-center px-3 py-2">Months</th></tr></thead>
-                <tbody>{data.defaulters.map((d: any) => (
+                <tbody>{data.defaulters.map((d) => (
                   <tr key={d.studentId} className="border-t border-gray-100">
                     <td className="px-3 py-2 font-medium text-primary">{d.studentName}</td>
                     <td className="px-3 py-2">{d.className} {d.section}</td>

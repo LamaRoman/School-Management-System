@@ -1,22 +1,12 @@
 "use client";
 import { useState } from "react";
 import useSWR from "swr";
-import { api } from "@/lib/api";
+import { api, getErrorMessage } from "@/lib/api";
 import { formatGradeSection } from "@/lib/bsDate";
 import toast from "react-hot-toast";
 import { Plus, Trash2, Edit2, X, Save } from "lucide-react";
 import { useConfirm } from "@/components/ui/ConfirmDialog";
 import { useMyAssignments } from "@/hooks/useReferenceData";
-
-interface Assignment {
-  sectionId: string;
-  sectionName: string;
-  gradeId: string;
-  gradeName: string;
-  academicYearId: string;
-  subjectId: string;
-  subjectName: string;
-}
 
 interface Homework {
   id: string;
@@ -30,8 +20,7 @@ interface Homework {
 
 export default function TeacherHomeworkPage() {
   const confirm = useConfirm();
-  const { subjectAssignments, loading: loadingAssignments } = useMyAssignments();
-  const assignments = subjectAssignments as Assignment[];
+  const { subjectAssignments: assignments, loading: loadingAssignments } = useMyAssignments();
   const { data: homeworkData, isLoading: loadingHomework, mutate: fetchHomework } = useSWR<Homework[]>("/homework");
   const homework = homeworkData ?? [];
   const loading = loadingAssignments || loadingHomework;
@@ -90,8 +79,8 @@ export default function TeacherHomeworkPage() {
       }
       resetForm();
       await fetchHomework();
-    } catch (err: any) {
-      toast.error(err.message);
+    } catch (err) {
+      toast.error(getErrorMessage(err));
     }
   };
 
@@ -115,7 +104,7 @@ export default function TeacherHomeworkPage() {
       await api.delete(`/homework/${id}`);
       toast.success("Homework removed");
       await fetchHomework();
-    } catch (err: any) { toast.error(err.message); }
+    } catch (err) { toast.error(getErrorMessage(err)); }
   };
 
   if (loading) return <div className="card p-8 text-center text-gray-400">Loading...</div>;

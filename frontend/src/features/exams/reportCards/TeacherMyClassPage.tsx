@@ -36,7 +36,7 @@ export default function TeacherMyClassPage() {
   useEffect(() => {
     (async () => {
       try {
-        const data = await api.get<any>("/teacher-assignments/my");
+        const data = await api.get<{ classTeacherSections?: ClassTeacherSection[] }>("/teacher-assignments/my");
         setSections(data.classTeacherSections || []);
       } catch (err) { console.error(err); } finally { setLoading(false); }
     })();

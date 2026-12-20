@@ -3,94 +3,82 @@ import { useState, useEffect } from "react";
 import useSWR from "swr";
 import { useAuth } from "@/hooks/useAuth";
 import { useMyAssignments } from "@/hooks/useReferenceData";
-import { api } from "@/lib/api";
+import { api, getErrorMessage } from "@/lib/api";
 import { formatGradeSection } from "@/lib/bsDate";
 import toast from "react-hot-toast";
 import { Save } from "lucide-react";
 
-interface SubjectAssignment {
-  assignmentId: string;
-  sectionId: string;
-  sectionName: string;
-  gradeId: string;
-  gradeName: string;
-  academicYearId: string;
-  subjectId: string;
-  subjectName: string;
-  fullTheoryMarks: number;
-  fullPracticalMarks: number;
-  isTemporary: boolean;
-}
-
 interface Student { id: string; name: string; rollNo?: number }
 interface ExamType { id: string; name: string }
+const EMPTY_MARKS: Record<string, MarkEntry> = {};
+
 interface MarkEntry { studentId: string; theoryMarks: number | null; practicalMarks: number | null; isAbsent: boolean }
 
 export default function MarksEntryPage() {
   const { loading: authLoading } = useAuth();
-  const { subjectAssignments, loading } = useMyAssignments();
-  const myAssignments = subjectAssignments as SubjectAssignment[];
+  const { subjectAssignments: myAssignments, loading } = useMyAssignments();
   const { data: examTypesData } = useSWR<ExamType[]>(
     myAssignments.length ? `/exam-types?academicYearId=${myAssignments[0].academicYearId}` : null
   );
   const examTypes = examTypesData ?? [];
-  const [students, setStudents] = useState<Student[]>([]);
 
   const [selectedAssignment, setSelectedAssignment] = useState("");
   const [selectedExam, setSelectedExam] = useState("");
 
-  const [marks, setMarks] = useState<Record<string, MarkEntry>>({});
   // Save is only allowed once the existing marks for the selected class + exam have
   // loaded. If that load failed silently the form would look empty, and saving would
   // overwrite real marks with blanks (or write the previous exam's marks to this one).
-  const [marksStatus, setMarksStatus] = useState<"idle" | "loading" | "ready" | "error">("idle");
+  const [loadedStatus, setLoadedStatus] = useState<"loading" | "ready" | "error">("loading");
+  const [marks, setMarks] = useState(EMPTY_MARKS);
   const [marksReload, setMarksReload] = useState(0);
   const [saving, setSaving] = useState(false);
 
   const currentAssignment = myAssignments.find((a) => a.assignmentId === selectedAssignment);
 
-  useEffect(() => {
-    if (currentAssignment) {
-      // Pass the subject so an OPTIONAL subject lists only the students enrolled in it.
-      // Saving a mark for a student who does not take it is rejected by the server, and
-      // would be ignored by every results calculation anyway.
-      api.get<Student[]>(`/students?sectionId=${currentAssignment.sectionId}&subjectId=${currentAssignment.subjectId}`)
-        .then(setStudents).catch(() => setStudents([]));
-    } else {
-      setStudents([]);
-    }
-  }, [selectedAssignment]);
+  // Optional subjects must only list students enrolled in that subject.
+  const { data: studentData, isLoading: loadingStudents } = useSWR<Student[]>(currentAssignment
+    ? `/students?sectionId=${currentAssignment.sectionId}&subjectId=${currentAssignment.subjectId}`
+    : null);
+  const students = studentData ?? [];
+  const marksPath = currentAssignment && selectedExam && studentData?.length
+    ? `/marks?sectionId=${currentAssignment.sectionId}&subjectId=${currentAssignment.subjectId}&examTypeId=${selectedExam}`
+    : null;
 
-  // Load existing marks
+  const [previousRequest, setPreviousRequest] = useState({ marksPath, studentData, marksReload });
+  if (marksPath !== previousRequest.marksPath || studentData !== previousRequest.studentData || marksReload !== previousRequest.marksReload) {
+    setPreviousRequest({ marksPath, studentData, marksReload });
+    setMarks(EMPTY_MARKS);
+    setLoadedStatus("loading");
+  }
+  const marksStatus = marksPath ? loadedStatus : "idle";
+
   useEffect(() => {
-    if (!currentAssignment || !selectedExam || students.length === 0) {
-      setMarksStatus("idle");
-      return;
-    }
-    let ignore = false; // a newer selection supersedes this response
-    setMarks({});
-    setMarksStatus("loading");
-    api.get<any[]>(`/marks?sectionId=${currentAssignment.sectionId}&subjectId=${currentAssignment.subjectId}&examTypeId=${selectedExam}`)
+    if (!marksPath || !studentData) return;
+    let ignore = false;
+    api.get<(Omit<MarkEntry, "studentId"> & { student: { id: string } })[]>(marksPath)
       .then((existing) => {
         if (ignore) return;
-        const map: Record<string, MarkEntry> = {};
-        students.forEach((s) => {
-          const found = existing.find((m) => m.student.id === s.id);
-          map[s.id] = found
-            ? { studentId: s.id, theoryMarks: found.theoryMarks, practicalMarks: found.practicalMarks, isAbsent: found.isAbsent }
-            : { studentId: s.id, theoryMarks: null, practicalMarks: null, isAbsent: false };
-        });
-        setMarks(map);
-        setMarksStatus("ready");
+        const existingByStudent = new Map(existing.map((mark) => [mark.student.id, mark]));
+        const entries: Record<string, MarkEntry> = {};
+        for (const student of studentData) {
+          const mark = existingByStudent.get(student.id);
+          entries[student.id] = {
+            studentId: student.id,
+            theoryMarks: mark?.theoryMarks ?? null,
+            practicalMarks: mark?.practicalMarks ?? null,
+            isAbsent: mark?.isAbsent ?? false,
+          };
+        }
+        setMarks(entries);
+        setLoadedStatus("ready");
       })
-      .catch(() => { if (!ignore) setMarksStatus("error"); });
+      .catch(() => { if (!ignore) setLoadedStatus("error"); });
     return () => { ignore = true; };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedAssignment, selectedExam, students, marksReload]);
+  }, [marksPath, studentData, marksReload]);
 
   const hasPractical = currentAssignment ? currentAssignment.fullPracticalMarks > 0 : false;
 
-  const updateMark = (studentId: string, field: keyof MarkEntry, value: any) => {
+  const updateMark = <K extends Exclude<keyof MarkEntry, "studentId">>(studentId: string, field: K, value: MarkEntry[K]) => {
     setMarks((prev) => ({
       ...prev,
       [studentId]: { ...prev[studentId], [field]: value },
@@ -134,8 +122,8 @@ export default function MarksEntryPage() {
         marks: marksArray,
       });
       toast.success("Marks saved successfully");
-    } catch (err: any) {
-      toast.error(err.message);
+    } catch (err) {
+      toast.error(getErrorMessage(err));
     } finally { setSaving(false); }
   };
 
@@ -163,7 +151,7 @@ export default function MarksEntryPage() {
   }
 
   // Group assignments by grade for display
-  const groupedByGrade = myAssignments.reduce<Record<string, SubjectAssignment[]>>((acc, a) => {
+  const groupedByGrade = myAssignments.reduce<Record<string, typeof myAssignments>>((acc, a) => {
     const key = formatGradeSection(a.gradeName, a.sectionName);
     if (!acc[key]) acc[key] = [];
     acc[key].push(a);
@@ -341,7 +329,7 @@ export default function MarksEntryPage() {
       )}
 
       {allSelected && students.length === 0 && (
-        <div className="card p-8 text-center text-gray-400">No students in this section</div>
+        <div className="card p-8 text-center text-gray-400">{loadingStudents ? "Loading students…" : "No students in this section"}</div>
       )}
     </div>
   );

@@ -1,10 +1,10 @@
 "use client";
 import { useState } from "react";
-import { api } from "@/lib/api";
+import { api, getErrorMessage } from "@/lib/api";
 import toast from "react-hot-toast";
 import { Plus, Trash2 } from "lucide-react";
 import { useConfirm } from "@/components/ui/ConfirmDialog";
-import { useExamTypes } from "@/hooks/useReferenceData";
+import { useExamTypes, type ExamType } from "@/hooks/useReferenceData";
 
 export default function ExamTypesPage() {
   const confirm = useConfirm();
@@ -22,20 +22,20 @@ export default function ExamTypesPage() {
       setShowForm(false);
       setForm({ name: "", isFinal: false, displayOrder: examTypes.length + 1, paperSize: "A5" });
       fetchData();
-    } catch (err: any) { toast.error(err.message); }
+    } catch (err) { toast.error(getErrorMessage(err)); }
   };
 
-  const updateField = async (id: string, field: string, value: any) => {
+  const updateField = async <K extends "paperSize" | "isFinal">(id: string, field: K, value: ExamType[K]) => {
     try {
       await api.put(`/exam-types/${id}`, { [field]: value });
       toast.success("Updated");
       fetchData();
-    } catch (err: any) { toast.error(err.message); }
+    } catch (err) { toast.error(getErrorMessage(err)); }
   };
 
   const handleDelete = async (id: string) => {
     if (!await confirm({ title: "Delete exam type", message: "This exam type and all associated marks will be removed.", confirmLabel: "Delete", variant: "danger" })) return;
-    try { await api.delete(`/exam-types/${id}`); toast.success("Deleted"); fetchData(); } catch (err: any) { toast.error(err.message); }
+    try { await api.delete(`/exam-types/${id}`); toast.success("Deleted"); fetchData(); } catch (err) { toast.error(getErrorMessage(err)); }
   };
 
   const seedDefaults = async () => {
@@ -49,7 +49,7 @@ export default function ExamTypesPage() {
       for (const d of defaults) await api.post("/exam-types", { ...d, academicYearId: activeYear.id });
       toast.success("Default exam types created");
       fetchData();
-    } catch (err: any) { toast.error(err.message); }
+    } catch (err) { toast.error(getErrorMessage(err)); }
   };
 
   return (

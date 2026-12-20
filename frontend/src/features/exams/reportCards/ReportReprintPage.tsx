@@ -1,7 +1,7 @@
 "use client";
 import { useState, useEffect } from "react";
 import useSWR from "swr";
-import { api } from "@/lib/api";
+import { api, getErrorMessage } from "@/lib/api";
 import { useReportPrinting } from "./useReportPrinting";
 import toast from "react-hot-toast";
 import { History, Printer, Download, ChevronLeft } from "lucide-react";
@@ -41,8 +41,8 @@ export default function ReportReprintPage() {
       try {
         const y = await api.get<AcademicYear[]>("/academic-years");
         setYears(y);
-      } catch (err: any) {
-        toast.error(err.message);
+      } catch (err) {
+        toast.error(getErrorMessage(err));
       } finally {
         setLoadingYears(false);
       }
@@ -65,8 +65,8 @@ export default function ReportReprintPage() {
       ]);
       setGrades(g);
       setExamTypes(et.sort((a, b) => a.displayOrder - b.displayOrder));
-    } catch (err: any) {
-      toast.error(err.message);
+    } catch (err) {
+      toast.error(getErrorMessage(err));
     } finally {
       setLoadingGrades(false);
     }
@@ -91,8 +91,8 @@ export default function ReportReprintPage() {
           ? `/pdf/final/${selectedStudent.id}/${selectedYear}?mode=${pdfMode}`
           : `/pdf/term/${selectedStudent.id}/${reportChoice.examTypeId}?mode=${pdfMode}`;
       await printReport(path, action);
-    } catch (err: any) {
-      toast.error(err.message || "Could not generate the PDF");
+    } catch (err) {
+      toast.error(getErrorMessage(err, "Could not generate the PDF"));
     } finally {
       setDownloading(false);
     }

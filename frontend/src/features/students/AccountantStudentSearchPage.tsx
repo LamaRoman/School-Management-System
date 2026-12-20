@@ -145,7 +145,7 @@ export default function AccountantStudentSearchPage() {
           <div className="flex-1">
             <select className="input" value={selectedSection} onChange={(e) => handleSectionChange(e.target.value)}>
               <option value="">Select Section</option>
-              {sections.map((s: any) => <option key={s.id} value={s.id}>Section {s.name}</option>)}
+              {sections.map((s) => <option key={s.id} value={s.id}>Section {s.name}</option>)}
             </select>
           </div>
         </div>

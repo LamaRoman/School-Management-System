@@ -1,11 +1,13 @@
 "use client";
 import { useState } from "react";
 import useSWR from "swr";
-import { api } from "@/lib/api";
+import { api, getErrorMessage } from "@/lib/api";
 import toast from "react-hot-toast";
 import { Plus, Trash2, Printer, Copy, Save } from "lucide-react";
 import BSDatePicker from "@/components/ui/BSDatePicker";
 import { useGrades, useExamTypes } from "@/hooks/useReferenceData";
+
+import type { SchoolInfo } from "@/lib/printUtils";
 
 interface Subject { id: string; name: string; nameNp?: string }
 interface RoutineEntry {
@@ -23,7 +25,7 @@ const dayNames = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Frida
 export default function ExamRoutinePage() {
   const { grades, loading: loadingGrades } = useGrades();
   const { examTypes, loading: loadingExamTypes } = useExamTypes();
-  const { data: school } = useSWR<any>("/school");
+  const { data: school } = useSWR<SchoolInfo>("/school");
   const loading = loadingGrades || loadingExamTypes;
   const [subjects, setSubjects] = useState<Subject[]>([]);
   const [selectedGrade, setSelectedGrade] = useState("");
@@ -54,7 +56,10 @@ export default function ExamRoutinePage() {
 
   const fetchRoutine = async (examTypeId: string, gradeId: string) => {
     try {
-      const data = await api.get<any[]>(`/exam-routine?examTypeId=${examTypeId}&gradeId=${gradeId}`);
+      const data = await api.get<{
+        id: string; subject: Subject; examDate: string; dayName: string | null;
+        startTime: string | null; endTime: string | null;
+      }[]>(`/exam-routine?examTypeId=${examTypeId}&gradeId=${gradeId}`);
       if (data.length > 0) {
         setEntries(data.map((r) => ({
           id: r.id,
@@ -124,15 +129,15 @@ export default function ExamRoutinePage() {
       });
       toast.success("Exam routine saved");
       await fetchRoutine(selectedExam, selectedGrade);
-    } catch (err: any) {
-      toast.error(err.message);
+    } catch (err) {
+      toast.error(getErrorMessage(err));
     } finally { setSaving(false); }
   };
 
   const handleCopy = async () => {
     if (!selectedExam || !selectedGrade || !copyTargetGrade) return;
     try {
-      const result = await api.post<any>("/exam-routine/copy", {
+      const result = await api.post<{ message: string }>("/exam-routine/copy", {
         examTypeId: selectedExam,
         sourceGradeId: selectedGrade,
         targetGradeId: copyTargetGrade,
@@ -140,8 +145,8 @@ export default function ExamRoutinePage() {
       toast.success(result.message);
       setShowCopy(false);
       setCopyTargetGrade("");
-    } catch (err: any) {
-      toast.error(err.message);
+    } catch (err) {
+      toast.error(getErrorMessage(err));
     }
   };
 

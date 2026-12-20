@@ -1,7 +1,8 @@
 "use client";
+import Image from "next/image";
 import { useState, useEffect } from "react";
 import Link from "next/link";
-import { api } from "@/lib/api";
+import { api, getErrorMessage } from "@/lib/api";
 import toast from "react-hot-toast";
 import { Save, Settings, Upload, Trash2 } from "lucide-react";
 
@@ -53,7 +54,7 @@ export default function ReportCardSettingsPage() {
   const [saving, setSaving] = useState(false);
   const [hasChanges, setHasChanges] = useState(false);
   const [originalSettings, setOriginalSettings] = useState<SettingsData | null>(null);
-  const [school, setSchool] = useState<any>(null);
+  const [logo, setLogo] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
   const [removing, setRemoving] = useState(false);
 
@@ -62,11 +63,11 @@ export default function ReportCardSettingsPage() {
       try {
         const [data, schoolData] = await Promise.all([
           api.get<SettingsData>("/report-card-settings"),
-          api.get<any>("/school"),
+          api.get<{ logo: string | null }>("/school"),
         ]);
         setSettings(data);
         setOriginalSettings(data);
-        setSchool(schoolData);
+        setLogo(schoolData.logo);
       } catch {
         toast.error("Failed to load settings");
       } finally {
@@ -91,8 +92,8 @@ export default function ReportCardSettingsPage() {
       setOriginalSettings(saved);
       setHasChanges(false);
       toast.success("Report card settings saved");
-    } catch (err: any) {
-      toast.error(err.message || "Failed to save");
+    } catch (err) {
+      toast.error(getErrorMessage(err, "Failed to save"));
     } finally {
       setSaving(false);
     }
@@ -121,11 +122,11 @@ export default function ReportCardSettingsPage() {
         body: formData,
       });
       if (!res.ok) throw new Error("Upload failed");
-      const json = await res.json();
-      setSchool((prev: any) => ({ ...prev, logo: json.data.logo }));
+      const json: { data: { logo: string } } = await res.json();
+      setLogo(json.data.logo);
       toast.success("Logo uploaded");
-    } catch (err: any) {
-      toast.error(err.message || "Upload failed");
+    } catch (err) {
+      toast.error(getErrorMessage(err, "Upload failed"));
     } finally {
       setUploading(false);
       e.target.value = "";
@@ -141,10 +142,10 @@ export default function ReportCardSettingsPage() {
         credentials: "include",
       });
       if (!res.ok) throw new Error("Failed to remove logo");
-      setSchool((prev: any) => ({ ...prev, logo: null }));
+      setLogo(null);
       toast.success("Logo removed");
-    } catch (err: any) {
-      toast.error(err.message || "Failed to remove logo");
+    } catch (err) {
+      toast.error(getErrorMessage(err, "Failed to remove logo"));
     } finally {
       setRemoving(false);
     }
@@ -211,17 +212,17 @@ export default function ReportCardSettingsPage() {
           </div>
           <p className="text-xs text-gray-500 mb-4">Upload your school logo to display on report cards. Recommended: square image, PNG or JPG, under 2MB.</p>
           <div className="flex items-center gap-4">
-            {school?.logo ? (
-              <img src={school.logo} alt="School logo" className="w-16 h-16 object-contain rounded-lg border border-gray-200 bg-white p-1" />
+            {logo ? (
+              <Image unoptimized width={64} height={64} src={logo} alt="School logo" className="w-16 h-16 object-contain rounded-lg border border-gray-200 bg-white p-1" />
             ) : (
               <div className="w-16 h-16 rounded-lg border-2 border-dashed border-gray-300 flex items-center justify-center text-gray-400 text-xs">No logo</div>
             )}
             <div>
               <label className="btn-outline text-xs cursor-pointer inline-flex items-center gap-1">
-                <Upload size={14} /> {uploading ? "Uploading..." : school?.logo ? "Change Logo" : "Upload Logo"}
+                <Upload size={14} /> {uploading ? "Uploading..." : logo ? "Change Logo" : "Upload Logo"}
                 <input type="file" accept="image/*" onChange={handleLogoUpload} disabled={uploading} className="hidden" />
               </label>
-              {school?.logo && (
+              {logo && (
                 <>
                   <button onClick={handleRemoveLogo} disabled={removing} className="btn-outline text-xs text-red-500 border-red-200 hover:bg-red-50 ml-2 inline-flex items-center gap-1">
                     <Trash2 size={14} /> {removing ? "Removing..." : "Remove Logo"}

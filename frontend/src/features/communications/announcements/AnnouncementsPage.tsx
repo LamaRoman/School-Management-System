@@ -1,6 +1,7 @@
 "use client";
-import { useEffect, useState } from "react";
-import { api } from "@/lib/api";
+import { useState } from "react";
+import useSWR from "swr";
+import { api, getErrorMessage } from "@/lib/api";
 import toast from "react-hot-toast";
 import { Upload, Bell } from "lucide-react";
 import { useConfirm } from "@/components/ui/ConfirmDialog";
@@ -15,25 +16,12 @@ interface Announcement {
 
 export default function AnnouncementsPage() {
   const confirm = useConfirm();
-  const [announcements, setAnnouncements] = useState<Announcement[]>([]);
-  const [loading, setLoading] = useState(true);
+  const { data, isLoading: loading, mutate: reload } = useSWR<Announcement[]>("/announcements", {
+    onError: (error) => toast.error(getErrorMessage(error)),
+  });
+  const announcements = data ?? [];
   const [uploading, setUploading] = useState(false);
   const [file, setFile] = useState<File | null>(null);
-
-  const fetchAnnouncements = async () => {
-    try {
-      const data = await api.get<Announcement[]>("/announcements");
-      setAnnouncements(data);
-    } catch (err: any) {
-      toast.error(err.message);
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  useEffect(() => {
-    fetchAnnouncements();
-  }, []);
 
   const active = announcements.find((a) => a.isActive);
 
@@ -55,9 +43,9 @@ export default function AnnouncementsPage() {
       setFile(null);
       const input = document.getElementById("announcement-input") as HTMLInputElement | null;
       if (input) input.value = "";
-      fetchAnnouncements();
-    } catch (err: any) {
-      toast.error(err.message || "Upload failed");
+      void reload();
+    } catch (err) {
+      toast.error(getErrorMessage(err, "Upload failed"));
     } finally {
       setUploading(false);
     }
@@ -77,9 +65,9 @@ export default function AnnouncementsPage() {
     try {
       await api.patch(`/announcements/${active.id}`, { isActive: false });
       toast.success("Announcement taken down");
-      fetchAnnouncements();
-    } catch (err: any) {
-      toast.error(err.message);
+      void reload();
+    } catch (err) {
+      toast.error(getErrorMessage(err));
     }
   };
 

@@ -1,6 +1,6 @@
 "use client";
 import { createContext, useContext, useState, useEffect, ReactNode } from "react";
-import { api } from "@/lib/api";
+import { api, reloadToLogin } from "@/lib/api";
 
 interface User {
   id: string;
@@ -19,31 +19,36 @@ interface AuthContextType {
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
+async function fetchCurrentUser() {
+  try {
+    return await api.get<User>("/auth/me");
+  } catch {
+    return null;
+  }
+}
+
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [loading, setLoading] = useState(true);
-
-  const fetchMe = async () => {
-    try {
-      const fullUser = await api.get<User>("/auth/me");
-      setUser(fullUser);
-    } catch {
-      setUser(null);
-    }
-  };
 
   useEffect(() => {
     // No token to check — the HttpOnly cookie is invisible to JS.
     // Just call /auth/me; if the cookie is valid the server responds with
     // the user, otherwise it returns 401 and we stay logged out.
-    fetchMe().finally(() => setLoading(false));
+    let ignore = false;
+    fetchCurrentUser().then((currentUser) => {
+      if (ignore) return;
+      setUser(currentUser);
+      setLoading(false);
+    });
+    return () => { ignore = true; };
   }, []);
 
   const login = async (email: string, password: string) => {
     // Server sets the HttpOnly cookie via Set-Cookie header.
     // We ignore the token in the response body (it's there for mobile apps).
     await api.post<{ token: string; user: User }>("/auth/login", { email, password });
-    await fetchMe();
+    setUser(await fetchCurrentUser());
   };
 
   const logout = async () => {
@@ -53,7 +58,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       // Server logout failed — continue with local cleanup
     }
     setUser(null);
-    window.location.href = "/login";
+    reloadToLogin();
   };
 
   return (

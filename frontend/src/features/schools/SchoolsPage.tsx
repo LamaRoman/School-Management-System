@@ -1,6 +1,6 @@
 "use client";
 import { Suspense, useState } from "react";
-import { api } from "@/lib/api";
+import { api, getErrorMessage } from "@/lib/api";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import useSWR from "swr";
@@ -49,8 +49,8 @@ function SchoolsList() {
       setForm({ name: "", nameNp: "", code: "", address: "", phone: "", email: "", estdYear: "", motto: "", adminEmail: "", adminPassword: "" });
       setShowCreate(false);
       void fetchSchools();
-    } catch (err: any) {
-      setError(err.message || "Failed to create school");
+    } catch (err) {
+      setError(getErrorMessage(err, "Failed to create school"));
     } finally {
       setCreating(false);
     }

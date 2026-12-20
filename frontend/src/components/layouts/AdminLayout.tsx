@@ -5,6 +5,7 @@ import { useRouter, usePathname } from "next/navigation";
 import Link from "next/link";
 import { useAuth } from "@/hooks/useAuth";
 import {
+  type LucideIcon,
   CalendarDays,
   Calendar,
   Layers,
@@ -31,7 +32,7 @@ import {
   X,
 } from "lucide-react";
 
-interface NavItem { href: string; label: string; icon: any }
+interface NavItem { href: string; label: string; icon: LucideIcon }
 interface NavGroup { label: string; items: NavItem[]; collapsible?: boolean }
 
 const navGroups: NavGroup[] = [
@@ -111,12 +112,14 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
     group.collapsible && group.items.some(item => matchesPage(pathname, item.href)),
   )?.label;
 
-  useEffect(() => {
+  const [previousPathname, setPreviousPathname] = useState<string | null>(null);
+  if (pathname !== previousPathname) {
+    setPreviousPathname(pathname);
     setNavOpen(false);
-    if (activeGroup) {
-      setExpandedGroups(groups => groups[activeGroup] ? groups : { ...groups, [activeGroup]: true });
+    if (activeGroup && !expandedGroups[activeGroup]) {
+      setExpandedGroups({ ...expandedGroups, [activeGroup]: true });
     }
-  }, [pathname, activeGroup]);
+  }
 
   useEffect(() => {
     if (!loading && !user) router.replace("/login");
