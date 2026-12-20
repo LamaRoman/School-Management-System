@@ -1,7 +1,7 @@
 "use client";
 import { useState } from "react";
 import useSWR from "swr";
-import { api } from "@/lib/api";
+import { api, getErrorMessage } from "@/lib/api";
 import { useMyAssignments, type ClassTeacherSection } from "@/hooks/useReferenceData";
 import { formatGradeSection } from "@/lib/bsDate";
 import toast from "react-hot-toast";
@@ -86,8 +86,8 @@ export default function TeacherStudentsPage() {
       toast.success("Student updated");
       setEditingId(null);
       await fetchStudents();
-    } catch (err: any) {
-      toast.error(err.message);
+    } catch (err) {
+      toast.error(getErrorMessage(err));
     } finally { setSaving(false); }
   };
 
@@ -131,8 +131,8 @@ export default function TeacherStudentsPage() {
       toast.success("Roll numbers assigned");
       setShowRolls(false);
       await fetchStudents();
-    } catch (err: any) {
-      toast.error(err.message);
+    } catch (err) {
+      toast.error(getErrorMessage(err));
     } finally { setSaving(false); }
   };
 

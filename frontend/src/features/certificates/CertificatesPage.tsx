@@ -3,6 +3,7 @@ import { useState, useEffect, useMemo, useRef } from "react";
 import toast from "react-hot-toast";
 import { Printer, Plus, X, Award } from "lucide-react";
 import BSDatePicker from "@/components/ui/BSDatePicker";
+import { getErrorMessage } from "@/lib/api";
 import { CERTIFICATE_DESIGNS, type CertificateData } from "@/lib/certificateDesigns";
 // printUtils.ts is ~500 lines of HTML template builders. This page needs
 // buildCertificateHtml continuously for the live preview (not just on
@@ -11,8 +12,6 @@ import { CERTIFICATE_DESIGNS, type CertificateData } from "@/lib/certificateDesi
 // other print pages. CERTIFICATE_DESIGNS above is the exception: the design
 // picker renders at mount, so its (tiny) metadata module stays static.
 import type * as PrintUtils from "@/lib/printUtils";
-
-type SchoolInfo = { name: string; nameNp: string; address: string; phone: string; logo?: string | null };
 
 // A4 landscape at 96dpi ≈ 1123 × 794 px — the preview scales this to fit.
 const CERT_W = 1123;
@@ -29,7 +28,7 @@ export default function CertificatesPage() {
   });
   const [signatures, setSignatures] = useState<string[]>(["Class Teacher", "Principal"]);
   const [design, setDesign] = useState("classic");
-  const [school, setSchool] = useState<SchoolInfo | null>(null);
+  const [school, setSchool] = useState<PrintUtils.SchoolInfo | null>(null);
   const [printMod, setPrintMod] = useState<typeof PrintUtils | null>(null);
 
   useEffect(() => {
@@ -82,8 +81,8 @@ export default function CertificatesPage() {
     try {
       const mod = printMod ?? (await import("@/lib/printUtils"));
       await mod.printCertificate(certData);
-    } catch (err: any) {
-      toast.error(err?.message || "Could not open print window");
+    } catch (err) {
+      toast.error(getErrorMessage(err, "Could not open print window"));
     }
   };
 

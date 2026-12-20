@@ -1,6 +1,7 @@
 "use client";
 import { useState, useEffect } from "react";
-import { api } from "@/lib/api";
+import useSWR from "swr";
+import { api, getErrorMessage } from "@/lib/api";
 import toast from "react-hot-toast";
 import { Plus, Edit2, X, KeyRound, UserCheck, UserX, ShieldOff, Shield, Eye, EyeOff, Trash2 } from "lucide-react";
 import { useConfirm } from "@/components/ui/ConfirmDialog";
@@ -88,8 +89,6 @@ export default function StaffPage() {
 
 function TeachersTab() {
   const confirm = useConfirm();
-  const [teachers, setTeachers] = useState<Teacher[]>([]);
-  const [loading, setLoading] = useState(true);
   const [showForm, setShowForm] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [showInactive, setShowInactive] = useState(false);
@@ -97,14 +96,11 @@ function TeachersTab() {
   const [newPassword, setNewPassword] = useState("");
   const [form, setForm] = useState({ name: "", nameNp: "", phone: "", email: "", password: "" });
 
-  const fetchTeachers = async () => {
-    try {
-      const url = showInactive ? "/teachers/all" : "/teachers";
-      setTeachers(await api.get<Teacher[]>(url));
-    } catch (err) { console.error(err); } finally { setLoading(false); }
-  };
-
-  useEffect(() => { fetchTeachers(); }, [showInactive]);
+  const { data, isLoading: loading, mutate: fetchTeachers } = useSWR<Teacher[]>(
+    showInactive ? "/teachers/all" : "/teachers",
+    { onError: (error) => console.error(error) }
+  );
+  const teachers = data ?? [];
 
   const resetForm = () => { setForm({ name: "", nameNp: "", phone: "", email: "", password: "" }); setShowForm(false); setEditingId(null); };
 
@@ -114,7 +110,7 @@ function TeachersTab() {
       await api.post("/teachers", { name: form.name.trim(), nameNp: form.nameNp.trim() || undefined, phone: form.phone.trim() || undefined, email: form.email.trim(), password: form.password });
       toast.success("Teacher added with login account");
       resetForm(); fetchTeachers();
-    } catch (e: any) { toast.error(e.message); }
+    } catch (e) { toast.error(getErrorMessage(e)); }
   };
 
   const handleStartEdit = (t: Teacher) => {
@@ -128,16 +124,16 @@ function TeachersTab() {
     try {
       await api.put(`/teachers/${editingId}`, { name: form.name.trim(), nameNp: form.nameNp.trim() || null, phone: form.phone.trim() || null, email: form.email.trim() || undefined });
       toast.success("Updated"); resetForm(); fetchTeachers();
-    } catch (e: any) { toast.error(e.message); }
+    } catch (e) { toast.error(getErrorMessage(e)); }
   };
 
   const handleDeactivate = async (id: string, name: string) => {
     if (!await confirm({ title: "Deactivate teacher", message: `${name} will be deactivated and will not be able to log in.`, confirmLabel: "Deactivate", variant: "warning" })) return;
-    try { await api.delete(`/teachers/${id}`); toast.success(`${name} deactivated`); fetchTeachers(); } catch (e: any) { toast.error(e.message); }
+    try { await api.delete(`/teachers/${id}`); toast.success(`${name} deactivated`); fetchTeachers(); } catch (e) { toast.error(getErrorMessage(e)); }
   };
 
   const handleReactivate = async (id: string) => {
-    try { await api.put(`/teachers/${id}`, { isActive: true }); toast.success("Reactivated"); fetchTeachers(); } catch (e: any) { toast.error(e.message); }
+    try { await api.put(`/teachers/${id}`, { isActive: true }); toast.success("Reactivated"); fetchTeachers(); } catch (e) { toast.error(getErrorMessage(e)); }
   };
 
   // Irreversible; only offered for a deactivated teacher (the server checks too).
@@ -148,7 +144,7 @@ function TeachersTab() {
       "This cannot be undone.",
     ].join("\n");
     if (!await confirm({ title: "Delete permanently", message, confirmLabel: "Delete permanently", variant: "danger", typeToConfirm: "delete permanently" })) return;
-    try { await api.delete(`/teachers/${id}/permanent`, { confirm: "delete permanently" }); toast.success(`${name} permanently deleted`); fetchTeachers(); } catch (e: any) { toast.error(e.message); }
+    try { await api.delete(`/teachers/${id}/permanent`, { confirm: "delete permanently" }); toast.success(`${name} permanently deleted`); fetchTeachers(); } catch (e) { toast.error(getErrorMessage(e)); }
   };
 
   const handleResetPassword = async () => {
@@ -156,7 +152,7 @@ function TeachersTab() {
     try {
       await api.post(`/teachers/${resetPasswordId}/reset-password`, { newPassword: newPassword.trim() });
       toast.success("Password reset"); setResetPasswordId(null); setNewPassword("");
-    } catch (e: any) { toast.error(e.message); }
+    } catch (e) { toast.error(getErrorMessage(e)); }
   };
 
   if (loading) return <div className="card p-8 text-center text-gray-400">Loading...</div>;
@@ -375,11 +371,11 @@ function AccountantsTab() {
       await api.post("/staff", { email: form.email, password: form.password });
       setForm({ email: "", password: "", confirmPassword: "" }); setShowCreate(false); fetchStaff();
       toast.success("Accountant account created");
-    } catch (err: any) { setError(err.message || "Failed to create account"); } finally { setSaving(false); }
+    } catch (err) { setError(getErrorMessage(err, "Failed to create account")); } finally { setSaving(false); }
   };
 
   const handleToggle = async (id: string) => {
-    try { await api.put(`/staff/${id}/toggle`, {}); fetchStaff(); } catch (err: any) { toast.error(err.message); }
+    try { await api.put(`/staff/${id}/toggle`, {}); fetchStaff(); } catch (err) { toast.error(getErrorMessage(err)); }
   };
 
   const handleResetPassword = async (id: string) => {
@@ -387,7 +383,7 @@ function AccountantsTab() {
     try {
       await api.put(`/staff/${id}/reset-password`, { password: resetPw });
       setResetId(null); setResetPw(""); toast.success("Password reset successfully");
-    } catch (err: any) { toast.error(err.message); }
+    } catch (err) { toast.error(getErrorMessage(err)); }
   };
 
   if (loading) return <div className="card p-8 text-center text-gray-400">Loading...</div>;

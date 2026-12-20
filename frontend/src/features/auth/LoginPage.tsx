@@ -1,4 +1,5 @@
 "use client";
+import { getErrorMessage } from "@/lib/api";
 import { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { useAuth } from "@/hooks/useAuth";
@@ -23,8 +24,8 @@ export default function LoginPage() {
       await login(email, password);
       toast.success("Welcome!");
       router.push("/");
-    } catch (err: any) {
-      toast.error(err.message || "Login failed");
+    } catch (err) {
+      toast.error(getErrorMessage(err, "Login failed"));
     } finally {
       setSubmitting(false);
     }

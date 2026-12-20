@@ -46,15 +46,14 @@ export default function BSDatePicker({
   const [viewMonth, setViewMonth] = useState(parsed?.month || today.month);
 
   // Sync view when value changes externally
-  useEffect(() => {
-    if (value) {
-      const p = parseBSDate(value);
-      if (p) {
-        setViewYear(p.year);
-        setViewMonth(p.month);
-      }
+  const [previousValue, setPreviousValue] = useState(value);
+  if (value !== previousValue) {
+    setPreviousValue(value);
+    if (parsed) {
+      setViewYear(parsed.year);
+      setViewMonth(parsed.month);
     }
-  }, [value]);
+  }
 
   // Close on outside click
   useEffect(() => {

@@ -1,7 +1,7 @@
 "use client";
 import { useState } from "react";
 import useSWR from "swr";
-import { api } from "@/lib/api";
+import { api, getErrorMessage } from "@/lib/api";
 import toast from "react-hot-toast";
 import { Plus, Pin, Trash2, Edit2, X, Megaphone } from "lucide-react";
 import BSDatePicker from "@/components/ui/BSDatePicker";
@@ -100,8 +100,8 @@ export default function NoticeBoardPage() {
       }
       resetForm();
       await fetchNotices();
-    } catch (err: any) {
-      toast.error(err.message);
+    } catch (err) {
+      toast.error(getErrorMessage(err));
     }
   };
 
@@ -111,7 +111,7 @@ export default function NoticeBoardPage() {
       await api.delete(`/notices/${id}`);
       toast.success("Notice deleted");
       await fetchNotices();
-    } catch (err: any) { toast.error(err.message); }
+    } catch (err) { toast.error(getErrorMessage(err)); }
   };
 
   const handleTogglePin = async (notice: AdminNotice) => {
@@ -119,7 +119,7 @@ export default function NoticeBoardPage() {
       await api.put(`/notices/${notice.id}`, { isPinned: !notice.isPinned });
       toast.success(notice.isPinned ? "Unpinned" : "Pinned");
       await fetchNotices();
-    } catch (err: any) { toast.error(err.message); }
+    } catch (err) { toast.error(getErrorMessage(err)); }
   };
 
   const handleTogglePublish = async (notice: AdminNotice) => {
@@ -127,7 +127,7 @@ export default function NoticeBoardPage() {
       await api.put(`/notices/${notice.id}`, { isPublished: !notice.isPublished });
       toast.success(notice.isPublished ? "Unpublished" : "Published");
       await fetchNotices();
-    } catch (err: any) { toast.error(err.message); }
+    } catch (err) { toast.error(getErrorMessage(err)); }
   };
 
   if (loading) return <div className="card p-8 text-center text-gray-400">Loading...</div>;

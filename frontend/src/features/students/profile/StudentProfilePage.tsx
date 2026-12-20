@@ -1,8 +1,9 @@
 "use client";
+import Image from "next/image";
 import { useEffect, useMemo, useState, Fragment } from "react";
 import { useParams } from "next/navigation";
 import Link from "next/link";
-import { api } from "@/lib/api";
+import { api, getErrorMessage } from "@/lib/api";
 import toast from "react-hot-toast";
 import { BS_MONTH_NAMES, formatBSDateLong } from "@/lib/bsDate";
 import { useExamTypes } from "@/hooks/useReferenceData";
@@ -108,8 +109,8 @@ export default function StudentProfilePage() {
       const subjectIds = optionalSubjects.filter((s) => s.isEnrolled).map((s) => s.id);
       await api.put(`/students/${studentId}/optional-subjects`, { subjectIds });
       toast.success("Optional subjects updated");
-    } catch (err: any) {
-      toast.error(err.message);
+    } catch (err) {
+      toast.error(getErrorMessage(err));
     } finally {
       setSavingOptional(false);
     }
@@ -157,7 +158,7 @@ export default function StudentProfilePage() {
       <div className="card p-5 mb-6">
         <div className="flex items-start gap-4">
           {student.photo ? (
-            <img src={student.photo} alt={student.name} className="w-20 h-20 rounded-xl object-cover border border-gray-200 shrink-0" />
+            <Image unoptimized width={80} height={80} src={student.photo} alt={student.name} className="w-20 h-20 rounded-xl object-cover border border-gray-200 shrink-0" />
           ) : (
             <div className="w-20 h-20 rounded-xl bg-primary/10 flex items-center justify-center shrink-0">
               <span className="text-2xl font-bold text-primary">{student.name[0]}</span>

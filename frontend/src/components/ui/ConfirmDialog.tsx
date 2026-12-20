@@ -42,15 +42,18 @@ export function ConfirmDialogMount() {
   const typedRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    _listener = setDialog;
+    _listener = (nextDialog) => {
+      setTyped("");
+      setDialog(nextDialog);
+    };
     return () => { _listener = null; };
   }, []);
 
   // Focus confirm button when dialog opens
   useEffect(() => {
     if (!dialog) return;
-    setTyped("");
-    setTimeout(() => (dialog.typeToConfirm ? typedRef.current : confirmRef.current)?.focus(), 50);
+    const timer = setTimeout(() => (dialog.typeToConfirm ? typedRef.current : confirmRef.current)?.focus(), 50);
+    return () => clearTimeout(timer);
   }, [dialog]);
 
   // Close on Escape

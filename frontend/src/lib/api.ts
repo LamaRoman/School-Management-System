@@ -1,5 +1,15 @@
 const API_BASE = process.env.NEXT_PUBLIC_API_URL || "";
 
+export function getErrorMessage(error: unknown, fallback = "Something went wrong"): string {
+  return error instanceof Error && error.message ? error.message : fallback;
+}
+
+export function reloadToLogin() {
+  // A full navigation clears the previous session's client-side caches.
+  // eslint-disable-next-line @next/next/no-location-assign-relative-destination
+  window.location.href = "/login";
+}
+
 class ApiClient {
   // Deduplicates concurrent refresh attempts: if 3 requests all get 401 at
   // the same time, only one /auth/refresh call is made.
@@ -48,7 +58,7 @@ class ApiClient {
         typeof window !== "undefined" &&
         !window.location.pathname.startsWith("/login")
       ) {
-        window.location.href = "/login";
+        reloadToLogin();
       }
     }
 
@@ -93,7 +103,7 @@ class ApiClient {
         typeof window !== "undefined" &&
         !window.location.pathname.startsWith("/login")
       ) {
-        window.location.href = "/login";
+        reloadToLogin();
       }
       throw new Error("Session expired");
     }

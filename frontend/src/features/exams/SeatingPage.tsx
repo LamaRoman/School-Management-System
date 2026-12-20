@@ -1,7 +1,7 @@
 "use client";
 import { useState } from "react";
 import useSWR from "swr";
-import { api } from "@/lib/api";
+import { api, getErrorMessage } from "@/lib/api";
 import toast from "react-hot-toast";
 import { Plus, Trash2, Printer, Shuffle, X } from "lucide-react";
 import { useConfirm } from "@/components/ui/ConfirmDialog";
@@ -88,8 +88,8 @@ export default function SeatingPage() {
       setRoomCapacity("");
       setShowRoomForm(false);
       toast.success("Room added");
-    } catch (err: any) {
-      toast.error(err.message);
+    } catch (err) {
+      toast.error(getErrorMessage(err));
     }
   };
 
@@ -99,8 +99,8 @@ export default function SeatingPage() {
       await api.delete(`/seating/rooms/${id}`);
       reloadRooms((prev) => (prev ?? []).filter((r) => r.id !== id), { revalidate: false });
       toast.success("Room removed");
-    } catch (err: any) {
-      toast.error(err.message);
+    } catch (err) {
+      toast.error(getErrorMessage(err));
     }
   };
 
@@ -115,7 +115,7 @@ export default function SeatingPage() {
     }
     setGenerating(true);
     try {
-      const result = await api.post<any>("/seating/generate", {
+      const result = await api.post<{ message: string }>("/seating/generate", {
         examTypeId: selectedExam,
         academicYearId: activeYear.id,
         gradeIds: selectedGrades,
@@ -123,8 +123,8 @@ export default function SeatingPage() {
       });
       toast.success(result.message);
       await fetchAllocations(selectedExam);
-    } catch (err: any) {
-      toast.error(err.message);
+    } catch (err) {
+      toast.error(getErrorMessage(err));
     } finally { setGenerating(false); }
   };
 
@@ -135,8 +135,8 @@ export default function SeatingPage() {
       await api.delete(`/seating/allocations?examTypeId=${selectedExam}&academicYearId=${activeYear.id}`);
       setAllocations([]);
       toast.success("Seating arrangement cleared");
-    } catch (err: any) {
-      toast.error(err.message);
+    } catch (err) {
+      toast.error(getErrorMessage(err));
     }
   };
 
@@ -228,7 +228,7 @@ export default function SeatingPage() {
           </div>
           <div>
             <label className="label">Shuffle Method</label>
-            <select className="input" value={method} onChange={(e) => setMethod(e.target.value as any)}>
+            <select className="input" value={method} onChange={(e) => setMethod(e.target.value as typeof method)}>
               <option value="alternating">Alternating Sections</option>
               <option value="sequential">Sequential (by roll)</option>
               <option value="random">Random</option>

@@ -1,7 +1,7 @@
 "use client";
 import { useState } from "react";
 import useSWR from "swr";
-import { api } from "@/lib/api";
+import { api, getErrorMessage } from "@/lib/api";
 import toast from "react-hot-toast";
 import { Plus, Trash2, Clock, Shield, BookOpen, X } from "lucide-react";
 import { useConfirm } from "@/components/ui/ConfirmDialog";
@@ -88,8 +88,8 @@ export default function TeacherAssignmentsPage() {
             setShowForm(false);
             setForm({ teacherId: "", sectionId: "", subjectId: "", isClassTeacher: false, isTemporary: false, expiresAt: "" });
             fetchAssignments();
-        } catch (err: any) {
-            toast.error(err.message);
+        } catch (err) {
+            toast.error(getErrorMessage(err));
         }
     };
 
@@ -104,8 +104,8 @@ export default function TeacherAssignmentsPage() {
             }
             toast.success("Removed");
             fetchAssignments();
-        } catch (err: any) {
-            toast.error(err.message);
+        } catch (err) {
+            toast.error(getErrorMessage(err));
         }
     };
 
@@ -135,7 +135,7 @@ export default function TeacherAssignmentsPage() {
             </div>
             {sections.length > 0 && (
                 <div className="flex flex-wrap gap-2 mb-6">
-                    {sections.map((sec: any) => (
+                    {sections.map((sec) => (
                         <button key={sec.id} onClick={() => setSelectedSection(sec.id)}
                             className={`px-3 py-1 rounded-md text-xs font-medium transition-all ${selectedSection === sec.id ? "bg-accent text-white" : "bg-white border border-gray-200 text-gray-500 hover:border-accent"}`}>
                             Section {sec.name}
@@ -166,7 +166,7 @@ export default function TeacherAssignmentsPage() {
                             <select className="input" value={form.sectionId || selectedSection} onChange={(e) => setForm({ ...form, sectionId: e.target.value })} required>
                                 <option value="">Select Section</option>
                                 {grades.flatMap((g) =>
-                                    (g.sections || []).map((s: any) => (
+                                    (g.sections || []).map((s) => (
                                         <option key={s.id} value={s.id}>{g.name} - Section {s.name}</option>
                                     ))
                                 )}

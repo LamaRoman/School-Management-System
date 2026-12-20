@@ -1,6 +1,6 @@
 "use client";
 import { useState } from "react";
-import { api } from "@/lib/api";
+import { api, getErrorMessage } from "@/lib/api";
 import toast from "react-hot-toast";
 import { Plus, Trash2, Users, Layers, X } from "lucide-react";
 import { useConfirm } from "@/components/ui/ConfirmDialog";
@@ -25,7 +25,7 @@ export default function GradesPage() {
       setShowGradeForm(false);
       setGradeForm({ name: "", displayOrder: grades.length });
       fetchData();
-    } catch (err: any) { toast.error(err.message); }
+    } catch (err) { toast.error(getErrorMessage(err)); }
   };
 
   const addSection = async (gradeId: string) => {
@@ -36,17 +36,17 @@ export default function GradesPage() {
       setAddingSectionFor(null);
       setSectionName("");
       fetchData();
-    } catch (err: any) { toast.error(err.message); }
+    } catch (err) { toast.error(getErrorMessage(err)); }
   };
 
   const deleteGrade = async (id: string) => {
     if (!await confirm({ title: "Delete grade", message: "This grade and all its sections, subjects, and student data will be permanently removed.", confirmLabel: "Delete", variant: "danger" })) return;
-    try { await api.delete(`/grades/${id}`); toast.success("Deleted"); fetchData(); } catch (err: any) { toast.error(err.message); }
+    try { await api.delete(`/grades/${id}`); toast.success("Deleted"); fetchData(); } catch (err) { toast.error(getErrorMessage(err)); }
   };
 
   const deleteSection = async (id: string) => {
     if (!await confirm({ title: "Delete section", message: "This section and all its students will be permanently removed.", confirmLabel: "Delete", variant: "danger" })) return;
-    try { await api.delete(`/sections/${id}`); toast.success("Deleted"); fetchData(); } catch (err: any) { toast.error(err.message); }
+    try { await api.delete(`/sections/${id}`); toast.success("Deleted"); fetchData(); } catch (err) { toast.error(getErrorMessage(err)); }
   };
 
   const seedAllGrades = async () => {
@@ -58,7 +58,7 @@ export default function GradesPage() {
       }
       toast.success("All grades created (Nursery–X)");
       fetchData();
-    } catch (err: any) { toast.error(err.message); }
+    } catch (err) { toast.error(getErrorMessage(err)); }
   };
 
   const totalSections = grades.reduce((s, g) => s + g.sections.length, 0);

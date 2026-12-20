@@ -1,5 +1,6 @@
 "use client";
 
+import Image from "next/image";
 import { useId, type ChangeEvent } from "react";
 import { Camera } from "lucide-react";
 import toast from "react-hot-toast";
@@ -36,7 +37,7 @@ export default function StudentPhotoPicker({ photo, onChange, processing, onProc
     <p className="label">Student photo <span className="font-normal text-gray-500">(optional)</span></p>
     <div className="flex items-center gap-3">
       <div className="flex h-16 w-16 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-gray-200 bg-gray-100">
-        {photo ? <img src={photo} alt="Student photo preview" className="h-full w-full object-contain" />
+        {photo ? <Image unoptimized width={64} height={64} src={photo} alt="Student photo preview" className="h-full w-full object-contain" />
           : <Camera size={20} className="text-gray-400" />}
       </div>
       <div>

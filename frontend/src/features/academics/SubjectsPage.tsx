@@ -1,7 +1,7 @@
 "use client";
 import { useState } from "react";
 import useSWR from "swr";
-import { api } from "@/lib/api";
+import { api, getErrorMessage } from "@/lib/api";
 import { useGrades } from "@/hooks/useReferenceData";
 import toast from "react-hot-toast";
 import { Plus, Trash2, Edit2, X, Save } from "lucide-react";
@@ -49,7 +49,7 @@ export default function SubjectsPage() {
       setEditId(null);
       setForm(emptyForm);
       fetchSubjects();
-    } catch (err: any) { toast.error(err.message); }
+    } catch (err) { toast.error(getErrorMessage(err)); }
   };
 
   const startEdit = (s: Subject) => {
@@ -60,7 +60,7 @@ export default function SubjectsPage() {
 
   const handleDelete = async (id: string) => {
     if (!await confirm({ title: "Delete subject", message: "This subject and all related marks will be removed.", confirmLabel: "Delete", variant: "danger" })) return;
-    try { await api.delete(`/subjects/${id}`); toast.success("Deleted"); fetchSubjects(); } catch (err: any) { toast.error(err.message); }
+    try { await api.delete(`/subjects/${id}`); toast.success("Deleted"); fetchSubjects(); } catch (err) { toast.error(getErrorMessage(err)); }
   };
 
   return (

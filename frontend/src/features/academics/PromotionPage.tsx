@@ -1,6 +1,6 @@
 "use client";
 import { useState, useEffect } from "react";
-import { api } from "@/lib/api";
+import { api, getErrorMessage } from "@/lib/api";
 import toast from "react-hot-toast";
 import { ArrowRight, Copy, GraduationCap, ArrowLeftRight } from "lucide-react";
 import { useConfirm } from "@/components/ui/ConfirmDialog";
@@ -8,11 +8,12 @@ import { useConfirm } from "@/components/ui/ConfirmDialog";
 interface AcademicYear { id: string; yearBS: string; isActive: boolean }
 interface Grade { id: string; name: string; displayOrder: number; sections: Section[] }
 interface Section { id: string; name: string }
+interface TransferStudent { id: string; name: string; rollNo: number | null }
 interface StudentPromotion {
   id: string;
   name: string;
-  nameNp?: string;
-  rollNo?: number;
+  nameNp: string | null;
+  rollNo: number | null;
   sectionName: string;
   sectionId: string;
   promoted: boolean;
@@ -46,7 +47,7 @@ export default function PromotionPage() {
   const [showTransfer, setShowTransfer] = useState(false);
   const [transferStudentId, setTransferStudentId] = useState("");
   const [transferSectionId, setTransferSectionId] = useState("");
-  const [allStudents, setAllStudents] = useState<any[]>([]);
+  const [allStudents, setAllStudents] = useState<TransferStudent[]>([]);
   const [allSections, setAllSections] = useState<Section[]>([]);
 
   useEffect(() => {
@@ -82,11 +83,11 @@ export default function PromotionPage() {
     if (!await confirm({ title: "Copy academic structure", message: "This will copy all grades, sections, subjects, exam types, and grading policies to the target year.", confirmLabel: "Copy", variant: "warning" })) return;
     setCopying(true);
     try {
-      const result = await api.post<any>("/promotion/copy-structure", { sourceYearId: sourceYear, targetYearId: targetYear });
+      const result = await api.post<{ message: string }>("/promotion/copy-structure", { sourceYearId: sourceYear, targetYearId: targetYear });
       toast.success(result.message);
       handleTargetYearChange(targetYear);
-    } catch (err: any) {
-      toast.error(err.message);
+    } catch (err) {
+      toast.error(getErrorMessage(err));
     } finally { setCopying(false); }
   };
 
@@ -96,17 +97,17 @@ export default function PromotionPage() {
     setGradeName(grade?.name || "");
     setLoadingStudents(true);
     try {
-      const data = await api.get<any>(`/promotion/students?sourceYearId=${sourceYear}&gradeId=${gradeId}`);
+      const data = await api.get<{ students: Omit<StudentPromotion, "action" | "targetSectionId">[] }>(`/promotion/students?sourceYearId=${sourceYear}&gradeId=${gradeId}`);
       const maxOrder = getMaxDisplayOrder(grades);
       const isLast = grade?.displayOrder === maxOrder;
-      const mapped: StudentPromotion[] = data.students.map((s: any) => ({
+      const mapped: StudentPromotion[] = data.students.map((s) => ({
         ...s,
         action: isLast ? (s.promoted ? "GRADUATE" : "RETAIN") : (s.promoted ? "PROMOTE" : "RETAIN"),
       }));
       setStudents(mapped);
       setStep("promote");
-    } catch (err: any) {
-      toast.error(err.message);
+    } catch (err) {
+      toast.error(getErrorMessage(err));
       setStudents([]);
       setStep("promote");
     } finally { setLoadingStudents(false); }
@@ -139,7 +140,7 @@ export default function PromotionPage() {
 
     setPromoting(true);
     try {
-      const result = await api.post<any>("/promotion/promote", {
+      const result = await api.post<{ message: string }>("/promotion/promote", {
         sourceYearId: sourceYear,
         targetYearId: targetYear,
         sourceGradeId: selectedGrade,
@@ -153,22 +154,22 @@ export default function PromotionPage() {
       setStep("setup");
       setSelectedGrade("");
       setStudents([]);
-    } catch (err: any) {
-      toast.error(err.message);
+    } catch (err) {
+      toast.error(getErrorMessage(err));
     } finally { setPromoting(false); }
   };
 
   const handleOpenTransfer = async () => {
     setShowTransfer(true);
     try {
-      const s = await api.get<any[]>("/students");
+      const s = await api.get<TransferStudent[]>("/students");
       setAllStudents(s);
       const year = years.find((y) => y.isActive);
       if (year) {
         const g = await api.get<Grade[]>(`/grades?academicYearId=${year.id}`);
         const secs: Section[] = [];
         g.forEach((grade) => {
-          (grade.sections || []).forEach((sec: any) => {
+          (grade.sections || []).forEach((sec) => {
             secs.push({ id: sec.id, name: `${grade.name} — Section ${sec.name}` });
           });
         });
@@ -180,7 +181,7 @@ export default function PromotionPage() {
   const handleTransfer = async () => {
     if (!transferStudentId || !transferSectionId) return;
     try {
-      const result = await api.post<any>("/promotion/transfer", {
+      const result = await api.post<{ message: string }>("/promotion/transfer", {
         studentId: transferStudentId,
         newSectionId: transferSectionId,
       });
@@ -188,8 +189,8 @@ export default function PromotionPage() {
       setShowTransfer(false);
       setTransferStudentId("");
       setTransferSectionId("");
-    } catch (err: any) {
-      toast.error(err.message);
+    } catch (err) {
+      toast.error(getErrorMessage(err));
     }
   };
 
@@ -383,7 +384,7 @@ export default function PromotionPage() {
                     <td className="px-4 py-2 text-center">
                       <select
                         value={stu.action}
-                        onChange={(e) => handleActionChange(stu.id, e.target.value as any)}
+                        onChange={(e) => handleActionChange(stu.id, e.target.value as StudentPromotion["action"])}
                         className={`text-xs px-2 py-1 border rounded text-center font-semibold ${
                           stu.action === "PROMOTE" ? "border-emerald-300 text-emerald-700 bg-emerald-50" :
                           stu.action === "GRADUATE" ? "border-blue-300 text-blue-700 bg-blue-50" :

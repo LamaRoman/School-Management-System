@@ -70,10 +70,19 @@ export interface ClassTeacherSection {
  * which tabs to show, and most teacher pages need it again for their section
  * selector; one key means they all read the same fetch.
  */
+interface SubjectAssignment extends ClassTeacherSection {
+  subjectId: string;
+  subjectName: string;
+  fullTheoryMarks: number;
+  fullPracticalMarks: number;
+  isTemporary: boolean;
+  expiresAt: string | null;
+}
+
 export function useMyAssignments() {
   const { data, isLoading } = useSWR<{
     classTeacherSections?: ClassTeacherSection[];
-    subjectAssignments?: any[];
+    subjectAssignments?: SubjectAssignment[];
   }>("/teacher-assignments/my", REFERENCE);
   return {
     classTeacherSections: data?.classTeacherSections ?? [],

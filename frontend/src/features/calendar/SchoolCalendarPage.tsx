@@ -1,6 +1,6 @@
 "use client";
 import { useState, useEffect } from "react";
-import { api } from "@/lib/api";
+import { api, getErrorMessage } from "@/lib/api";
 import toast from "react-hot-toast";
 import { Plus, Trash2, Edit2, X, ChevronLeft, ChevronRight, Lock } from "lucide-react";
 import BSDatePicker from "@/components/ui/BSDatePicker";
@@ -64,8 +64,8 @@ export default function CalendarPage() {
     try {
       const data = await api.get<CalendarEvent[]>(`/calendar-events?year=${year}`);
       setEvents(data);
-    } catch (err: any) {
-      toast.error(err.message);
+    } catch (err) {
+      toast.error(getErrorMessage(err));
     }
   };
 
@@ -82,9 +82,9 @@ export default function CalendarPage() {
     try {
       await api.put("/school/week", { weeklyOffDays: days });
       toast.success(days.length === 2 ? "Saturday and Sunday are now weekly days off" : "Saturday is now the weekly day off");
-    } catch (err: any) {
+    } catch (err) {
       setWeeklyOff(previous);
-      toast.error(err.message);
+      toast.error(getErrorMessage(err));
     } finally {
       setSavingWeek(false);
     }
@@ -143,8 +143,8 @@ export default function CalendarPage() {
       }
       resetForm();
       await fetchEvents(viewYear);
-    } catch (err: any) {
-      toast.error(err.message);
+    } catch (err) {
+      toast.error(getErrorMessage(err));
     }
   };
 
@@ -154,8 +154,8 @@ export default function CalendarPage() {
       await api.delete(`/calendar-events/${id}`);
       toast.success("Activity deleted");
       await fetchEvents(viewYear);
-    } catch (err: any) {
-      toast.error(err.message);
+    } catch (err) {
+      toast.error(getErrorMessage(err));
     }
   };
 

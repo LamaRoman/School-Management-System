@@ -1,7 +1,7 @@
 "use client";
-import { useState, useEffect, useRef } from "react";
+import { useState } from "react";
 import useSWR from "swr";
-import { api } from "@/lib/api";
+import { api, getErrorMessage } from "@/lib/api";
 import { formatGradeSection } from "@/lib/bsDate";
 import { useMyAssignments, type ClassTeacherSection } from "@/hooks/useReferenceData";
 import toast from "react-hot-toast";
@@ -46,23 +46,17 @@ export default function TeacherObservationsPage() {
   // Seeded once per *selection*, not on every change of `results`: SWR hands
   // back a fresh object whenever it revalidates in the background, and reseeding
   // from that would silently discard whatever the teacher had typed since. The
-  // ref records which key the grid currently holds edits for.
-  const seededFor = useRef<string | null>(null);
-  useEffect(() => {
-    if (seededFor.current === resultsKey) return;
-    if (!results) {
-      // Selection changed and its results are still in flight.
-      seededFor.current = null;
+  // state tracks which key the grid currently holds edits for.
+  const [seededResultsKey, setSeededKey] = useState<string | null>(null);
+  if (seededResultsKey !== resultsKey) {
+    if (resultsKey && results) {
+      setEditedGrades(Object.fromEntries(results.students.map((student) => [student.id, { ...student.grades }])));
+      setSeededKey(resultsKey);
+    } else if (seededResultsKey !== null) {
       setEditedGrades({});
-      return;
+      setSeededKey(null);
     }
-    const initial: Record<string, Record<string, string>> = {};
-    for (const stu of results.students) {
-      initial[stu.id] = { ...stu.grades };
-    }
-    setEditedGrades(initial);
-    seededFor.current = resultsKey;
-  }, [resultsKey, results]);
+  }
 
   const handleSectionSelect = (section: ClassTeacherSection) => {
     setSelectedSection(section);
@@ -106,8 +100,8 @@ export default function TeacherObservationsPage() {
       });
 
       toast.success(`${entries.length} observations saved`);
-    } catch (err: any) {
-      toast.error(err.message);
+    } catch (err) {
+      toast.error(getErrorMessage(err));
     } finally {
       setSaving(false);
     }
