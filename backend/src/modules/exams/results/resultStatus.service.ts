@@ -1,7 +1,6 @@
 import * as repository from "./resultCompleteness.repository";
 import { ForbiddenError } from "../../../errors/ForbiddenError";
 import { isMarkComplete } from "../grading/grading.service";
-import { activeTeacherAssignment } from "../../users/teacherAssignmentScope";
 
 export type Completeness = {
   totalStudents: number;

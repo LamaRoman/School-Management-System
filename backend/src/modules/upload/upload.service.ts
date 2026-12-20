@@ -135,13 +135,11 @@ async function compressGalleryImage(
 /**
  * Upload a gallery photo.
  * @param fileBuffer - The raw file buffer (from multer)
- * @param mimetype   - e.g. "image/jpeg"
  * @param schoolId   - Used to namespace the S3 key
  * @param photoId    - Used to make the S3 key unique per photo
  */
 export async function uploadGalleryPhoto(
   fileBuffer: Buffer,
-  mimetype: string,
   schoolId: string,
   photoId: string
 ): Promise<UploadResult> {
@@ -193,13 +191,11 @@ export async function deleteGalleryPhoto(photoUrl: string): Promise<void> {
  * pipeline — an announcement banner is the same shape of image (full-size
  * marketing graphic, not a small headshot like a student photo).
  * @param fileBuffer    - The raw file buffer (from multer)
- * @param mimetype      - e.g. "image/jpeg"
  * @param schoolId      - Used to namespace the S3 key
  * @param announcementId - Used to make the S3 key unique per announcement
  */
 export async function uploadAnnouncementImage(
   fileBuffer: Buffer,
-  mimetype: string,
   schoolId: string,
   announcementId: string
 ): Promise<UploadResult> {

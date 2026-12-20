@@ -114,7 +114,7 @@ export default function TeacherStudentsPage() {
   const handleSaveRolls = async () => {
     if (!selectedSection || loadingStudents) return;
     const assignments = Object.entries(rollAssignments)
-      .filter(([_, rollNo]) => rollNo > 0)
+      .filter(([, rollNo]) => rollNo > 0)
       .map(([studentId, rollNo]) => ({ studentId, rollNo }));
 
     if (assignments.length === 0) {

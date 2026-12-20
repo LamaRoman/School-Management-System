@@ -5,10 +5,6 @@ class ApiClient {
   // the same time, only one /auth/refresh call is made.
   private refreshPromise: Promise<boolean> | null = null;
 
-  // No-op stubs — token lives in HttpOnly cookies, invisible to JS.
-  setToken(_token: string | null): void {}
-  getToken(): string | null { return null; }
-
   private async tryRefresh(): Promise<boolean> {
     if (this.refreshPromise) return this.refreshPromise;
     this.refreshPromise = (async () => {

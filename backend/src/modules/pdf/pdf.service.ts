@@ -616,7 +616,6 @@ export function buildReportCardHtml(
 export function buildBatchReportCardHtml(
   reportDataArray: any[],
   mode: "color" | "bw",
-  paperSize: "A4" | "A5",
   cols: ReportCardColumnSettings = defaultColumnSettings,
 ): string {
   const pages = reportDataArray

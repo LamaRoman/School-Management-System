@@ -17,7 +17,7 @@ export async function create(schoolId: string, actorId: string, image: { buffer:
   const { id } = await announcements.reserve(schoolId, actorId);
   let upload: UploadResult | undefined;
   try {
-    upload = await uploadAnnouncementImage(image.buffer, image.mimetype, schoolId, id);
+    upload = await uploadAnnouncementImage(image.buffer, schoolId, id);
     const published = await announcements.publish(schoolId, id, upload.url, upload.storageType);
     revalidateWebsite(schoolId, "announcement");
     return published;

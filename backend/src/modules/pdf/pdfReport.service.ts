@@ -188,7 +188,7 @@ export async function classTerm(schoolId: string, actor: AuthPayload, sectionId:
   }
 
   if (reportDataArray.length === 0) throw new NotFoundError("No marks found for any student");
-  const html = buildBatchReportCardHtml(reportDataArray, mode, examType.paperSize as "A4" | "A5", cols);
+  const html = buildBatchReportCardHtml(reportDataArray, mode, cols);
   if (preview) return { kind: "preview" as const, html, paperSize: examType.paperSize as "A4" | "A5" };
   const pdfBuffer = await generatePdf({ html, paperSize: examType.paperSize as "A4" | "A5" });
 
@@ -229,7 +229,7 @@ export async function classFinal(schoolId: string, actor: AuthPayload, sectionId
   if (reportDataArray.length === 0) throw new NotFoundError("No report data found");
 
   const paperSize = (finalExamType?.paperSize as "A4" | "A5") || "A4";
-  const html = buildBatchReportCardHtml(reportDataArray, mode, paperSize, cols);
+  const html = buildBatchReportCardHtml(reportDataArray, mode, cols);
   if (preview) return { kind: "preview" as const, html, paperSize: paperSize };
   const pdfBuffer = await generatePdf({ html, paperSize });
 
