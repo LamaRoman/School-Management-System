@@ -12,7 +12,8 @@ import request from "supertest";
 import bcrypt from "bcryptjs";
 import app from "../app";
 import { PrismaClient } from "@prisma/client";
-import { env } from "../config/env";
+import { env, sameDatabaseTarget } from "../config/env";
+import { disconnectPurgeDatabase } from "../modules/schools/schoolDeletion.repository";
 import prisma from "../utils/prisma";
 
 // Fixtures use a dedicated client so the application can run as the restricted
@@ -24,10 +25,7 @@ const databaseName = decodeURIComponent(appDatabase.pathname.slice(1));
 if (
   env.NODE_ENV !== "test" ||
   !/test/i.test(databaseName) ||
-  (appDatabase.searchParams.get("host") || appDatabase.hostname) !== (fixtureDatabase.searchParams.get("host") || fixtureDatabase.hostname) ||
-  (appDatabase.port || "5432") !== (fixtureDatabase.port || "5432") ||
-  appDatabase.pathname !== fixtureDatabase.pathname ||
-  (appDatabase.searchParams.get("schema") || "public") !== (fixtureDatabase.searchParams.get("schema") || "public")
+  !sameDatabaseTarget(appDatabase, fixtureDatabase)
 ) {
   throw new Error("App and fixture connections must point to the same dedicated test database and schema.");
 }
@@ -102,7 +100,7 @@ export async function cleanDatabase(): Promise<void> {
 }
 
 export async function disconnectDatabase(): Promise<void> {
-  await Promise.all([fixturePrisma.$disconnect(), prisma.$disconnect()]);
+  await Promise.all([fixturePrisma.$disconnect(), prisma.$disconnect(), disconnectPurgeDatabase()]);
 }
 
 // ─── Factory functions ──────────────────────────────────

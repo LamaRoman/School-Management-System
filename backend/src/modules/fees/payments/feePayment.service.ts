@@ -15,6 +15,7 @@ import type { z } from "zod";
 import type * as validation from "../fee.validation";
 import * as repository from "./feePayment.repository";
 import { inTransaction } from "../fee.repository";
+import { inSchoolTransaction } from "../../schools/schoolTransaction";
 
 async function paymentBalances(
   tx: Prisma.TransactionClient, gradeId: string, academicYearId: string,
@@ -62,14 +63,14 @@ export async function listPayments(schoolId: string, query: ReturnType<typeof va
 export async function correctFeeStart(schoolId: string, actor: AuthPayload, params: { studentId: string }, body: z.infer<typeof validation.correctFeeStartSchema>) {
   const { studentId } = params;
   const { academicYearId, feeStartMonth: month, previousMonth, reason } = body;
-  await inTransaction(async tx => {
+  await inSchoolTransaction(schoolId, async tx => {
     await lockBooks(tx, schoolId);
     const student = await repository.findFeeStartStudent(tx, studentId, academicYearId, schoolId);
     if (!student) throw new NotFoundError("Student not found in this school year.");
     if (startMonthFor(student) !== previousMonth) throw new ConflictError("Refresh the ledger before correcting the start month.");
     if (month === previousMonth) return;
     const where = { studentId, academicYearId };
-    const notice = await repository.findEarlierNotice(tx, { ...where, cancelledAt: null, month: { in: nepaliMonths.slice(0, month - 1) } });
+    const notice = await repository.findEarlierNotice(tx, { ...where, schoolId, cancelledAt: null, month: { in: nepaliMonths.slice(0, month - 1) } });
     if (notice) throw new ConflictError("Review and cancel earlier fee notices first.");
     const payments = await repository.listPaymentsForStart(tx, where);
     if (payments.length) {
@@ -102,7 +103,7 @@ export async function collectPayments(schoolId: string, ipAddress: string | unde
   // Prefix the key so a manually entered voucher cannot collide with a fee request.
   const postingKey = `school-fee:${requestKey ?? randomUUID()}`;
   const requestHash = createHash("sha256").update(JSON.stringify({ ...paymentData, items, noticeReference, externalReceipt })).digest("hex");
-  const result = await inTransaction(async tx => {
+  const result = await inSchoolTransaction(schoolId, async tx => {
     await lockBooks(tx, schoolId);
 
     const prior = await repository.findPostedPaymentRequest(tx, schoolId, postingKey);

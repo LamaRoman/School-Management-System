@@ -41,8 +41,8 @@ export function listCashBookPayments(where: Prisma.FeePaymentWhereInput) {
   });
 }
 
-export function groupReceiptHeaders(where: Prisma.FeePaymentWhereInput, pageNum: number, pageSize: number) {
-  return prisma.feePayment.groupBy({
+export function groupReceiptHeaders(tx: Prisma.TransactionClient, where: Prisma.FeePaymentWhereInput, pageNum: number, pageSize: number) {
+  return tx.feePayment.groupBy({
     by: ["receiptNumber"],
     where: { AND: [where, { receiptNumber: { not: null } }] },
     _max: { createdAt: true },
@@ -52,8 +52,8 @@ export function groupReceiptHeaders(where: Prisma.FeePaymentWhereInput, pageNum:
   });
 }
 
-export function listPaymentHistory(where: Prisma.FeePaymentWhereInput, grouped: boolean, pageNum: number, pageSize: number) {
-  return prisma.feePayment.findMany({
+export function listPaymentHistory(tx: Prisma.TransactionClient, where: Prisma.FeePaymentWhereInput, grouped: boolean, pageNum: number, pageSize: number) {
+  return tx.feePayment.findMany({
     where: where,
     include: {
       notice: { select: { reference: true } },
@@ -67,8 +67,8 @@ export function listPaymentHistory(where: Prisma.FeePaymentWhereInput, grouped: 
   });
 }
 
-export function countPaymentHistory(where: Prisma.FeePaymentWhereInput) {
-  return prisma.feePayment.count({ where });
+export function countPaymentHistory(tx: Prisma.TransactionClient, where: Prisma.FeePaymentWhereInput) {
+  return tx.feePayment.count({ where });
 }
 
 export function listDefaulterStudents(studentWhere: Prisma.StudentWhereInput, yearId: string, summaryOnly: boolean) {

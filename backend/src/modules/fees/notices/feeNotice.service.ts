@@ -1,4 +1,4 @@
-import { inTransaction } from "../fee.repository";
+import { inSchoolTransaction } from "../../schools/schoolTransaction";
 import * as repository from "./feeNotice.repository";
 import { Prisma } from "@prisma/client";
 import { BusinessRuleError } from "../../../errors/BusinessRuleError";
@@ -121,7 +121,7 @@ export function noticeAmounts(snapshot: InvoiceResult) {
 
 // Printing again returns the original document, even after a payment or a fee change.
 export async function issueNotice(schoolId: string, academicYearId: string, studentId: string, month: string, issuedBy: string, dueDate?: string) {
-  return inTransaction(async tx => {
+  return inSchoolTransaction(schoolId, async tx => {
     await lockBooks(tx, schoolId);
     const period = { schoolId, academicYearId, month };
     const existing = await repository.findIssuedNotice(tx, period, studentId);

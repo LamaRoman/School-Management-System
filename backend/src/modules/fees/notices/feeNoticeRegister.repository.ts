@@ -19,15 +19,15 @@ export function recordNoticeAudit(tx: Prisma.TransactionClient, data: Prisma.Aud
   return tx.auditLog.create({ data: data });
 }
 
-export function applyNoticeChange(tx: Prisma.TransactionClient, id: string, data: Prisma.FeeNoticeUncheckedUpdateInput) {
+export function applyNoticeChange(tx: Prisma.TransactionClient, id: string, schoolId: string, data: Prisma.FeeNoticeUncheckedUpdateInput) {
   return tx.feeNotice.update({
-    where: { id }, data: data,
+    where: { id, schoolId }, data,
     select: { reference: true, version: true, cancelledAt: true },
   });
 }
 
-export function findNoticeHistory(schoolId: string, id: string) {
-  return prisma.feeNotice.findFirst({
+export function findNoticeHistory(tx: Prisma.TransactionClient, schoolId: string, id: string) {
+  return tx.feeNotice.findFirst({
     where: { schoolId, id: id },
     select: {
       issuedAt: true, issuedBy: true,
@@ -38,8 +38,8 @@ export function findNoticeHistory(schoolId: string, id: string) {
   });
 }
 
-export function listNoticeRegister(where: Prisma.FeeNoticeWhereInput, take: number) {
-  return prisma.feeNotice.findMany({
+export function listNoticeRegister(tx: Prisma.TransactionClient, where: Prisma.FeeNoticeWhereInput, take: number) {
+  return tx.feeNotice.findMany({
     where: where,
     orderBy: { id: "desc" }, take: take,
     select: { id: true, reference: true, version: true, studentId: true, month: true, snapshot: true, cancelledAt: true, dueDate: true },

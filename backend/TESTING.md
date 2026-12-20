@@ -40,7 +40,7 @@ npm run test:verbose
 
 ### Database strategy
 
-Tests use a single dedicated test database. Each suite calls `cleanDatabase()` in `beforeAll` to truncate every table in FK order, then seeds the data it needs via the factory functions in `src/test/helpers.ts`. No per-test database creation, no migrations between tests — fast, isolated, deterministic.
+Tests use one dedicated test database. The app connects with `DATABASE_URL`. Factories, cleanup, and direct fixture queries use `fixturePrisma`, which connects separately using `TEST_FIXTURE_DATABASE_URL` when provided. Both connections must target the same test database and schema. Set separate credentials to run the [fee notice RLS pilot](scripts/fee-notice-rls/README.md).
 
 ### Serial execution
 
@@ -59,8 +59,8 @@ The rate limiters in `app.ts` are disabled when `NODE_ENV=test`. Auth tests need
 - `seedSchoolContext()` — creates a full chain: school → academic year → grade → section → student → admin user. Returns all IDs.
 - `createTestUser(schoolId, role, overrides)` — creates a user with a bcrypt hash (4 rounds for speed).
 - `loginAs(email, password)` — hits `/auth/login` via supertest, returns `{ token, refreshToken, cookies }`.
-- `cleanDatabase()` — truncates all tables in the correct FK order.
-- `disconnectDatabase()` — disconnects the Prisma client.
+- `cleanDatabase()` — deletes fixture rows in foreign-key order.
+- `disconnectDatabase()` — disconnects the app, fixture, and optional purge clients.
 - `authHeader(token)` — returns the `Bearer …` string.
 
 ## What's covered

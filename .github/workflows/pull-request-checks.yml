@@ -53,6 +53,21 @@ jobs:
         run: |
           chrome_path=$(command -v google-chrome)
           PUPPETEER_EXECUTABLE_PATH="$chrome_path" npm test
+      - name: Run backend tests with fee notice row-level security
+        run: |
+          psql -X "$DATABASE_URL" -v ON_ERROR_STOP=1 <<'SQL'
+          CREATE ROLE ci_notice_app LOGIN PASSWORD 'ci_notice_app';
+          CREATE ROLE ci_notice_purge LOGIN PASSWORD 'ci_notice_purge';
+          GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO ci_notice_app;
+          GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO ci_notice_app;
+          SQL
+          psql -X "$DATABASE_URL" -v app_role=ci_notice_app -v purge_role=ci_notice_purge \
+            -f scripts/fee-notice-rls/enable.sql
+          chrome_path=$(command -v google-chrome)
+          TEST_FIXTURE_DATABASE_URL="$DATABASE_URL" \
+          DATABASE_URL=postgresql://ci_notice_app:ci_notice_app@127.0.0.1:55432/zentara_ci_test \
+          SCHOOL_PURGE_DATABASE_URL='postgresql://ci_notice_purge:ci_notice_purge@127.0.0.1:55432/zentara_ci_test?connection_limit=1' \
+          TEST_FEE_NOTICE_RLS=1 PUPPETEER_EXECUTABLE_PATH="$chrome_path" npm test
 
   frontend:
     name: Frontend build

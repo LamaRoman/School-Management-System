@@ -4,6 +4,7 @@ import { receiptStudentDetails } from "../../fees/payments/feeReceiptSnapshot.se
 import { startMonthFor,buildExamMonthMap,feeObligations,feeMinorUnits,feeRupees,groupByKey,nepaliMonths,summarizeObligations,sumFeeAmounts } from "../../fees/billing/feeObligations.service";
 import { addDaysBS } from "../../calendar/bsRange.service";
 import { countReceipts,normalizeReceiptDate,receiptDateVariants,todayInNepalBS } from "../../fees/payments/feeReceiptDate.service";
+import { inSchoolTransaction } from "../../schools/schoolTransaction";
 import { verifyAcademicYear } from "../../schools/schoolScope";
 import { BusinessRuleError } from "../../../errors/BusinessRuleError";
 import * as repository from "./accountantReport.repository";
@@ -198,16 +199,18 @@ export async function paymentHistory(schoolId: string, query: ReturnType<typeof 
 
   // Find matching receipts first, then retrieve all their lines even when a
   // receipt crosses a page boundary or only one of its lines matches.
-  const receiptHeaders = dashboard ? await repository.groupReceiptHeaders(where, pageNum, pageSize) : null;
-
-  const [payments, total] = await Promise.all([
-    repository.listPaymentHistory(receiptHeaders ? {
+  const { receiptHeaders, payments, total } = await inSchoolTransaction(schoolId, async tx => {
+    const receiptHeaders = dashboard ? await repository.groupReceiptHeaders(tx, where, pageNum, pageSize) : null;
+    const [payments, total] = await Promise.all([
+      repository.listPaymentHistory(tx, receiptHeaders ? {
         academicYear: { schoolId },
         ...(academicYearId !== undefined ? { academicYearId } : {}),
         receiptNumber: { in: receiptHeaders.slice(0, pageSize).flatMap(({ receiptNumber }) => receiptNumber ?? []) },
       } : where, Boolean(receiptHeaders), pageNum, pageSize),
-    receiptHeaders ? Promise.resolve(Math.min(receiptHeaders.length, pageSize)) : repository.countPaymentHistory(where),
-  ]);
+      receiptHeaders ? Math.min(receiptHeaders.length, pageSize) : repository.countPaymentHistory(tx, where),
+    ]);
+    return { receiptHeaders, payments, total };
+  });
 
   return {
       payments: payments.map((p) => {
