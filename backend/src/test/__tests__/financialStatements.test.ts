@@ -3,7 +3,7 @@ import request from "supertest";
 import { addDaysBS } from "../../modules/calendar/bsRange.service";
 import { todayInNepalBS } from "../../modules/fees/payments/feeReceiptDate.service";
 import {
-  app, prisma, authHeader, cleanDatabase, createTestFeeCategory, createTestUser,
+  app, fixturePrisma, authHeader, cleanDatabase, createTestFeeCategory, createTestUser,
   disconnectDatabase, loginAs, seedSchoolContext,
 } from "../helpers";
 
@@ -50,7 +50,7 @@ beforeAll(async () => {
   await voucher(addDaysBS(to, 1), { kind: "PAYMENT", fromLedgerId: bank, toLedgerId: expense, amount: "1" });
 
   const tuition = await createTestFeeCategory(school.school.id, { name: "Tuition" });
-  await prisma.feeStructure.create({
+  await fixturePrisma.feeStructure.create({
     data: { gradeId: school.grade.id, academicYearId: school.year.id, feeCategoryId: tuition.id, amount: 1250.67 },
   });
   const receipt = await post("/fees/payments/bulk", {

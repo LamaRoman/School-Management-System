@@ -11,7 +11,7 @@
 import request from "supertest";
 import {
   app,
-  prisma,
+  fixturePrisma,
   cleanDatabase,
   disconnectDatabase,
   createTestSchool,
@@ -49,7 +49,7 @@ describe("POST /super-admin/schools — code required with website", () => {
       });
 
     expect(res.status).toBe(400);
-    expect(await prisma.school.count({ where: { name: "No Code Web School" } })).toBe(0);
+    expect(await fixturePrisma.school.count({ where: { name: "No Code Web School" } })).toBe(0);
   });
 
   it("allows a website when a code is supplied", async () => {
@@ -85,7 +85,7 @@ describe("POST /super-admin/schools — code required with website", () => {
 describe("PUT /super-admin/schools/:id — code required with website", () => {
   it("lets a school without a code save unrelated edits", async () => {
     const school = await createTestSchool({ name: "Older School" });
-    await prisma.school.update({ where: { id: school.id }, data: { code: null } });
+    await fixturePrisma.school.update({ where: { id: school.id }, data: { code: null } });
     const res = await request(app)
       .put(`/super-admin/schools/${school.id}`)
       .set("Authorization", authHeader(superToken))
@@ -96,7 +96,7 @@ describe("PUT /super-admin/schools/:id — code required with website", () => {
 
   it("rejects adding a website to a school that has no code", async () => {
     const school = await createTestSchool({ name: "Later Web School" });
-    await prisma.school.update({ where: { id: school.id }, data: { code: null } });
+    await fixturePrisma.school.update({ where: { id: school.id }, data: { code: null } });
 
     const res = await request(app)
       .put(`/super-admin/schools/${school.id}`)
@@ -104,7 +104,7 @@ describe("PUT /super-admin/schools/:id — code required with website", () => {
       .send({ websiteUrl: "https://later.example.test" });
 
     expect(res.status).toBe(400);
-    const after = await prisma.school.findUnique({ where: { id: school.id } });
+    const after = await fixturePrisma.school.findUnique({ where: { id: school.id } });
     expect(after?.websiteUrl).toBeNull();
   });
 
@@ -122,7 +122,7 @@ describe("PUT /super-admin/schools/:id — code required with website", () => {
 
   it("accepts a code and website supplied together in one update", async () => {
     const school = await createTestSchool({ name: "Together School" });
-    await prisma.school.update({ where: { id: school.id }, data: { code: null } });
+    await fixturePrisma.school.update({ where: { id: school.id }, data: { code: null } });
 
     const res = await request(app)
       .put(`/super-admin/schools/${school.id}`)

@@ -1,7 +1,7 @@
 import { createWithSections } from "../../modules/academics/grades/grade.repository";
 import request from "supertest";
 import {
-  app, prisma, cleanDatabase, disconnectDatabase, createTestSchool, createTestUser,
+  app, fixturePrisma, cleanDatabase, disconnectDatabase, createTestSchool, createTestUser,
   createTestAcademicYear, createTestGrade, loginAs, authHeader,
 } from "../helpers";
 
@@ -68,5 +68,5 @@ it("requires authentication, admin writes and valid inputs", async () => {
 it("rolls the grade back if its nested sections violate uniqueness", async () => {
   const input = { name: "Rollback", displayOrder: 4, academicYearId: yearId };
   await expect(createWithSections(schoolId, input, ["A", "A"])).rejects.toMatchObject({ code: "P2002" });
-  expect(await prisma.grade.count({ where: input })).toBe(0);
+  expect(await fixturePrisma.grade.count({ where: input })).toBe(0);
 });

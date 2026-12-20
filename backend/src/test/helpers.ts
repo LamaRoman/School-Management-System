@@ -2,7 +2,7 @@
  * Test Helpers for Zentara Shikshya Backend
  *
  * Provides:
- * - cleanDatabase()      — truncates all tables between test suites
+ * - cleanDatabase()      — clears tables between test suites
  * - Factory functions     — create test entities with sensible defaults
  * - loginAs()            — authenticate via supertest and return tokens
  * - authHeader()         — build Authorization header from token
@@ -11,105 +11,98 @@
 import request from "supertest";
 import bcrypt from "bcryptjs";
 import app from "../app";
+import { PrismaClient } from "@prisma/client";
+import { env } from "../config/env";
 import prisma from "../utils/prisma";
 
-// ─── Database cleanup ───────────────────────────────────
-// Truncate all tables in reverse-FK order. Uses raw SQL for speed.
-// This runs between test suites (beforeAll), NOT between individual tests,
-// to keep the test suite fast.
+// Fixtures use a dedicated client so the application can run as the restricted
+// role while setup and cleanup can see all schools in the disposable database.
+const appDatabase = new URL(env.DATABASE_URL);
+const fixtureDatabase = new URL(process.env.TEST_FIXTURE_DATABASE_URL || env.DATABASE_URL);
+const databaseName = decodeURIComponent(appDatabase.pathname.slice(1));
 
-// Guards cleanDatabase() against ever running outside a dedicated test
-// database. Without .env.test, `dotenv -e .env.test` silently falls through
-// to whatever DATABASE_URL app.ts's own dotenv.config() loads (backend/.env
-// — the real dev database), and the deleteMany transaction below then wipes
-// every table in it. That happened once. This check makes it fail loudly
-// instead of silently, the moment cleanDatabase() is called.
-function assertSafeToWipe(): void {
-  const url = process.env.DATABASE_URL || "";
-  const dbName = url.split("?")[0].split("/").pop() || "";
-  const looksLikeTestDb = /test/i.test(dbName);
-
-  if (process.env.NODE_ENV !== "test" || !looksLikeTestDb) {
-    throw new Error(
-      `Refusing to run cleanDatabase(): this looks like it would truncate a ` +
-        `non-test database.\n` +
-        `  NODE_ENV = "${process.env.NODE_ENV}" (must be "test")\n` +
-        `  database  = "${dbName}" (name must contain "test")\n` +
-        `Fix: create backend/.env.test with NODE_ENV=test and a DATABASE_URL ` +
-        `pointing at a database whose name contains "test" (see TESTING.md).`
-    );
-  }
+if (
+  env.NODE_ENV !== "test" ||
+  !/test/i.test(databaseName) ||
+  (appDatabase.searchParams.get("host") || appDatabase.hostname) !== (fixtureDatabase.searchParams.get("host") || fixtureDatabase.hostname) ||
+  (appDatabase.port || "5432") !== (fixtureDatabase.port || "5432") ||
+  appDatabase.pathname !== fixtureDatabase.pathname ||
+  (appDatabase.searchParams.get("schema") || "public") !== (fixtureDatabase.searchParams.get("schema") || "public")
+) {
+  throw new Error("App and fixture connections must point to the same dedicated test database and schema.");
 }
 
-export async function cleanDatabase(): Promise<void> {
-  assertSafeToWipe();
+export const fixturePrisma = new PrismaClient({
+  datasources: { db: { url: fixtureDatabase.toString() } },
+});
 
+export async function cleanDatabase(): Promise<void> {
   // Order matters: children before parents to avoid FK violations.
   // $transaction ensures atomicity.
-  await prisma.$transaction([
+  await fixturePrisma.$transaction([
     // Auth / security tables
-    prisma.tokenBlocklist.deleteMany(),
-    prisma.loginAttempt.deleteMany(),
-    prisma.refreshToken.deleteMany(),
+    fixturePrisma.tokenBlocklist.deleteMany(),
+    fixturePrisma.loginAttempt.deleteMany(),
+    fixturePrisma.refreshToken.deleteMany(),
 
     // Audit
-    prisma.auditLog.deleteMany(),
+    fixturePrisma.auditLog.deleteMany(),
 
-    prisma.stockDocumentLine.deleteMany(),
-    prisma.stockDocument.deleteMany(),
-    prisma.stockItem.deleteMany(),
-    prisma.stockCategory.deleteMany(),
-    prisma.stockGroup.deleteMany(),
-    prisma.bankReconciliationMatch.deleteMany(),
-    prisma.accountingLine.deleteMany(),
-    prisma.accountingJournal.deleteMany(),
-    prisma.accountingLedger.deleteMany(),
+    fixturePrisma.stockDocumentLine.deleteMany(),
+    fixturePrisma.stockDocument.deleteMany(),
+    fixturePrisma.stockItem.deleteMany(),
+    fixturePrisma.stockCategory.deleteMany(),
+    fixturePrisma.stockGroup.deleteMany(),
+    fixturePrisma.bankReconciliationMatch.deleteMany(),
+    fixturePrisma.accountingLine.deleteMany(),
+    fixturePrisma.accountingJournal.deleteMany(),
+    fixturePrisma.accountingLedger.deleteMany(),
 
     // Fee tables
-    prisma.feePayment.deleteMany(),
-    prisma.feeNotice.deleteMany(),
-    prisma.studentFeeAssignment.deleteMany(),
-    prisma.studentFeeOverride.deleteMany(),
-    prisma.feeStructure.deleteMany(),
-    prisma.receiptCounter.deleteMany(),
-    prisma.feeCategory.deleteMany(),
+    fixturePrisma.feePayment.deleteMany(),
+    fixturePrisma.feeNotice.deleteMany(),
+    fixturePrisma.studentFeeAssignment.deleteMany(),
+    fixturePrisma.studentFeeOverride.deleteMany(),
+    fixturePrisma.feeStructure.deleteMany(),
+    fixturePrisma.receiptCounter.deleteMany(),
+    fixturePrisma.feeCategory.deleteMany(),
 
     // Parent-student links
-    prisma.parentStudent.deleteMany(),
+    fixturePrisma.parentStudent.deleteMany(),
 
     // Academic tables
-    prisma.seatAllocation.deleteMany(),
-    prisma.examRoom.deleteMany(),
-    prisma.examRoutine.deleteMany(),
-    prisma.observationResult.deleteMany(),
-    prisma.observationCategory.deleteMany(),
-    prisma.dailyAttendance.deleteMany(),
-    prisma.attendance.deleteMany(),
-    prisma.consolidatedResult.deleteMany(),
-    prisma.mark.deleteMany(),
-    prisma.homework.deleteMany(),
-    prisma.admission.deleteMany(),
-    prisma.notice.deleteMany(),
-    prisma.gradingPolicy.deleteMany(),
-    prisma.examResultStatus.deleteMany(),
-    prisma.teacherAssignment.deleteMany(),
+    fixturePrisma.seatAllocation.deleteMany(),
+    fixturePrisma.examRoom.deleteMany(),
+    fixturePrisma.examRoutine.deleteMany(),
+    fixturePrisma.observationResult.deleteMany(),
+    fixturePrisma.observationCategory.deleteMany(),
+    fixturePrisma.dailyAttendance.deleteMany(),
+    fixturePrisma.attendance.deleteMany(),
+    fixturePrisma.consolidatedResult.deleteMany(),
+    fixturePrisma.mark.deleteMany(),
+    fixturePrisma.homework.deleteMany(),
+    fixturePrisma.admission.deleteMany(),
+    fixturePrisma.notice.deleteMany(),
+    fixturePrisma.gradingPolicy.deleteMany(),
+    fixturePrisma.examResultStatus.deleteMany(),
+    fixturePrisma.teacherAssignment.deleteMany(),
 
     // Core entities (must come after their dependents)
-    prisma.user.deleteMany(),
-    prisma.student.deleteMany(),
-    prisma.subject.deleteMany(),
-    prisma.section.deleteMany(),
-    prisma.examType.deleteMany(),
-    prisma.grade.deleteMany(),
-    prisma.teacher.deleteMany(),
-    prisma.reportCardSettings.deleteMany(),
-    prisma.academicYear.deleteMany(),
-    prisma.school.deleteMany(),
+    fixturePrisma.user.deleteMany(),
+    fixturePrisma.student.deleteMany(),
+    fixturePrisma.subject.deleteMany(),
+    fixturePrisma.section.deleteMany(),
+    fixturePrisma.examType.deleteMany(),
+    fixturePrisma.grade.deleteMany(),
+    fixturePrisma.teacher.deleteMany(),
+    fixturePrisma.reportCardSettings.deleteMany(),
+    fixturePrisma.academicYear.deleteMany(),
+    fixturePrisma.school.deleteMany(),
   ]);
 }
 
 export async function disconnectDatabase(): Promise<void> {
-  await prisma.$disconnect();
+  await Promise.all([fixturePrisma.$disconnect(), prisma.$disconnect()]);
 }
 
 // ─── Factory functions ──────────────────────────────────
@@ -124,7 +117,7 @@ export async function createTestSchool(overrides: Partial<{
   address: string;
 }> = {}) {
   schoolCounter++;
-  return prisma.school.create({
+  return fixturePrisma.school.create({
     data: {
       name: overrides.name ?? `Test School ${schoolCounter}`,
       code: overrides.code ?? `TS${schoolCounter}`,
@@ -148,7 +141,7 @@ export async function createTestUser(
   const plainPassword = overrides.password ?? "Test@123";
   const hashedPassword = await bcrypt.hash(plainPassword, 4); // low rounds for speed
 
-  return prisma.user.create({
+  return fixturePrisma.user.create({
     data: {
       email,
       password: hashedPassword,
@@ -168,7 +161,7 @@ export async function createTestAcademicYear(
     isActive: boolean;
   }> = {},
 ) {
-  return prisma.academicYear.create({
+  return fixturePrisma.academicYear.create({
     data: {
       schoolId,
       yearBS: overrides.yearBS ?? "2081",
@@ -184,7 +177,7 @@ export async function createTestGrade(
     displayOrder: number;
   }> = {},
 ) {
-  return prisma.grade.create({
+  return fixturePrisma.grade.create({
     data: {
       name: overrides.name ?? "Grade I",
       displayOrder: overrides.displayOrder ?? 1,
@@ -197,7 +190,7 @@ export async function createTestSection(
   gradeId: string,
   overrides: Partial<{ name: string }> = {},
 ) {
-  return prisma.section.create({
+  return fixturePrisma.section.create({
     data: {
       name: overrides.name ?? "A",
       gradeId,
@@ -214,7 +207,7 @@ export async function createTestStudent(
     photo: string;
   }> = {},
 ) {
-  return prisma.student.create({
+  return fixturePrisma.student.create({
     data: {
       name: overrides.name ?? "Test Student",
       sectionId,
@@ -232,7 +225,7 @@ export async function createTestFeeCategory(
     description: string;
   }> = {},
 ) {
-  return prisma.feeCategory.create({
+  return fixturePrisma.feeCategory.create({
     data: {
       schoolId,
       name: overrides.name ?? `Fee Category ${Date.now()}`,
@@ -248,7 +241,7 @@ export async function createTestTeacher(
     email: string;
   }> = {},
 ) {
-  return prisma.teacher.create({
+  return fixturePrisma.teacher.create({
     data: {
       schoolId,
       name: overrides.name ?? "Test Teacher",

@@ -3,7 +3,7 @@
 import request from "supertest";
 import {
   app,
-  prisma,
+  fixturePrisma,
   cleanDatabase,
   disconnectDatabase,
   seedSchoolContext,
@@ -55,7 +55,7 @@ describe("Teacher deactivate/reactivate cycles", () => {
     await request(app).delete(`/teachers/${teacherId}`).set("Authorization", authHeader(adminToken));
     await request(app).delete(`/teachers/${teacherId}`).set("Authorization", authHeader(adminToken));
 
-    const user = await prisma.user.findFirstOrThrow({ where: { teacherId } });
+    const user = await fixturePrisma.user.findFirstOrThrow({ where: { teacherId } });
     expect(user.isActive).toBe(false);
     expect(user.email).toBe(`deleted_${user.id}_${email}`);
     // The bug: `deleted_<id>_deleted_<id>_<email>`
@@ -69,7 +69,7 @@ describe("Teacher deactivate/reactivate cycles", () => {
       .send({ isActive: true });
     expect(res.status).toBe(200);
 
-    const user = await prisma.user.findFirstOrThrow({ where: { teacherId } });
+    const user = await fixturePrisma.user.findFirstOrThrow({ where: { teacherId } });
     expect(user.email).toBe(email);
     expect(user.isActive).toBe(true);
 
@@ -78,20 +78,20 @@ describe("Teacher deactivate/reactivate cycles", () => {
   });
 
   it("repairs an email already stacked by the old code", async () => {
-    const user = await prisma.user.findFirstOrThrow({ where: { teacherId } });
+    const user = await fixturePrisma.user.findFirstOrThrow({ where: { teacherId } });
     // Reproduce the corruption the previous implementation left behind.
-    await prisma.user.update({
+    await fixturePrisma.user.update({
       where: { id: user.id },
       data: { isActive: false, email: `deleted_${user.id}_deleted_${user.id}_${email}` },
     });
-    await prisma.teacher.update({ where: { id: teacherId }, data: { isActive: false } });
+    await fixturePrisma.teacher.update({ where: { id: teacherId }, data: { isActive: false } });
 
     await request(app)
       .put(`/teachers/${teacherId}`)
       .set("Authorization", authHeader(adminToken))
       .send({ isActive: true });
 
-    const repaired = await prisma.user.findFirstOrThrow({ where: { teacherId } });
+    const repaired = await fixturePrisma.user.findFirstOrThrow({ where: { teacherId } });
     expect(repaired.email).toBe(email);
 
     const login = await request(app).post("/auth/login").send({ email, password });
@@ -106,7 +106,7 @@ describe("Teacher with no linked login account", () => {
 
   beforeAll(async () => {
     // Mirrors a teacher created before login accounts were linked.
-    const orphan = await prisma.teacher.create({
+    const orphan = await fixturePrisma.teacher.create({
       data: { schoolId: ctx.school.id, name: "Orphan Teacher", email: "orphan@provisioning.test" },
     });
     orphanId = orphan.id;
@@ -130,12 +130,12 @@ describe("Teacher with no linked login account", () => {
     expect(res.status).toBe(409);
     expect(res.body.error).toMatch(/no login account/i);
 
-    const after = await prisma.teacher.findUniqueOrThrow({ where: { id: orphanId } });
+    const after = await fixturePrisma.teacher.findUniqueOrThrow({ where: { id: orphanId } });
     expect(after.email).toBe("orphan@provisioning.test");
   });
 
   it("rejects reactivation instead of implying access was restored", async () => {
-    await prisma.teacher.update({ where: { id: orphanId }, data: { isActive: false } });
+    await fixturePrisma.teacher.update({ where: { id: orphanId }, data: { isActive: false } });
 
     const res = await request(app)
       .put(`/teachers/${orphanId}`)
@@ -146,7 +146,7 @@ describe("Teacher with no linked login account", () => {
   });
 
   it("still allows deactivating — there is simply no account to disable", async () => {
-    await prisma.teacher.update({ where: { id: orphanId }, data: { isActive: true } });
+    await fixturePrisma.teacher.update({ where: { id: orphanId }, data: { isActive: true } });
 
     const res = await request(app)
       .put(`/teachers/${orphanId}`)
@@ -165,7 +165,7 @@ describe("Duplicate teacher email guard", () => {
   it("blocks a second active teacher on an address held without a login", async () => {
     // An accountless record still occupies the address as far as staff are
     // concerned, and `teachers.email` has no unique index to catch it.
-    await prisma.teacher.create({
+    await fixturePrisma.teacher.create({
       data: { schoolId: ctx.school.id, name: "Holder", email, isActive: true },
     });
 
@@ -176,7 +176,7 @@ describe("Duplicate teacher email guard", () => {
     expect(res.status).toBe(409);
     expect(res.body.error).toMatch(/Holder is already using/i);
 
-    expect(await prisma.teacher.count({ where: { email, isActive: true } })).toBe(1);
+    expect(await fixturePrisma.teacher.count({ where: { email, isActive: true } })).toBe(1);
   });
 
   it("blocks reassigning that address to another teacher via edit", async () => {
@@ -229,8 +229,8 @@ describe("Deactivation is atomic", () => {
       .delete(`/teachers/${created.body.data.id}`)
       .set("Authorization", authHeader(adminToken));
 
-    const teacher = await prisma.teacher.findUniqueOrThrow({ where: { id: created.body.data.id } });
-    const user = await prisma.user.findFirstOrThrow({ where: { teacherId: created.body.data.id } });
+    const teacher = await fixturePrisma.teacher.findUniqueOrThrow({ where: { id: created.body.data.id } });
+    const user = await fixturePrisma.user.findFirstOrThrow({ where: { teacherId: created.body.data.id } });
     expect(teacher.isActive).toBe(false);
     expect(user.isActive).toBe(false);
 
@@ -249,9 +249,9 @@ describe("Deactivation is atomic", () => {
       .delete(`/students/${created.body.data.id}`)
       .set("Authorization", authHeader(adminToken));
 
-    const student = await prisma.student.findUniqueOrThrow({ where: { id: created.body.data.id } });
+    const student = await fixturePrisma.student.findUniqueOrThrow({ where: { id: created.body.data.id } });
     expect(student.isActive).toBe(false);
-    expect(await prisma.user.count({ where: { studentId: created.body.data.id } })).toBe(0);
+    expect(await fixturePrisma.user.count({ where: { studentId: created.body.data.id } })).toBe(0);
   });
 });
 
@@ -285,7 +285,7 @@ describe("Failed logins do not reveal whether an account exists", () => {
 
 describe("Reset password provisions a missing account", () => {
   it("creates a working login from the teacher's own email", async () => {
-    const orphan = await prisma.teacher.create({
+    const orphan = await fixturePrisma.teacher.create({
       data: { schoolId: ctx.school.id, name: "Repair Me", email: "repair.me@provisioning.test" },
     });
 
@@ -311,7 +311,7 @@ describe("Reset password provisions a missing account", () => {
   });
 
   it("accepts an explicit email when the record has none", async () => {
-    const orphan = await prisma.teacher.create({
+    const orphan = await fixturePrisma.teacher.create({
       data: { schoolId: ctx.school.id, name: "No Email Teacher" },
     });
 
@@ -329,7 +329,7 @@ describe("Reset password provisions a missing account", () => {
     expect(res.status).toBe(200);
 
     // The teacher's own email column is brought in step with the login address.
-    const after = await prisma.teacher.findUniqueOrThrow({ where: { id: orphan.id } });
+    const after = await fixturePrisma.teacher.findUniqueOrThrow({ where: { id: orphan.id } });
     expect(after.email).toBe("supplied@provisioning.test");
 
     const login = await request(app)
@@ -339,7 +339,7 @@ describe("Reset password provisions a missing account", () => {
   });
 
   it("refuses an email already used by another account", async () => {
-    const orphan = await prisma.teacher.create({
+    const orphan = await fixturePrisma.teacher.create({
       data: { schoolId: ctx.school.id, name: "Clash Teacher", email: "admin@provisioning.test" },
     });
 
@@ -350,11 +350,11 @@ describe("Reset password provisions a missing account", () => {
     expect(res.status).toBe(409);
     expect(res.body.error).toMatch(/already used/i);
 
-    expect(await prisma.user.count({ where: { teacherId: orphan.id } })).toBe(0);
+    expect(await fixturePrisma.user.count({ where: { teacherId: orphan.id } })).toBe(0);
   });
 
   it("does not hand a deactivated teacher a working login", async () => {
-    const orphan = await prisma.teacher.create({
+    const orphan = await fixturePrisma.teacher.create({
       data: {
         schoolId: ctx.school.id,
         name: "Inactive Teacher",
@@ -370,7 +370,7 @@ describe("Reset password provisions a missing account", () => {
     expect(res.status).toBe(200);
     expect(res.body.data.message).toMatch(/reactivate/i);
 
-    const created = await prisma.user.findFirstOrThrow({ where: { teacherId: orphan.id } });
+    const created = await fixturePrisma.user.findFirstOrThrow({ where: { teacherId: orphan.id } });
     expect(created.isActive).toBe(false);
 
     const blocked = await request(app)
@@ -405,7 +405,7 @@ describe("Reset password provisions a missing account", () => {
     expect(res.body.data.message).toMatch(/password reset/i);
 
     expect((await request(app).post("/auth/login").send({ email, password: "After@123" })).status).toBe(200);
-    expect(await prisma.user.count({ where: { teacherId: created.body.data.id } })).toBe(1);
+    expect(await fixturePrisma.user.count({ where: { teacherId: created.body.data.id } })).toBe(1);
   });
 });
 
@@ -416,7 +416,7 @@ describe("Student registration without sign-in accounts", () => {
     const response = await request(app).post("/students").set("Authorization", auth())
       .send({ name: "Cycle Student", sectionId: ctx.section.id }).expect(201);
     const studentId = response.body.data.id;
-    const user = await prisma.user.create({
+    const user = await fixturePrisma.user.create({
       data: { role: "STUDENT", email: "retired.student@provisioning.test", password: "unused", isActive: false,
         studentId, schoolId: ctx.school.id },
     });
@@ -424,7 +424,7 @@ describe("Student registration without sign-in accounts", () => {
     const restored = await request(app).put(`/students/${studentId}`).set("Authorization", auth())
       .send({ isActive: true }).expect(200);
     expect(restored.body.data.isActive).toBe(true);
-    expect(await prisma.user.findUnique({ where: { id: user.id } })).toMatchObject({
+    expect(await fixturePrisma.user.findUnique({ where: { id: user.id } })).toMatchObject({
       email: user.email, isActive: false,
     });
   });
@@ -433,7 +433,7 @@ describe("Student registration without sign-in accounts", () => {
     const response = await request(app).post("/students/bulk").set("Authorization", auth())
       .send({ sectionId: ctx.section.id, students: [{ name: "Bulk One" }, { name: "Bulk Two" }] }).expect(201);
     expect(response.body.data).toHaveLength(2);
-    expect(await prisma.user.count({ where: { studentId: { in: response.body.data.map(student => student.id) } } })).toBe(0);
+    expect(await fixturePrisma.user.count({ where: { studentId: { in: response.body.data.map(student => student.id) } } })).toBe(0);
   });
 
   it("rolls back the full batch when two imported students have the same roll number", async () => {
@@ -441,7 +441,7 @@ describe("Student registration without sign-in accounts", () => {
       .send({ sectionId: ctx.section.id, students: [
         { name: "First Atomic Import", rollNo: 45 }, { name: "Second Atomic Import", rollNo: 45 },
       ] }).expect(409);
-    expect(await prisma.student.count({ where: { sectionId: ctx.section.id, rollNo: 45 } })).toBe(0);
+    expect(await fixturePrisma.student.count({ where: { sectionId: ctx.section.id, rollNo: 45 } })).toBe(0);
   });
 });
 
@@ -452,8 +452,8 @@ it("preserves the teacher roster, all-teachers list, and school-scoped detail co
     .send({ name: "Roster Teacher", email, password: "Teach@123" }).expect(201);
   const teacher = created.body.data;
   const linkedUser = { id: expect.any(String), email, isActive: true };
-  const foreignSchool = await prisma.school.create({ data: { name: "Other Teacher School", code: "OTR" } });
-  const foreignTeacher = await prisma.teacher.create({ data: { schoolId: foreignSchool.id, name: "Other Teacher" } });
+  const foreignSchool = await fixturePrisma.school.create({ data: { name: "Other Teacher School", code: "OTR" } });
+  const foreignTeacher = await fixturePrisma.teacher.create({ data: { schoolId: foreignSchool.id, name: "Other Teacher" } });
 
   const active = await request(app).get("/teachers").set("Authorization", auth).expect(200);
   expect(active.body.data).toContainEqual(expect.objectContaining({ id: teacher.id, assignments: [], user: linkedUser }));

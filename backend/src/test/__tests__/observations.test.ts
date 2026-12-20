@@ -1,5 +1,5 @@
 import request from "supertest";
-import { app, authHeader, cleanDatabase, disconnectDatabase, loginAs, prisma, seedSchoolContext } from "../helpers";
+import { app, authHeader, cleanDatabase, disconnectDatabase, loginAs, fixturePrisma, seedSchoolContext } from "../helpers";
 
 beforeAll(cleanDatabase);
 afterAll(async () => {
@@ -10,7 +10,7 @@ afterAll(async () => {
 it("preserves category ordering, atomic creation, and the section and student grade responses", async () => {
   const school = await seedSchoolContext({ schoolCode: "OBS" });
   const auth = authHeader((await loginAs(school.admin.email)).token);
-  const term = await prisma.examType.create({ data: { academicYearId: school.year.id, name: "First Term" } });
+  const term = await fixturePrisma.examType.create({ data: { academicYearId: school.year.id, name: "First Term" } });
   const root = "/observations";
   const studentPath = `${root}/student/${school.student.id}/${term.id}`;
   const get = (path: string) => request(app).get(path).set("Authorization", auth);

@@ -2,7 +2,7 @@ import { DeleteObjectCommand, PutObjectCommand, S3Client } from "@aws-sdk/client
 import request from "supertest";
 import sharp from "sharp";
 import {
-  app, authHeader, cleanDatabase, createTestTeacher, createTestUser, disconnectDatabase, loginAs, prisma, seedSchoolContext,
+  app, authHeader, cleanDatabase, createTestTeacher, createTestUser, disconnectDatabase, loginAs, fixturePrisma, seedSchoolContext,
 } from "../helpers";
 
 const bucket = "disposable-communications-bucket";
@@ -21,7 +21,7 @@ beforeAll(async () => {
   await cleanDatabase();
   school = await seedSchoolContext({ schoolCode: "COMMS" });
   other = await seedSchoolContext({ schoolCode: "NOURL" });
-  await prisma.school.update({ where: { id: school.school.id }, data: { websiteUrl: "https://communications.example.test" } });
+  await fixturePrisma.school.update({ where: { id: school.school.id }, data: { websiteUrl: "https://communications.example.test" } });
   admin = authHeader((await loginAs(school.admin.email)).token);
   outsideAdmin = authHeader((await loginAs(other.admin.email)).token);
   const teacherProfile = await createTestTeacher(school.school.id);
@@ -111,10 +111,10 @@ it("keeps the current public announcement during a failed upload and serializes 
   jest.mocked(S3Client.prototype.send).mockImplementationOnce(async () => { throw new Error("Test upload failure"); });
   await publish().expect(500);
   await fetchPublic().expect(200, { data: { id: first.id, imageUrl: first.imageUrl } });
-  expect(await prisma.announcement.count({ where: { schoolId: school.school.id } })).toBe(1);
+  expect(await fixturePrisma.announcement.count({ where: { schoolId: school.school.id } })).toBe(1);
 
   const [second, third] = await Promise.all([publish().expect(201), publish().expect(201)]);
-  expect(await prisma.announcement.count({ where: { schoolId: school.school.id, isActive: true } })).toBe(1);
+  expect(await fixturePrisma.announcement.count({ where: { schoolId: school.school.id, isActive: true } })).toBe(1);
   expect([second.body.data.id, third.body.data.id]).toContain((await fetchPublic().expect(200)).body.data.id);
 
   const path = "/announcements/" + first.id;

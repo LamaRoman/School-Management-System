@@ -8,7 +8,7 @@
 import request from "supertest";
 import {
   app,
-  prisma,
+  fixturePrisma,
   cleanDatabase,
   disconnectDatabase,
   createTestSchool,
@@ -97,7 +97,7 @@ describe("POST /promotion/promote — student membership", () => {
       promotions: [{ studentId: foreignStudentId, action: "GRADUATE" }],
     }).expect(400);
 
-    const foreign = await prisma.student.findUniqueOrThrow({ where: { id: foreignStudentId } });
+    const foreign = await fixturePrisma.student.findUniqueOrThrow({ where: { id: foreignStudentId } });
     expect(foreign.status).toBe("ACTIVE");
     expect(foreign.isActive).toBe(true);
   });
@@ -110,7 +110,7 @@ describe("POST /promotion/promote — student membership", () => {
       promotions: [{ studentId: foreignStudentId, action: "PROMOTE" }],
     }).expect(400);
 
-    const foreign = await prisma.student.findUniqueOrThrow({ where: { id: foreignStudentId } });
+    const foreign = await fixturePrisma.student.findUniqueOrThrow({ where: { id: foreignStudentId } });
     expect(foreign.sectionId).toBe(foreignSectionId);
   });
 
@@ -124,7 +124,7 @@ describe("POST /promotion/promote — student membership", () => {
       promotions: [{ studentId: otherGradeStudent.id, action: "PROMOTE" }],
     }).expect(400);
 
-    const after = await prisma.student.findUniqueOrThrow({ where: { id: otherGradeStudent.id } });
+    const after = await fixturePrisma.student.findUniqueOrThrow({ where: { id: otherGradeStudent.id } });
     expect(after.sectionId).toBe(topSectionId);
   });
 
@@ -141,7 +141,7 @@ describe("POST /promotion/promote — student membership", () => {
       ],
     }).expect(400);
 
-    const after = await prisma.student.findUniqueOrThrow({ where: { id: ours.id } });
+    const after = await fixturePrisma.student.findUniqueOrThrow({ where: { id: ours.id } });
     expect(after.sectionId).toBe(srcSectionId);
   });
 });
@@ -163,7 +163,7 @@ describe("POST /promotion/promote — atomicity", () => {
       ],
     }).expect(400);
 
-    const graduated = await prisma.student.findUniqueOrThrow({ where: { id: toGraduate.id } });
+    const graduated = await fixturePrisma.student.findUniqueOrThrow({ where: { id: toGraduate.id } });
     expect(graduated.status).toBe("ACTIVE");
     expect(graduated.isActive).toBe(true);
   });
@@ -188,38 +188,38 @@ describe("POST /promotion/promote — happy path", () => {
 
     expect(res.body.data).toMatchObject({ promoted: 1, retained: 1, graduated: 1 });
 
-    const promoted = await prisma.student.findUniqueOrThrow({ where: { id: promoteMe.id } });
+    const promoted = await fixturePrisma.student.findUniqueOrThrow({ where: { id: promoteMe.id } });
     expect(promoted.sectionId).toBe(nextSectionId);
     expect(promoted.status).toBe("ACTIVE");
     expect(promoted.rollNo).toBeNull();
 
-    const retained = await prisma.student.findUniqueOrThrow({ where: { id: retainMe.id } });
+    const retained = await fixturePrisma.student.findUniqueOrThrow({ where: { id: retainMe.id } });
     expect(retained.sectionId).toBe(sameSectionId);
     expect(retained.status).toBe("ACTIVE");
 
-    const graduated = await prisma.student.findUniqueOrThrow({ where: { id: graduateMe.id } });
+    const graduated = await fixturePrisma.student.findUniqueOrThrow({ where: { id: graduateMe.id } });
     expect(graduated.status).toBe("GRADUATED");
     expect(graduated.isActive).toBe(false);
   });
 });
 
 it("copies the year structure atomically, including subject settings and active observation categories", async () => {
-  const source = await prisma.academicYear.findUniqueOrThrow({ where: { id: sourceYearId } });
+  const source = await fixturePrisma.academicYear.findUniqueOrThrow({ where: { id: sourceYearId } });
   const target = await createTestAcademicYear(source.schoolId, { yearBS: "2083", isActive: false });
-  const term = await prisma.examType.create({
+  const term = await fixturePrisma.examType.create({
     data: { academicYearId: sourceYearId, name: "Copy term", isFinal: true, paperSize: "A4" },
   });
-  const existingTerm = await prisma.examType.create({ data: { academicYearId: target.id, name: term.name } });
+  const existingTerm = await fixturePrisma.examType.create({ data: { academicYearId: target.id, name: term.name } });
   const emptyGrade = await createTestGrade(sourceYearId, { name: "No sections", displayOrder: 11 });
-  await prisma.subject.create({
+  await fixturePrisma.subject.create({
     data: {
       gradeId: srcGradeId, name: "Science", fullTheoryMarks: 75, fullPracticalMarks: 25, creditHour: 3, isOptional: true,
     },
   });
-  await prisma.gradingPolicy.create({
+  await fixturePrisma.gradingPolicy.create({
     data: { gradeId: srcGradeId, examTypeId: term.id, weightagePercent: 60 },
   });
-  await prisma.observationCategory.createMany({
+  await fixturePrisma.observationCategory.createMany({
     data: [{ gradeId: srcGradeId, name: "Active" }, { gradeId: srcGradeId, name: "Archived", isActive: false }],
   });
 
@@ -227,9 +227,9 @@ it("copies the year structure atomically, including subject settings and active 
     .send({ sourceYearId, targetYearId: target.id });
 
   await copy().expect(409);
-  expect(await prisma.grade.count({ where: { academicYearId: target.id } })).toBe(0);
-  expect(await prisma.examType.count({ where: { academicYearId: target.id } })).toBe(1);
-  await prisma.examType.delete({ where: { id: existingTerm.id } });
+  expect(await fixturePrisma.grade.count({ where: { academicYearId: target.id } })).toBe(0);
+  expect(await fixturePrisma.examType.count({ where: { academicYearId: target.id } })).toBe(1);
+  await fixturePrisma.examType.delete({ where: { id: existingTerm.id } });
 
   const results = await Promise.all([copy(), copy()]);
   expect(results.map(result => result.status).sort()).toEqual([200, 400]);
@@ -237,7 +237,7 @@ it("copies the year structure atomically, including subject settings and active 
     message: "Copied 3 grades, 1 exam types, and grading policies to 2083 B.S.", gradesCreated: 3, examTypesCreated: 1,
   });
 
-  const grades = await prisma.grade.findMany({
+  const grades = await fixturePrisma.grade.findMany({
     where: { academicYearId: target.id },
     include: { sections: true, subjects: true, observationCategories: true, gradingPolicies: { include: { examType: true } } },
   });

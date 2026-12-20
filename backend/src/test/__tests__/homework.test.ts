@@ -1,6 +1,6 @@
 import request from "supertest";
 import {
-  app, authHeader, cleanDatabase, createTestTeacher, createTestUser, disconnectDatabase, loginAs, prisma,
+  app, authHeader, cleanDatabase, createTestTeacher, createTestUser, disconnectDatabase, loginAs, fixturePrisma,
   seedSchoolContext,
 } from "../helpers";
 
@@ -16,7 +16,7 @@ it("preserves homework creation, author-only lists and edits, and soft deletion"
   const teacherUser = await createTestUser(school.school.id, "TEACHER", { teacherId: teacher.id });
   const adminAuth = authHeader((await loginAs(school.admin.email)).token);
   const teacherAuth = authHeader((await loginAs(teacherUser.email)).token);
-  const subject = await prisma.subject.create({
+  const subject = await fixturePrisma.subject.create({
     data: { gradeId: school.grade.id, name: "English", fullTheoryMarks: 100 },
   });
   const base = {
@@ -25,7 +25,7 @@ it("preserves homework creation, author-only lists and edits, and soft deletion"
   };
   const create = (auth: string) => request(app).post("/homework").set("Authorization", auth).send(base);
   await create(teacherAuth).expect(403, { error: "You are not assigned to this section/subject" });
-  await prisma.teacherAssignment.create({
+  await fixturePrisma.teacherAssignment.create({
     data: { teacherId: teacher.id, sectionId: school.section.id, subjectId: subject.id },
   });
   const assigned = (await create(teacherAuth).expect(201)).body.data;

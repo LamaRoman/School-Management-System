@@ -9,7 +9,7 @@
 
 import request from "supertest";
 import {
-  app, prisma, cleanDatabase, disconnectDatabase, createTestSchool, createTestUser,
+  app, fixturePrisma, cleanDatabase, disconnectDatabase, createTestSchool, createTestUser,
   createTestTeacher, loginAs, authHeader,
 } from "../helpers";
 

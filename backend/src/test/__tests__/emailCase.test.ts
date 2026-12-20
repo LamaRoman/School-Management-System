@@ -9,7 +9,7 @@
 import request from "supertest";
 import {
   app,
-  prisma,
+  fixturePrisma,
   cleanDatabase,
   disconnectDatabase,
   seedSchoolContext,
@@ -79,7 +79,7 @@ describe("new accounts are stored lower-case", () => {
     const res = await request(app).post("/staff").set("Authorization", authHeader(adminToken))
       .send({ email: "  New.Accountant@Example.COM ", password: PASSWORD }).expect(201);
     expect(res.body.data.email).toBe("new.accountant@example.com");
-    expect((await prisma.user.findUniqueOrThrow({ where: { id: res.body.data.id } })).email).toBe("new.accountant@example.com");
+    expect((await fixturePrisma.user.findUniqueOrThrow({ where: { id: res.body.data.id } })).email).toBe("new.accountant@example.com");
     await login("NEW.ACCOUNTANT@example.com").expect(200);
   });
 
@@ -91,7 +91,7 @@ describe("new accounts are stored lower-case", () => {
   it("a teacher login is stored lower-case", async () => {
     const res = await request(app).post("/teachers").set("Authorization", authHeader(adminToken))
       .send({ name: "Case Teacher", email: "Case.Teacher@School.Edu.NP", password: PASSWORD }).expect(201);
-    const user = await prisma.user.findFirstOrThrow({ where: { teacherId: res.body.data.id } });
+    const user = await fixturePrisma.user.findFirstOrThrow({ where: { teacherId: res.body.data.id } });
     expect(user.email).toBe("case.teacher@school.edu.np");
     await login("Case.Teacher@school.edu.np").expect(200);
   });

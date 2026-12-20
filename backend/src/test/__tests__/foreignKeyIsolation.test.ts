@@ -22,7 +22,7 @@
 import request from "supertest";
 import {
   app,
-  prisma,
+  fixturePrisma,
   cleanDatabase,
   disconnectDatabase,
   createTestSchool,
@@ -71,24 +71,24 @@ async function seedSchool(name: string, code: string, into: Ids): Promise<string
   into.studentOneId = (await createTestStudent(into.sectionOneId, { name: "Student", rollNo: 1 })).id;
 
   into.subjectOneId = (
-    await prisma.subject.create({
+    await fixturePrisma.subject.create({
       data: { name: "Maths", gradeId: gradeOne.id, fullTheoryMarks: 100, fullPracticalMarks: 0 },
     })
   ).id;
   into.subjectTwoId = (
-    await prisma.subject.create({
+    await fixturePrisma.subject.create({
       data: { name: "Maths", gradeId: gradeTwo.id, fullTheoryMarks: 100, fullPracticalMarks: 0 },
     })
   ).id;
 
   into.examTypeId = (
-    await prisma.examType.create({
+    await fixturePrisma.examType.create({
       data: { name: "First Terminal", academicYearId: year.id, displayOrder: 1 },
     })
   ).id;
 
   into.teacherId = (
-    await prisma.teacher.create({ data: { name: `${code} Teacher`, schoolId: school.id } })
+    await fixturePrisma.teacher.create({ data: { name: `${code} Teacher`, schoolId: school.id } })
   ).id;
 
   // A second year in the same school — the cross-parent case that has nothing
@@ -99,7 +99,7 @@ async function seedSchool(name: string, code: string, into: Ids): Promise<string
     await createTestGrade(otherYear.id, { name: "Grade I", displayOrder: 1 })
   ).id;
   into.otherYearExamTypeId = (
-    await prisma.examType.create({
+    await fixturePrisma.examType.create({
       data: { name: "First Terminal", academicYearId: otherYear.id, displayOrder: 1 },
     })
   ).id;
@@ -403,16 +403,16 @@ describe.each(endpoints)("$endpoint", ({ endpoint, method, path, valid, cases })
     expect(res.status).toBeLessThan(300);
     // Clean up so repeated runs and the unique constraints stay happy.
     if (endpoint.startsWith("POST /teacher-assignments")) {
-      await prisma.teacherAssignment.deleteMany({ where: { sectionId: mine.sectionOneId } });
+      await fixturePrisma.teacherAssignment.deleteMany({ where: { sectionId: mine.sectionOneId } });
     }
     if (endpoint.startsWith("POST /homework")) {
-      await prisma.homework.deleteMany({ where: { sectionId: mine.sectionOneId } });
+      await fixturePrisma.homework.deleteMany({ where: { sectionId: mine.sectionOneId } });
     }
     if (endpoint.startsWith("POST /exam-routine")) {
-      await prisma.examRoutine.deleteMany({ where: { gradeId: mine.gradeOneId } });
+      await fixturePrisma.examRoutine.deleteMany({ where: { gradeId: mine.gradeOneId } });
     }
     if (endpoint.startsWith("POST /grading-policy")) {
-      await prisma.gradingPolicy.deleteMany({ where: { gradeId: mine.gradeOneId } });
+      await fixturePrisma.gradingPolicy.deleteMany({ where: { gradeId: mine.gradeOneId } });
     }
   });
 });
@@ -424,7 +424,7 @@ describe("exam routine by-id handlers are school-scoped", () => {
 
   beforeAll(async () => {
     foreignRoutineId = (
-      await prisma.examRoutine.create({
+      await fixturePrisma.examRoutine.create({
         data: {
           examTypeId: foreign.examTypeId,
           gradeId: foreign.gradeOneId,
@@ -442,7 +442,7 @@ describe("exam routine by-id handlers are school-scoped", () => {
       .send({ examDate: "2081/12/31" })
       .expect(404);
 
-    const untouched = await prisma.examRoutine.findUniqueOrThrow({ where: { id: foreignRoutineId } });
+    const untouched = await fixturePrisma.examRoutine.findUniqueOrThrow({ where: { id: foreignRoutineId } });
     expect(untouched.examDate).toBe("2081/01/10");
   });
 
@@ -453,12 +453,12 @@ describe("exam routine by-id handlers are school-scoped", () => {
       .expect(404);
 
     expect(
-      await prisma.examRoutine.count({ where: { id: foreignRoutineId } })
+      await fixturePrisma.examRoutine.count({ where: { id: foreignRoutineId } })
     ).toBe(1);
   });
 
   it("still edits and deletes its own school's entry", async () => {
-    const own = await prisma.examRoutine.create({
+    const own = await fixturePrisma.examRoutine.create({
       data: {
         examTypeId: mine.examTypeId,
         gradeId: mine.gradeOneId,
@@ -474,7 +474,7 @@ describe("exam routine by-id handlers are school-scoped", () => {
       .expect(200);
 
     expect(
-      (await prisma.examRoutine.findUniqueOrThrow({ where: { id: own.id } })).examDate
+      (await fixturePrisma.examRoutine.findUniqueOrThrow({ where: { id: own.id } })).examDate
     ).toBe("2081/02/11");
 
     await request(app)
@@ -482,7 +482,7 @@ describe("exam routine by-id handlers are school-scoped", () => {
       .set("Authorization", authHeader(adminToken))
       .expect(200);
 
-    expect(await prisma.examRoutine.count({ where: { id: own.id } })).toBe(0);
+    expect(await fixturePrisma.examRoutine.count({ where: { id: own.id } })).toBe(0);
   });
 });
 
@@ -494,9 +494,9 @@ describe("academic relationship updates", () => {
       .send({ name: "Blocked move", gradeId: foreign.gradeOneId }).expect(404);
     await request(app).put("/subjects/" + mine.subjectOneId).set("Authorization", authHeader(adminToken))
       .send({ name: "Blocked move", gradeId: foreign.gradeOneId }).expect(404);
-    expect(await prisma.grade.findUniqueOrThrow({ where: { id: mine.gradeOneId } })).toMatchObject({ academicYearId: mine.yearId });
-    expect(await prisma.section.findUniqueOrThrow({ where: { id: mine.sectionOneId } })).toMatchObject({ gradeId: mine.gradeOneId });
-    expect(await prisma.subject.findUniqueOrThrow({ where: { id: mine.subjectOneId } })).toMatchObject({ gradeId: mine.gradeOneId });
+    expect(await fixturePrisma.grade.findUniqueOrThrow({ where: { id: mine.gradeOneId } })).toMatchObject({ academicYearId: mine.yearId });
+    expect(await fixturePrisma.section.findUniqueOrThrow({ where: { id: mine.sectionOneId } })).toMatchObject({ gradeId: mine.gradeOneId });
+    expect(await fixturePrisma.subject.findUniqueOrThrow({ where: { id: mine.subjectOneId } })).toMatchObject({ gradeId: mine.gradeOneId });
   });
 
   it("keeps foreign grades outside reads and writes", async () => {

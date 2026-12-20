@@ -1,6 +1,6 @@
 import request from "supertest";
 import {
-  app, prisma, cleanDatabase, disconnectDatabase, seedSchoolContext, createTestStudent,
+  app, fixturePrisma, cleanDatabase, disconnectDatabase, seedSchoolContext, createTestStudent,
   authHeader, loginAs,
 } from "../helpers";
 
@@ -23,7 +23,7 @@ const gradeSheet = () => request(app).get(
 ).set("Authorization", authHeader(adminToken));
 
 async function enterMarks(studentId: string) {
-  await prisma.mark.createMany({
+  await fixturePrisma.mark.createMany({
     data: examIds.flatMap((examTypeId, index) => [
       { studentId, academicYearId: ctx.year.id, examTypeId, subjectId: mathsId, theoryMarks: [36, 88, 57][index] },
       { studentId, academicYearId: ctx.year.id, examTypeId, subjectId: englishId, theoryMarks: 60, practicalMarks: 20 },
@@ -36,15 +36,15 @@ beforeAll(async () => {
   ctx = await seedSchoolContext({ schoolCode: "MATH", yearBS: "2083", gradeName: "Grade 5", sectionName: "A" });
   adminToken = (await loginAs(ctx.admin.email)).token;
   examIds = (await Promise.all(["First Terminal", "Second Terminal", "Final"].map((name, index) =>
-    prisma.examType.create({ data: {
+    fixturePrisma.examType.create({ data: {
       name, academicYearId: ctx.year.id, displayOrder: index + 1, isFinal: index === 2,
     } }),
   ))).map(({ id }) => id);
-  await prisma.gradingPolicy.createMany({
+  await fixturePrisma.gradingPolicy.createMany({
     data: examIds.map((examTypeId, index) => ({ gradeId: ctx.grade.id, examTypeId, weightagePercent: [30, 30, 40][index] })),
   });
   const subject = (name: string, creditHour: number, fullPracticalMarks: number, isOptional = false) =>
-    prisma.subject.create({ data: {
+    fixturePrisma.subject.create({ data: {
       name, gradeId: ctx.grade.id, creditHour, fullTheoryMarks: 100 - fullPracticalMarks, fullPracticalMarks, isOptional,
     } });
   [mathsId, englishId, optionalId] = (await Promise.all([
@@ -52,9 +52,9 @@ beforeAll(async () => {
   ])).map(({ id }) => id);
   await enterMarks(ctx.student.id);
 
-  const nextYear = await prisma.academicYear.create({ data: { schoolId: ctx.school.id, yearBS: "2084" } });
-  const nextGrade = await prisma.grade.create({ data: { academicYearId: nextYear.id, name: "Grade 6", displayOrder: ctx.grade.displayOrder + 1 } });
-  nextSectionId = (await prisma.section.create({ data: { gradeId: nextGrade.id, name: "B" } })).id;
+  const nextYear = await fixturePrisma.academicYear.create({ data: { schoolId: ctx.school.id, yearBS: "2084" } });
+  const nextGrade = await fixturePrisma.grade.create({ data: { academicYearId: nextYear.id, name: "Grade 6", displayOrder: ctx.grade.displayOrder + 1 } });
+  nextSectionId = (await fixturePrisma.section.create({ data: { gradeId: nextGrade.id, name: "B" } })).id;
 });
 
 afterAll(async () => {
@@ -82,12 +82,12 @@ it("withholds an annual GPA for missing marks, including a required practical co
   const partial = await createTestStudent(ctx.section.id, { name: "Incomplete Student" });
   await enterMarks(partial.id);
   const finalEnglish = { studentId: partial.id, subjectId: englishId, examTypeId: examIds[2] };
-  await prisma.mark.updateMany({ where: finalEnglish, data: { practicalMarks: null } });
+  await fixturePrisma.mark.updateMany({ where: finalEnglish, data: { practicalMarks: null } });
   const report = (await annual(partial.id).expect(200)).body.data;
   expect(report).toMatchObject({ overallGpa: null, incomplete: true });
   expect(report.subjects).toContainEqual(expect.objectContaining({ subjectName: "English", notEntered: true, finalGrade: "—" }));
 
-  await prisma.mark.deleteMany({ where: finalEnglish });
+  await fixturePrisma.mark.deleteMany({ where: finalEnglish });
   const updated = (await annual(partial.id).expect(200)).body.data;
   expect(updated).toMatchObject({ overallGpa: null, incomplete: true });
   const html = (await request(app).get(`/pdf/final/${partial.id}/${ctx.year.id}?format=html`)
@@ -97,7 +97,7 @@ it("withholds an annual GPA for missing marks, including a required practical co
   const row = (await gradeSheet().expect(200)).body.data.rows.find(({ studentId }) => studentId === partial.id);
   expect(row).toMatchObject({ gpa: null, incomplete: true });
 
-  await prisma.mark.create({ data: { ...finalEnglish, academicYearId: ctx.year.id, theoryMarks: 60, practicalMarks: 20 } });
+  await fixturePrisma.mark.create({ data: { ...finalEnglish, academicYearId: ctx.year.id, theoryMarks: 60, practicalMarks: 20 } });
   const completedHtml = (await request(app).get(`/pdf/final/${partial.id}/${ctx.year.id}?format=html`)
     .set("Authorization", authHeader(adminToken)).expect(200)).body.data.html;
   expect(completedHtml).toMatch(/Grade Points Average: <b[^>]*>3\.14</);
@@ -107,9 +107,9 @@ it("withholds an annual GPA for missing marks, including a required practical co
 it("keeps an enrolled but unmarked elective pending and ignores zero-weight exams", async () => {
   const student = await createTestStudent(ctx.section.id, { name: "Elective Student" });
   await enterMarks(student.id);
-  await prisma.studentOptionalSubject.create({ data: { studentId: student.id, subjectId: optionalId } });
-  const makeup = await prisma.examType.create({ data: { academicYearId: ctx.year.id, name: "Makeup" } });
-  await prisma.gradingPolicy.create({ data: { gradeId: ctx.grade.id, examTypeId: makeup.id, weightagePercent: 0 } });
+  await fixturePrisma.studentOptionalSubject.create({ data: { studentId: student.id, subjectId: optionalId } });
+  const makeup = await fixturePrisma.examType.create({ data: { academicYearId: ctx.year.id, name: "Makeup" } });
+  await fixturePrisma.gradingPolicy.create({ data: { gradeId: ctx.grade.id, examTypeId: makeup.id, weightagePercent: 0 } });
   const report = (await annual(student.id).expect(200)).body.data;
   expect(report).toMatchObject({ overallGpa: null, incomplete: true });
   expect(report.subjects.find(({ subjectName }) => subjectName === "Elective").notEntered).toBe(true);
@@ -119,8 +119,8 @@ it("keeps an enrolled but unmarked elective pending and ignores zero-weight exam
 it("reprints cards after promotion with the original grade, section, and roll number", async () => {
   const student = await createTestStudent(ctx.section.id, { name: "Promoted Student", rollNo: 19 });
   await enterMarks(student.id);
-  await prisma.studentOptionalSubject.create({ data: { studentId: student.id, subjectId: optionalId } });
-  await prisma.student.update({ where: { id: student.id }, data: { sectionId: nextSectionId, rollNo: 3 } });
+  await fixturePrisma.studentOptionalSubject.create({ data: { studentId: student.id, subjectId: optionalId } });
+  await fixturePrisma.student.update({ where: { id: student.id }, data: { sectionId: nextSectionId, rollNo: 3 } });
   await request(app).put(`/students/${student.id}/optional-subjects`).set("Authorization", authHeader(adminToken))
     .send({ subjectIds: [] }).expect(200);
 

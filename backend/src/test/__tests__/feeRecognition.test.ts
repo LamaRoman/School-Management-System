@@ -1,7 +1,7 @@
 import request from "supertest";
 import * as receiptCalendar from "../../modules/fees/payments/feeReceiptDate.service";
 import {
-  app, prisma, authHeader, cleanDatabase, createTestFeeCategory, createTestUser,
+  app, fixturePrisma, authHeader, cleanDatabase, createTestFeeCategory, createTestUser,
   disconnectDatabase, loginAs, seedSchoolContext,
 } from "../helpers";
 
@@ -23,7 +23,7 @@ it("recognizes a Jestha advance for Kartik in Mangsir, and for Mangsir in Poush,
   const food = await createTestFeeCategory(demo.school.id, { name: "Food Fee" });
   const academicYearId = demo.year.id;
   const studentId = demo.student.id;
-  await prisma.feeStructure.createMany({ data: [
+  await fixturePrisma.feeStructure.createMany({ data: [
     { gradeId: demo.grade.id, academicYearId, feeCategoryId: tuition.id, amount: 1080, frequency: "MONTHLY" },
     { gradeId: demo.grade.id, academicYearId, feeCategoryId: food.id, amount: 70.25, frequency: "MONTHLY" },
   ] });
@@ -128,7 +128,7 @@ it("recognizes a Jestha advance for Kartik in Mangsir, and for Mangsir in Poush,
   expect(both.profitAndLoss.totalIncome).toBe("2300.50");
   expect(both.balanceSheet).toMatchObject({ totalAssets: "2300.50", totalLiabilities: "0.00", difference: "0.00" });
 
-  const foodPayment = await prisma.feePayment.findFirstOrThrow({
+  const foodPayment = await fixturePrisma.feePayment.findFirstOrThrow({
     where: { academicYearId, receiptNumber, paidMonth: "Mangsir", feeCategoryId: food.id },
   });
   await request(app).delete(`/fees/payments/${foodPayment.id}`).set("Authorization", auth).expect(200);

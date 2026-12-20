@@ -12,7 +12,7 @@ import jwt from "jsonwebtoken";
 import { createHmac } from "crypto";
 import {
   app,
-  prisma,
+  fixturePrisma,
   cleanDatabase,
   disconnectDatabase,
   seedSchoolContext,
@@ -44,21 +44,21 @@ beforeAll(async () => {
   await cleanDatabase();
   ctx = await seedSchoolContext({ schoolName: "Link School A", schoolCode: "LKA", yearBS: "2082", gradeName: "Grade X" });
 
-  const exam = await prisma.examType.create({
+  const exam = await fixturePrisma.examType.create({
     data: { name: "First Terminal", academicYearId: ctx.year.id, displayOrder: 1, paperSize: "A4" },
   });
   examId = exam.id;
-  const subject = await prisma.subject.create({
+  const subject = await fixturePrisma.subject.create({
     data: { name: "Maths", fullTheoryMarks: 100, fullPracticalMarks: 0, creditHour: 4, displayOrder: 0, gradeId: ctx.grade.id },
   });
-  await prisma.mark.create({
+  await fixturePrisma.mark.create({
     data: { studentId: ctx.student.id, subjectId: subject.id, examTypeId: examId, academicYearId: ctx.year.id, theoryMarks: 80, practicalMarks: 0 },
   });
 
   const mk = async (schoolId: string, email: string, assignTo?: string) => {
     const t = await createTestTeacher(schoolId, { name: email });
     const u = await createTestUser(schoolId, "TEACHER", { email, password: "Test@123", teacherId: t.id });
-    if (assignTo) await prisma.teacherAssignment.create({ data: { teacherId: t.id, sectionId: assignTo, isClassTeacher: true } as any });
+    if (assignTo) await fixturePrisma.teacherAssignment.create({ data: { teacherId: t.id, sectionId: assignTo, isClassTeacher: true } as any });
     return u;
   };
   teacherAEmail = "teacher@lka.test";
@@ -203,10 +203,10 @@ describe("the normal permission rules still apply", () => {
   it("a link stops working once the user is deactivated", async () => {
     const t = await createTestTeacher(ctx.school.id, { name: "Leaver" });
     const u = await createTestUser(ctx.school.id, "TEACHER", { email: "leaver@lka.test", teacherId: t.id });
-    await prisma.teacherAssignment.create({ data: { teacherId: t.id, sectionId: ctx.section.id } as any });
+    await fixturePrisma.teacherAssignment.create({ data: { teacherId: t.id, sectionId: ctx.section.id } as any });
     const token = (await loginAs("leaver@lka.test")).token;
     const url = (await linkFor(token, termPath()).expect(200)).body.data.url as string;
-    await prisma.user.update({ where: { id: u.id }, data: { isActive: false } });
+    await fixturePrisma.user.update({ where: { id: u.id }, data: { isActive: false } });
     await request(app).get(url).expect(401);
   });
 });

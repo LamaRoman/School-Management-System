@@ -1,5 +1,5 @@
 import request from "supertest";
-import { app, authHeader, cleanDatabase, disconnectDatabase, loginAs, prisma, seedSchoolContext } from "../helpers";
+import { app, authHeader, cleanDatabase, disconnectDatabase, loginAs, fixturePrisma, seedSchoolContext } from "../helpers";
 
 beforeAll(cleanDatabase);
 afterAll(async () => {
@@ -12,16 +12,16 @@ it("keeps the old exam routine when a replacement fails and preserves seating re
   const auth = authHeader((await loginAs(school.admin.email)).token);
   const { id: gradeId } = school.grade;
   const academicYearId = school.year.id;
-  const exam = await prisma.examType.create({ data: { academicYearId, name: "First term" } });
-  const subject = await prisma.subject.create({ data: { gradeId, name: "English", fullTheoryMarks: 100 } });
-  const original = await prisma.examRoutine.create({
+  const exam = await fixturePrisma.examType.create({ data: { academicYearId, name: "First term" } });
+  const subject = await fixturePrisma.subject.create({ data: { gradeId, name: "English", fullTheoryMarks: 100 } });
+  const original = await fixturePrisma.examRoutine.create({
     data: { examTypeId: exam.id, gradeId, subjectId: subject.id, examDate: "2081/02/08" },
   });
   const post = (route: string) => request(app).post(route).set("Authorization", auth);
 
   const duplicate = { subjectId: subject.id, examDate: "2081/02/09" };
   await post("/exam-routine/bulk").send({ examTypeId: exam.id, gradeId, entries: [duplicate, duplicate] }).expect(409);
-  const persisted = await prisma.examRoutine.findMany({ where: { examTypeId: exam.id, gradeId } });
+  const persisted = await fixturePrisma.examRoutine.findMany({ where: { examTypeId: exam.id, gradeId } });
   expect(persisted.map(row => row.id)).toEqual([original.id]);
   await post("/exam-routine/bulk").send({ examTypeId: exam.id, gradeId, entries: [duplicate] })
     .expect(201, { data: { message: "1 exam routine entries saved" } });
@@ -54,12 +54,12 @@ it("keeps the old exam routine when a replacement fails and preserves seating re
 it("scopes exam routines and grading policies with and without optional filters", async () => {
   async function seedExam(schoolCode: string, adminEmail: string) {
     const { admin, grade, year } = await seedSchoolContext({ schoolCode, adminEmail });
-    const exam = await prisma.examType.create({ data: { academicYearId: year.id, name: "First term" } });
-    const subject = await prisma.subject.create({ data: { gradeId: grade.id, name: "English", fullTheoryMarks: 100 } });
-    const routine = await prisma.examRoutine.create({
+    const exam = await fixturePrisma.examType.create({ data: { academicYearId: year.id, name: "First term" } });
+    const subject = await fixturePrisma.subject.create({ data: { gradeId: grade.id, name: "English", fullTheoryMarks: 100 } });
+    const routine = await fixturePrisma.examRoutine.create({
       data: { examTypeId: exam.id, gradeId: grade.id, subjectId: subject.id, examDate: "2081/02/08" },
     });
-    const policy = await prisma.gradingPolicy.create({
+    const policy = await fixturePrisma.gradingPolicy.create({
       data: { examTypeId: exam.id, gradeId: grade.id, weightagePercent: 100 },
     });
     return { admin, grade, exam, subject, routine, policy };
@@ -69,11 +69,11 @@ it("scopes exam routines and grading policies with and without optional filters"
   const other = await seedExam("EXSCOPEB", "exam-scope-b@example.test");
 
   // Legacy records can reference a foreign subject or exam through separate foreign keys.
-  await prisma.examRoutine.createMany({ data: [
+  await fixturePrisma.examRoutine.createMany({ data: [
     { examTypeId: local.exam.id, gradeId: local.grade.id, subjectId: other.subject.id, examDate: "2081/02/09" },
     { examTypeId: other.exam.id, gradeId: local.grade.id, subjectId: local.subject.id, examDate: "2081/02/09" },
   ] });
-  await prisma.gradingPolicy.create({
+  await fixturePrisma.gradingPolicy.create({
     data: { examTypeId: other.exam.id, gradeId: local.grade.id, weightagePercent: 100 },
   });
 

@@ -9,7 +9,7 @@
 import request from "supertest";
 import {
   app,
-  prisma,
+  fixturePrisma,
   cleanDatabase,
   disconnectDatabase,
   seedSchoolContext,
@@ -26,14 +26,14 @@ const assign = (assignments: { studentId: string; rollNo: number }[], sectionId 
   request(app).post("/students/assign-rolls").set("Authorization", authHeader(adminToken)).send({ sectionId, assignments });
 const rolls = async () =>
   Object.fromEntries(
-    (await prisma.student.findMany({ where: { id: { in: ids } }, select: { id: true, rollNo: true } })).map((s) => [s.id, s.rollNo])
+    (await fixturePrisma.student.findMany({ where: { id: { in: ids } }, select: { id: true, rollNo: true } })).map((s) => [s.id, s.rollNo])
   );
 
 beforeAll(async () => {
   await cleanDatabase();
   ctx = await seedSchoolContext({ schoolName: "Roll School", schoolCode: "RLS", studentName: "Student A" });
   adminToken = (await loginAs(ctx.admin.email, ctx.adminPassword)).token;
-  await prisma.student.update({ where: { id: ctx.student.id }, data: { rollNo: 1 } });
+  await fixturePrisma.student.update({ where: { id: ctx.student.id }, data: { rollNo: 1 } });
   const b = await createTestStudent(ctx.section.id, { name: "Student B", rollNo: 2 });
   const c = await createTestStudent(ctx.section.id, { name: "Student C", rollNo: 3 });
   ids = [ctx.student.id, b.id, c.id];
@@ -62,10 +62,10 @@ describe("assign roll numbers", () => {
 
   it("releases a number held by a deactivated student", async () => {
     const gone = await createTestStudent(ctx.section.id, { name: "Left School", rollNo: 9 });
-    await prisma.student.update({ where: { id: gone.id }, data: { isActive: false } });
+    await fixturePrisma.student.update({ where: { id: gone.id }, data: { isActive: false } });
     await assign([{ studentId: ids[0], rollNo: 9 }, { studentId: ids[1], rollNo: 2 }, { studentId: ids[2], rollNo: 1 }]).expect(200);
     expect((await rolls())[ids[0]]).toBe(9);
-    expect((await prisma.student.findUniqueOrThrow({ where: { id: gone.id } })).rollNo).toBeNull();
+    expect((await fixturePrisma.student.findUniqueOrThrow({ where: { id: gone.id } })).rollNo).toBeNull();
   });
 
   it("refuses to take a number from an active student who is not in the list", async () => {

@@ -10,7 +10,7 @@
 import request from "supertest";
 import {
   app,
-  prisma,
+  fixturePrisma,
   cleanDatabase,
   disconnectDatabase,
   seedSchoolContext,
@@ -64,7 +64,7 @@ async function seedMarksFor(gradeId: string, studentId: string, yearId: string) 
       { name: "Mathematics", theory: 75, practical: 25, credit: 4 },
       { name: "Social Studies", theory: 100, practical: 0, credit: 3 },
     ].map((s, i) =>
-      prisma.subject.create({
+      fixturePrisma.subject.create({
         data: {
           name: s.name,
           fullTheoryMarks: s.theory,
@@ -79,11 +79,11 @@ async function seedMarksFor(gradeId: string, studentId: string, yearId: string) 
 
   // Two terms, 50/50 weightage.
   for (const examTypeId of [firstTermId, finalTermId]) {
-    await prisma.gradingPolicy.create({
+    await fixturePrisma.gradingPolicy.create({
       data: { examTypeId, gradeId, weightagePercent: 50 },
     });
     for (const subject of subjects) {
-      await prisma.mark.create({
+      await fixturePrisma.mark.create({
         data: {
           studentId,
           subjectId: subject.id,
@@ -108,10 +108,10 @@ beforeAll(async () => {
   });
   adminToken = (await loginAs(ctx.admin.email, ctx.adminPassword)).token;
 
-  const first = await prisma.examType.create({
+  const first = await fixturePrisma.examType.create({
     data: { name: "First Terminal", academicYearId: ctx.year.id, displayOrder: 1, paperSize: "A4" },
   });
-  const final = await prisma.examType.create({
+  const final = await fixturePrisma.examType.create({
     data: {
       name: "Final Examination",
       academicYearId: ctx.year.id,
@@ -219,7 +219,7 @@ describe("Report card PDF generation", () => {
         });
 
       expect(res.status).toBe(201);
-      await prisma.subject.delete({ where: { id: res.body.data.id } });
+      await fixturePrisma.subject.delete({ where: { id: res.body.data.id } });
     });
 
     it("generates a whole-class annual report", async () => {
@@ -243,7 +243,7 @@ describe("Report card PDF generation", () => {
     }, 30000);
 
     it("fits an A5 term report on exactly one page", async () => {
-      await prisma.examType.update({ where: { id: firstTermId }, data: { paperSize: "A5" } });
+      await fixturePrisma.examType.update({ where: { id: firstTermId }, data: { paperSize: "A5" } });
       try {
         const res = await request(app)
           .get(`/pdf/term/${ctx.student.id}/${firstTermId}`)
@@ -252,7 +252,7 @@ describe("Report card PDF generation", () => {
 
         expect(pdfPageCount(res.body)).toBe(1);
       } finally {
-        await prisma.examType.update({ where: { id: firstTermId }, data: { paperSize: "A4" } });
+        await fixturePrisma.examType.update({ where: { id: firstTermId }, data: { paperSize: "A4" } });
       }
     }, 30000);
 
@@ -261,9 +261,9 @@ describe("Report card PDF generation", () => {
       // card that overshoots the printable height would yield 4.
       const second = await createTestStudent(ctx.section.id, { name: "Second Student", rollNo: 2 });
       try {
-        for (const subject of await prisma.subject.findMany({ where: { gradeId: ctx.grade.id } })) {
+        for (const subject of await fixturePrisma.subject.findMany({ where: { gradeId: ctx.grade.id } })) {
           for (const examTypeId of [firstTermId, finalTermId]) {
-            await prisma.mark.create({
+            await fixturePrisma.mark.create({
               data: {
                 studentId: second.id, subjectId: subject.id, examTypeId,
                 academicYearId: ctx.year.id, theoryMarks: 55, practicalMarks: subject.fullPracticalMarks > 0 ? 18 : 0,
@@ -279,8 +279,8 @@ describe("Report card PDF generation", () => {
 
         expect(pdfPageCount(res.body)).toBe(2);
       } finally {
-        await prisma.mark.deleteMany({ where: { studentId: second.id } });
-        await prisma.student.delete({ where: { id: second.id } });
+        await fixturePrisma.mark.deleteMany({ where: { studentId: second.id } });
+        await fixturePrisma.student.delete({ where: { id: second.id } });
       }
     }, 60000);
 
@@ -411,16 +411,16 @@ describe("General Observation on printed report cards", () => {
 
     for (const html of await renderReports()) expect(html).not.toContain("General Observation");
 
-    const rated = await prisma.observationCategory.create({
+    const rated = await fixturePrisma.observationCategory.create({
       data: { gradeId: ctx.grade.id, name: "Class Participation" },
     });
-    const unrated = await prisma.observationCategory.create({
+    const unrated = await fixturePrisma.observationCategory.create({
       data: { gradeId: ctx.grade.id, name: "Handwriting" },
     });
     try {
       for (const html of await renderReports()) expect(html).not.toContain("General Observation");
 
-      await prisma.observationResult.createMany({
+      await fixturePrisma.observationResult.createMany({
         data: [firstTermId, finalTermId].map(examTypeId => ({
           studentId: ctx.student.id, categoryId: rated.id, examTypeId,
           academicYearId: ctx.year.id, grade: "A+",
@@ -431,10 +431,10 @@ describe("General Observation on printed report cards", () => {
         expect(html).not.toContain("Handwriting");
       }
 
-      await prisma.observationCategory.update({ where: { id: rated.id }, data: { isActive: false } });
+      await fixturePrisma.observationCategory.update({ where: { id: rated.id }, data: { isActive: false } });
       for (const html of await renderReports()) expect(html).not.toContain("General Observation");
     } finally {
-      await prisma.observationCategory.deleteMany({ where: { id: { in: [rated.id, unrated.id] } } });
+      await fixturePrisma.observationCategory.deleteMany({ where: { id: { in: [rated.id, unrated.id] } } });
     }
   });
 });

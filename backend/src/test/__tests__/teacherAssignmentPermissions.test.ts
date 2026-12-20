@@ -1,17 +1,17 @@
 import request from "supertest";
 import {
   app, authHeader, cleanDatabase, createTestSection, createTestStudent, createTestTeacher,
-  createTestUser, disconnectDatabase, loginAs, prisma, seedSchoolContext,
+  createTestUser, disconnectDatabase, loginAs, fixturePrisma, seedSchoolContext,
 } from "../helpers";
 
 async function demoSchool(code: string) {
   const context = await seedSchoolContext({ schoolCode: code, yearBS: "2083", gradeName: "Grade V" });
   const teacher = await createTestTeacher(context.school.id);
   const teacherUser = await createTestUser(context.school.id, "TEACHER", { teacherId: teacher.id });
-  const subject = await prisma.subject.create({
+  const subject = await fixturePrisma.subject.create({
     data: { name: "English", gradeId: context.grade.id, fullTheoryMarks: 100, fullPracticalMarks: 0 },
   });
-  const exam = await prisma.examType.create({ data: { name: "First Terminal", academicYearId: context.year.id } });
+  const exam = await fixturePrisma.examType.create({ data: { name: "First Terminal", academicYearId: context.year.id } });
   const adminAuth = authHeader((await loginAs(context.admin.email)).token);
   const teacherAuth = authHeader((await loginAs(teacherUser.email)).token);
   return { ...context, teacher, subject, exam, adminAuth, teacherAuth };
@@ -33,7 +33,7 @@ afterAll(async () => {
 
 it("keeps teacher assignment lists inside each school when filtering", async () => {
   for (const school of [first, second]) {
-    await prisma.teacherAssignment.create({
+    await fixturePrisma.teacherAssignment.create({
       data: { teacherId: school.teacher.id, sectionId: school.section.id, isClassTeacher: true },
     });
   }
@@ -51,7 +51,7 @@ it("keeps teacher assignment lists inside each school when filtering", async () 
 it("stops expired attendance and marks saves without affecting current assignments or admin saves", async () => {
   const temporary = await createTestSection(first.grade.id, { name: "B" });
   const student = await createTestStudent(temporary.id);
-  const grants = await prisma.teacherAssignment.createMany({
+  const grants = await fixturePrisma.teacherAssignment.createMany({
     data: [
       { teacherId: first.teacher.id, sectionId: temporary.id, isClassTeacher: true, isTemporary: true, expiresAt: new Date(Date.now() + 60_000) },
       { teacherId: first.teacher.id, sectionId: temporary.id, subjectId: first.subject.id, isTemporary: true, expiresAt: new Date(Date.now() + 60_000) },
@@ -72,7 +72,7 @@ it("stops expired attendance and marks saves without affecting current assignmen
 
   await attendance(first.teacherAuth, "PRESENT").expect(200);
   await marks(first.teacherAuth, student.id, 80).expect(200);
-  await prisma.teacherAssignment.updateMany({
+  await fixturePrisma.teacherAssignment.updateMany({
     where: { teacherId: first.teacher.id, sectionId: temporary.id },
     data: { expiresAt: new Date(Date.now() - 1_000) },
   });
@@ -82,8 +82,8 @@ it("stops expired attendance and marks saves without affecting current assignmen
 
   await attendance(first.teacherAuth, "ABSENT").expect(403);
   await marks(first.teacherAuth, student.id, 10).expect(403);
-  expect(await prisma.dailyAttendance.findFirst({ where: { studentId: student.id } })).toMatchObject({ status: "PRESENT" });
-  expect(await prisma.mark.findFirst({ where: { studentId: student.id } })).toMatchObject({ theoryMarks: 80 });
+  expect(await fixturePrisma.dailyAttendance.findFirst({ where: { studentId: student.id } })).toMatchObject({ status: "PRESENT" });
+  expect(await fixturePrisma.mark.findFirst({ where: { studentId: student.id } })).toMatchObject({ theoryMarks: 80 });
 
   await marks(first.teacherAuth, first.student.id, 70).expect(200);
   await attendance(first.adminAuth, "ABSENT").expect(200);
@@ -92,10 +92,10 @@ it("stops expired attendance and marks saves without affecting current assignmen
 
 it("preserves removal and revocation responses and keeps writes inside the school", async () => {
   const section = await createTestSection(first.grade.id, { name: "Revocation section" });
-  const temporary = await prisma.teacherAssignment.create({
+  const temporary = await fixturePrisma.teacherAssignment.create({
     data: { teacherId: first.teacher.id, sectionId: section.id, subjectId: first.subject.id, isTemporary: true },
   });
-  const permanent = await prisma.teacherAssignment.create({
+  const permanent = await fixturePrisma.teacherAssignment.create({
     data: { teacherId: first.teacher.id, sectionId: section.id, isClassTeacher: true },
   });
   const temporaryPath = "/teacher-assignments/" + temporary.id;
