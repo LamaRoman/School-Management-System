@@ -18,7 +18,7 @@ export async function upload(
   const uploaded = [];
   for (const file of files) {
     const { id } = await gallery.reserve(schoolId, actorId, info);
-    const result = await uploadGalleryPhoto(file.buffer, file.mimetype, schoolId, id);
+    const result = await uploadGalleryPhoto(file.buffer, schoolId, id);
     uploaded.push(await gallery.saveUpload(schoolId, id, result.url, result.storageType));
   }
 
