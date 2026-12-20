@@ -1,7 +1,7 @@
 import { DeleteObjectCommand, PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
 import request from "supertest";
 import {
-  app, authHeader, cleanDatabase, createTestUser, disconnectDatabase, loginAs, prisma, seedSchoolContext,
+  app, authHeader, cleanDatabase, createTestUser, disconnectDatabase, loginAs, fixturePrisma, seedSchoolContext,
 } from "../helpers";
 
 const bucket = "disposable-logo-bucket";
@@ -32,8 +32,8 @@ async function demoSchool() {
   const school = await seedSchoolContext();
   const id = school.school.id;
   const oldKey = `logos/${id}/logo.png`;
-  await prisma.school.update({ where: { id }, data: { logo: origin + oldKey } });
-  const currentLogo = async () => (await prisma.school.findUniqueOrThrow({ where: { id } })).logo;
+  await fixturePrisma.school.update({ where: { id }, data: { logo: origin + oldKey } });
+  const currentLogo = async () => (await fixturePrisma.school.findUniqueOrThrow({ where: { id } })).logo;
   return { ...school, id, oldKey, currentLogo };
 }
 
@@ -87,7 +87,7 @@ it("cleans up an unpublished upload when a concurrent change prevents it from be
   const send = jest.spyOn(S3Client.prototype, "send").mockImplementation(async (command: unknown) => {
     if (command instanceof PutObjectCommand) {
       candidate = command.input.Key;
-      await prisma.school.update({ where: { id: school.id }, data: { logo: current } });
+      await fixturePrisma.school.update({ where: { id: school.id }, data: { logo: current } });
       return {};
     }
     return {};

@@ -9,7 +9,7 @@
 import request from "supertest";
 import {
   app,
-  prisma,
+  fixturePrisma,
   cleanDatabase,
   disconnectDatabase,
   createTestSchool,
@@ -54,17 +54,17 @@ beforeAll(async () => {
   studentAId = (await createTestStudent(sectionAId, { name: "Student A", rollNo: 1 })).id;
   studentBId = (await createTestStudent(sectionBId, { name: "Student B", rollNo: 1 })).id;
 
-  examTypeId = (await prisma.examType.create({
+  examTypeId = (await fixturePrisma.examType.create({
     data: { name: "First Terminal", academicYearId: year.id, displayOrder: 1 },
   })).id;
-  categoryId = (await prisma.observationCategory.create({
+  categoryId = (await fixturePrisma.observationCategory.create({
     data: { name: "Punctuality", gradeId: grade.id },
   })).id;
 
   // Second year in the same school
   const otherYear = await createTestAcademicYear(schoolA.id, { yearBS: "2082", isActive: false });
   otherYearId = otherYear.id;
-  otherYearExamTypeId = (await prisma.examType.create({
+  otherYearExamTypeId = (await fixturePrisma.examType.create({
     data: { name: "First Terminal", academicYearId: otherYear.id, displayOrder: 1 },
   })).id;
 
@@ -77,7 +77,7 @@ beforeAll(async () => {
   const foreignGrade = await createTestGrade(foreignYear.id, { name: "Grade I", displayOrder: 1 });
   const foreignSection = await createTestSection(foreignGrade.id, { name: "A" });
   foreignStudentId = (await createTestStudent(foreignSection.id, { name: "Foreign Student" })).id;
-  foreignCategoryId = (await prisma.observationCategory.create({
+  foreignCategoryId = (await fixturePrisma.observationCategory.create({
     data: { name: "Punctuality", gradeId: foreignGrade.id },
   })).id;
 });
@@ -101,7 +101,7 @@ describe("POST /daily-attendance/bulk — student membership", () => {
       records: [{ studentId: foreignStudentId, status: "ABSENT" }],
     }).expect(400);
 
-    const written = await prisma.dailyAttendance.count({ where: { studentId: foreignStudentId } });
+    const written = await fixturePrisma.dailyAttendance.count({ where: { studentId: foreignStudentId } });
     expect(written).toBe(0);
   });
 
@@ -115,7 +115,7 @@ describe("POST /daily-attendance/bulk — student membership", () => {
       records: [{ studentId: studentBId, status: "ABSENT" }],
     }).expect(400);
 
-    const written = await prisma.dailyAttendance.count({ where: { studentId: studentBId } });
+    const written = await fixturePrisma.dailyAttendance.count({ where: { studentId: studentBId } });
     expect(written).toBe(0);
   });
 
@@ -130,7 +130,7 @@ describe("POST /daily-attendance/bulk — student membership", () => {
       ],
     }).expect(400);
 
-    const written = await prisma.dailyAttendance.count({
+    const written = await fixturePrisma.dailyAttendance.count({
       where: { studentId: studentAId, date: "2081/01/03" },
     });
     expect(written).toBe(0);
@@ -144,12 +144,12 @@ describe("POST /daily-attendance/bulk — student membership", () => {
       records: [{ studentId: studentAId, status: "PRESENT" }],
     }).expect(200);
 
-    const row = await prisma.dailyAttendance.findFirstOrThrow({
+    const row = await fixturePrisma.dailyAttendance.findFirstOrThrow({
       where: { studentId: studentAId, date: "2081/01/04" },
     });
     expect(row.status).toBe("PRESENT");
 
-    const totals = await prisma.attendance.findFirstOrThrow({
+    const totals = await fixturePrisma.attendance.findFirstOrThrow({
       where: { studentId: studentAId, academicYearId: yearId },
     });
     expect(totals.presentDays).toBe(1);
@@ -169,7 +169,7 @@ describe("POST /observations/results/bulk — student and category membership", 
       entries: [{ studentId: foreignStudentId, categoryId, grade: "A" }],
     }).expect(400);
 
-    expect(await prisma.observationResult.count({ where: { studentId: foreignStudentId } })).toBe(0);
+    expect(await fixturePrisma.observationResult.count({ where: { studentId: foreignStudentId } })).toBe(0);
   });
 
   it("refuses a category belonging to another school", async () => {
@@ -179,7 +179,7 @@ describe("POST /observations/results/bulk — student and category membership", 
       entries: [{ studentId: studentAId, categoryId: foreignCategoryId, grade: "A" }],
     }).expect(400);
 
-    expect(await prisma.observationResult.count({ where: { categoryId: foreignCategoryId } })).toBe(0);
+    expect(await fixturePrisma.observationResult.count({ where: { categoryId: foreignCategoryId } })).toBe(0);
   });
 
   it("refuses an exam type from a different academic year than the one given", async () => {
@@ -190,7 +190,7 @@ describe("POST /observations/results/bulk — student and category membership", 
     }).expect(400);
 
     expect(
-      await prisma.observationResult.count({ where: { examTypeId: otherYearExamTypeId } }),
+      await fixturePrisma.observationResult.count({ where: { examTypeId: otherYearExamTypeId } }),
     ).toBe(0);
   });
 
@@ -204,7 +204,7 @@ describe("POST /observations/results/bulk — student and category membership", 
       ],
     }).expect(400);
 
-    expect(await prisma.observationResult.count({ where: { studentId: studentAId } })).toBe(0);
+    expect(await fixturePrisma.observationResult.count({ where: { studentId: studentAId } })).toBe(0);
   });
 
   it("still saves a legitimate batch", async () => {
@@ -214,7 +214,7 @@ describe("POST /observations/results/bulk — student and category membership", 
       entries: [{ studentId: studentAId, categoryId, grade: "A" }],
     }).expect(200);
 
-    const row = await prisma.observationResult.findFirstOrThrow({
+    const row = await fixturePrisma.observationResult.findFirstOrThrow({
       where: { studentId: studentAId, categoryId, examTypeId, academicYearId: yearId },
     });
     expect(row.grade).toBe("A");

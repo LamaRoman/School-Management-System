@@ -9,7 +9,7 @@ import request from "supertest";
 import sharp from "sharp";
 import {
   app,
-  prisma,
+  fixturePrisma,
   cleanDatabase,
   disconnectDatabase,
   seedSchoolContext,
@@ -82,11 +82,11 @@ describe("POST /students", () => {
       .expect(201);
 
     // Check that a user account was created for this student
-    const user = await prisma.user.findFirst({
+    const user = await fixturePrisma.user.findFirst({
       where: { studentId: res.body.data.id },
     });
     expect(user).toBeNull();
-    expect(await prisma.admission.findFirst({ where: {
+    expect(await fixturePrisma.admission.findFirst({ where: {
       studentName: res.body.data.name, academicYearId: ctx.year.id, status: "ENROLLED",
     } })).not.toBeNull();
   });
@@ -267,7 +267,7 @@ describe("DELETE /students/:id", () => {
       .expect(200);
 
     // Verify student is deactivated
-    const student = await prisma.student.findUnique({ where: { id: deleteStudentId } });
+    const student = await fixturePrisma.student.findUnique({ where: { id: deleteStudentId } });
     expect(student!.isActive).toBe(false);
   });
 });
@@ -332,7 +332,7 @@ describe("Student role authorization", () => {
       teacherId: teacher.id,
     });
     // Assign teacher to the test section
-    await prisma.teacherAssignment.create({
+    await fixturePrisma.teacherAssignment.create({
       data: {
         teacherId: teacher.id,
         sectionId: ctx.section.id,
@@ -396,20 +396,20 @@ it("enrolls an approved applicant exactly once when several requests arrive toge
   }).expect(201);
   const path = `/admissions/${admission.body.data.id}`;
   const admissionId = admission.body.data.id;
-  expect(await prisma.admissionPhoto.findUnique({ where: { admissionId } })).toMatchObject({ photo });
+  expect(await fixturePrisma.admissionPhoto.findUnique({ where: { admissionId } })).toMatchObject({ photo });
   const roster = await request(app).get("/admissions").set("Authorization", auth).expect(200);
   expect(roster.text).not.toContain(photo);
   await request(app).post(path + "/enroll").set("Authorization", auth).send({ sectionId: ctx.section.id }).expect(409);
-  expect(await prisma.admissionPhoto.findUnique({ where: { admissionId } })).toMatchObject({ photo });
+  expect(await fixturePrisma.admissionPhoto.findUnique({ where: { admissionId } })).toMatchObject({ photo });
   await request(app).post(`${path}/approve`).set("Authorization", auth).send({ reviewedDate: "2081/01/06" }).expect(200);
   const attempts = await Promise.all([1, 2, 3].map(() => request(app)
     .post(`${path}/enroll`).set("Authorization", auth).send({ sectionId: ctx.section.id })));
   expect(attempts.map(attempt => attempt.status).sort()).toEqual([200, 409, 409]);
   const winner = attempts.find(attempt => attempt.status === 200)!;
   expect(winner.body.data).not.toHaveProperty("accountCreated");
-  expect(await prisma.user.count({ where: { studentId: winner.body.data.studentId } })).toBe(0);
-  const students = await prisma.student.findMany({ where: { name: studentName, sectionId: ctx.section.id } });
-  expect(await prisma.admissionPhoto.findUnique({ where: { admissionId } })).toBeNull();
+  expect(await fixturePrisma.user.count({ where: { studentId: winner.body.data.studentId } })).toBe(0);
+  const students = await fixturePrisma.student.findMany({ where: { name: studentName, sectionId: ctx.section.id } });
+  expect(await fixturePrisma.admissionPhoto.findUnique({ where: { admissionId } })).toBeNull();
   expect(students).toMatchObject([{ id: winner.body.data.studentId, photo, guardianName: "Enrollment Guardian" }]);
 });
 
@@ -419,12 +419,12 @@ it("keeps application photos optional and rejects invalid or oversized photos be
   for (const photo of ["data:image/jpeg;base64,AAAA", "data:image/webp;base64," + Buffer.alloc(300 * 1024).toString("base64")]) {
     await request(app).post("/admissions").set("Authorization", auth).send({ ...application, photo }).expect(400);
   }
-  expect(await prisma.admission.count({ where: { studentName: application.studentName } })).toBe(0);
+  expect(await fixturePrisma.admission.count({ where: { studentName: application.studentName } })).toBe(0);
   const { body } = await request(app).post("/admissions").set("Authorization", auth).send(application).expect(201);
   const path = "/admissions/" + body.data.id;
   await request(app).post(path + "/approve").set("Authorization", auth).send({ reviewedDate: "2081/01/09" }).expect(200);
   const enrolled = await request(app).post(path + "/enroll").set("Authorization", auth).send({ sectionId: ctx.section.id }).expect(200);
-  expect((await prisma.student.findUniqueOrThrow({ where: { id: enrolled.body.data.studentId } })).photo).toBeNull();
+  expect((await fixturePrisma.student.findUniqueOrThrow({ where: { id: enrolled.body.data.studentId } })).photo).toBeNull();
 });
 
 it("cleans up an application photo when the pending application is deleted", async () => {
@@ -435,7 +435,7 @@ it("cleans up an application photo when the pending application is deleted", asy
     applyingForGradeId: ctx.grade.id, photo: "data:image/png;base64," + bytes.toString("base64"),
   }).expect(201);
   await request(app).delete("/admissions/" + body.data.id).set("Authorization", auth).expect(200);
-  expect(await prisma.admissionPhoto.findUnique({ where: { admissionId: body.data.id } })).toBeNull();
+  expect(await fixturePrisma.admissionPhoto.findUnique({ where: { admissionId: body.data.id } })).toBeNull();
 });
 
 it("allows an admin to change a student's section within their school", async () => {
@@ -453,5 +453,5 @@ it("allows an admin to change a student's section within their school", async ()
   await request(app).put(path).set("Authorization", auth).send({ sectionId: foreignSection.id }).expect(404, {
     error: "Section not found or access denied",
   });
-  expect((await prisma.student.findUniqueOrThrow({ where: { id: student.id } })).sectionId).toBe(target.id);
+  expect((await fixturePrisma.student.findUniqueOrThrow({ where: { id: student.id } })).sectionId).toBe(target.id);
 });

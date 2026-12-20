@@ -11,7 +11,7 @@ import { addDaysBS } from "../../modules/calendar/bsRange.service";
 import { todayInNepalBS } from "../../modules/fees/payments/feeReceiptDate.service";
 import {
   app,
-  prisma,
+  fixturePrisma,
   cleanDatabase,
   disconnectDatabase,
   seedSchoolContext,
@@ -184,7 +184,7 @@ describe("Bulk Payments + Receipts", () => {
   beforeAll(async () => {
     const cat = await createTestFeeCategory(ctx.school.id, { name: "Payment Test Fee" });
     paymentCategoryId = cat.id;
-    await prisma.feeStructure.create({
+    await fixturePrisma.feeStructure.create({
       data: { academicYearId: ctx.year.id, gradeId: ctx.grade.id, feeCategoryId: cat.id, amount: 2500, frequency: "MONTHLY" },
     });
   });
@@ -213,7 +213,7 @@ describe("Bulk Payments + Receipts", () => {
     expect(res.body.data.receiptNumber).toMatch(/^RCP-FTS-/);
     expect(res.body.data.totalAmount).toBe(2500);
     expect((await issue()).body.data).toEqual(first.body.data);
-    const linked = await prisma.feePayment.findFirstOrThrow({
+    const linked = await fixturePrisma.feePayment.findFirstOrThrow({
       where: { receiptNumber: res.body.data.receiptNumber }, include: { notice: true },
     });
     expect(linked.notice.reference).toBe(noticeReference);
@@ -264,7 +264,7 @@ describe("Bulk Payments + Receipts", () => {
 
   it("should accept multiple items in a single bulk payment", async () => {
     const cat2 = await createTestFeeCategory(ctx.school.id, { name: "Transport Fee" });
-    await prisma.feeStructure.create({
+    await fixturePrisma.feeStructure.create({
       data: { academicYearId: ctx.year.id, gradeId: ctx.grade.id, feeCategoryId: cat2.id, amount: 1500, frequency: "MONTHLY" },
     });
 
@@ -351,9 +351,9 @@ describe("Bulk Payments + Receipts", () => {
       feeReceiptNumber: receiptNumber, number: feeVoucher.number, debit: "2250.00", credit: "0.00",
     }));
 
-    const line = await prisma.feePayment.findFirstOrThrow({ where: { receiptNumber, paidMonth: "Magh" } });
+    const line = await fixturePrisma.feePayment.findFirstOrThrow({ where: { receiptNumber, paidMonth: "Magh" } });
     await request(app).delete(`/fees/payments/${line.id}`).set("Authorization", auth).expect(200);
-    const correction = await prisma.accountingJournal.findUniqueOrThrow({
+    const correction = await fixturePrisma.accountingJournal.findUniqueOrThrow({
       where: { schoolId_requestKey: { schoolId: ctx.school.id, requestKey: `school-fee-reversal:${line.id}` } },
       include: { lines: { include: { ledger: true } } },
     });
@@ -370,7 +370,7 @@ describe("Bulk Payments + Receipts", () => {
     const attempts = await Promise.all([randomUUID(), randomUUID()].map(requestKey =>
       request(app).post("/fees/payments/bulk").set("Authorization", auth).send({ ...payload, requestKey })));
     expect(attempts.map(result => result.status).sort()).toEqual([201, 409]);
-    expect(await prisma.feePayment.count({
+    expect(await fixturePrisma.feePayment.count({
       where: { studentId: ctx.student.id, feeCategoryId: paymentCategoryId, paidMonth: "Poush" },
     })).toBe(1);
   });
@@ -451,7 +451,7 @@ describe("Payment listing and soft delete", () => {
 
   it("should soft-delete a payment", async () => {
     // Find a payment to delete
-    const payments = await prisma.feePayment.findMany({
+    const payments = await fixturePrisma.feePayment.findMany({
       where: { studentId: ctx.student.id, deletedAt: null },
       take: 1,
     });
@@ -465,7 +465,7 @@ describe("Payment listing and soft delete", () => {
     expect(res.body.data.message).toMatch(/original receipt is preserved/i);
 
     // Verify it's marked as deleted in DB
-    const deleted = await prisma.feePayment.findUnique({ where: { id: payments[0].id } });
+    const deleted = await fixturePrisma.feePayment.findUnique({ where: { id: payments[0].id } });
     expect(deleted!.deletedAt).not.toBeNull();
   });
 });
@@ -510,7 +510,7 @@ describe("Multi-tenancy isolation", () => {
 
   it("should not be able to modify other school's category", async () => {
     // Try to update the first school's category using other school's accountant token
-    const firstSchoolCategories = await prisma.feeCategory.findMany({
+    const firstSchoolCategories = await fixturePrisma.feeCategory.findMany({
       where: { schoolId: ctx.school.id },
     });
 
@@ -524,7 +524,7 @@ describe("Multi-tenancy isolation", () => {
   });
 
   it("should not be able to create payments for other school's student", async () => {
-    const otherCat = await prisma.feeCategory.findFirst({
+    const otherCat = await fixturePrisma.feeCategory.findFirst({
       where: { schoolId: ctx.school.id },
     });
 
@@ -589,7 +589,7 @@ describe("Fee role authorization", () => {
 
   it("should allow ACCOUNTANT to create payments", async () => {
     const cat = await createTestFeeCategory(ctx.school.id, { name: "Acct Payment Test" });
-    await prisma.feeStructure.create({
+    await fixturePrisma.feeStructure.create({
       data: { academicYearId: ctx.year.id, gradeId: ctx.grade.id, feeCategoryId: cat.id, amount: 1000, frequency: "MONTHLY" },
     });
 
@@ -709,10 +709,10 @@ it("applies individual scholarships and credits each exam in its scheduled month
   const [tuition, transport, food, examFee] = await Promise.all(
     ["Tuition", "Transportation", "Food", "Exam"].map(name => createTestFeeCategory(school.school.id, { name })),
   );
-  const subject = await prisma.subject.create({ data: { gradeId, name: "Math", fullTheoryMarks: 100 } });
-  const first = await prisma.examType.create({ data: { academicYearId, name: "First" } });
-  const second = await prisma.examType.create({ data: { academicYearId, name: "Second" } });
-  await prisma.examRoutine.createMany({ data: [
+  const subject = await fixturePrisma.subject.create({ data: { gradeId, name: "Math", fullTheoryMarks: 100 } });
+  const first = await fixturePrisma.examType.create({ data: { academicYearId, name: "First" } });
+  const second = await fixturePrisma.examType.create({ data: { academicYearId, name: "Second" } });
+  await fixturePrisma.examRoutine.createMany({ data: [
     { gradeId, subjectId: subject.id, examTypeId: first.id, examDate: "2081/02/12" },
     { gradeId, subjectId: subject.id, examTypeId: second.id, examDate: "2081/03/12" },
   ] });
@@ -740,7 +740,7 @@ it("applies individual scholarships and credits each exam in its scheduled month
     academicYearId, studentId, effectiveMonth: "Baisakh", feeCategoryId: unused.id, discountType: "FLAT", overrideAmount: 1000,
   }).expect(400);
   // Older versions could save this record even though the student was never billed under this category.
-  await prisma.studentFeeOverride.create({
+  await fixturePrisma.studentFeeOverride.create({
     data: { academicYearId, studentId, feeCategoryId: unused.id, discountType: "FLAT", overrideAmount: 1000 },
   });
   const ledger = await request(app).get(`/fees/student-ledger/${studentId}`).set("Authorization", auth)
@@ -779,7 +779,7 @@ it("applies individual scholarships and credits each exam in its scheduled month
 
 it("preserves an issued receipt and historical Cash Book after a category rename and later correction", async () => {
   const category = await createTestFeeCategory(ctx.school.id, { name: "Original Annual Fee" });
-  await prisma.feeStructure.create({ data: {
+  await fixturePrisma.feeStructure.create({ data: {
     academicYearId: ctx.year.id, gradeId: ctx.grade.id, feeCategoryId: category.id, amount: 275, frequency: "ANNUAL",
   } });
   const auth = authHeader(financeToken);
@@ -800,7 +800,7 @@ it("preserves an issued receipt and historical Cash Book after a category rename
 
   await request(app).put(`/fees/categories/${category.id}`).set("Authorization", auth)
     .send({ name: "New Annual Fee Name" }).expect(200);
-  const payment = await prisma.feePayment.findFirstOrThrow({ where: { receiptNumber, academicYearId: ctx.year.id } });
+  const payment = await fixturePrisma.feePayment.findFirstOrThrow({ where: { receiptNumber, academicYearId: ctx.year.id } });
   await request(app).delete(`/fees/payments/${payment.id}`).set("Authorization", auth).expect(200);
 
   const [reprint, thenBook, nowBook] = await Promise.all([
@@ -947,14 +947,14 @@ it("preserves paid and unpaid past months when rates, scholarships and individua
   );
 
   // Existing schools enter the migration with unversioned rates.
-  await prisma.feeStructure.createMany({ data: [
+  await fixturePrisma.feeStructure.createMany({ data: [
     { academicYearId, gradeId, feeCategoryId: tuition.id, amount: 2000, frequency: "MONTHLY" },
     { academicYearId, gradeId, feeCategoryId: annual.id, amount: 500, frequency: "ANNUAL" },
   ] });
-  const assignment = await prisma.studentFeeAssignment.create({
+  const assignment = await fixturePrisma.studentFeeAssignment.create({
     data: { academicYearId, studentId, feeCategoryId: food.id, amount: 300, frequency: "MONTHLY" },
   });
-  const scholarship = await prisma.studentFeeOverride.create({
+  const scholarship = await fixturePrisma.studentFeeOverride.create({
     data: { academicYearId, studentId, feeCategoryId: tuition.id, discountType: "PERCENTAGE", discountPercent: 25, overrideAmount: 0 },
   });
 
@@ -1052,7 +1052,7 @@ it("preserves paid and unpaid past months when rates, scholarships and individua
 
 it("filters notices, records revisions, rejects stale edits and keeps cancelled history without changing payments", async () => {
   const credentials = authHeader(financeToken);
-  const before = await prisma.feePayment.count();
+  const before = await fixturePrisma.feePayment.count();
   const period = { academicYearId: ctx.year.id, month: "Falgun" };
   const issue = () => request(app).post("/fees/notices").set("Authorization", credentials)
     .send({ ...period, studentId: ctx.student.id, dueDate: "2081/11/10" });
@@ -1071,7 +1071,7 @@ it("filters notices, records revisions, rejects stale edits and keeps cancelled 
   expect((await list()).body.data.rows[0].status).toBe("Cancelled");
   const history = await request(app).get("/fees/notices/" + row.id + "/history").set("Authorization", credentials).expect(200);
   expect(history.body.data.history[1].snapshot).toEqual(original);
-  expect(await prisma.feePayment.count()).toBe(before);
+  expect(await fixturePrisma.feePayment.count()).toBe(before);
 });
 
 it("starts fees at enrollment, preserves existing students and protects payments during corrections", async () => {
@@ -1092,9 +1092,9 @@ it("starts fees at enrollment, preserves existing students and protects payments
   const { studentId } = (await post(path + "/enroll").send({ sectionId, feeStartMonth: "Ashadh" }).expect(200)).body.data;
   const [tuition, hostel, annual, exam] = await Promise.all(["Tuition", "Hostel", "Annual", "Exam"].map(name =>
     createTestFeeCategory(school.school.id, { name })));
-  const subject = await prisma.subject.create({ data: { gradeId, name: "Math", fullTheoryMarks: 100 } });
-  const term = await prisma.examType.create({ data: { academicYearId, name: "First" } });
-  await prisma.examRoutine.create({ data: { gradeId, subjectId: subject.id, examTypeId: term.id, examDate: "2081/02/12" } });
+  const subject = await fixturePrisma.subject.create({ data: { gradeId, name: "Math", fullTheoryMarks: 100 } });
+  const term = await fixturePrisma.examType.create({ data: { academicYearId, name: "First" } });
+  await fixturePrisma.examRoutine.create({ data: { gradeId, subjectId: subject.id, examTypeId: term.id, examDate: "2081/02/12" } });
   await post("/fees/structure/bulk").send({ academicYearId, gradeId, effectiveMonth: "Baisakh", entries: [
     { feeCategoryId: tuition.id, amount: 2500, frequency: "MONTHLY" },
     { feeCategoryId: annual.id, amount: 1000, frequency: "ANNUAL" },
@@ -1123,7 +1123,7 @@ it("starts fees at enrollment, preserves existing students and protects payments
     items: [{ feeCategoryId: tuition.id, paidMonth, amount: 2500 }],
   });
   await pay("Jestha").expect(409);
-  expect(await prisma.feePayment.count({ where: { studentId } })).toBe(0);
+  expect(await fixturePrisma.feePayment.count({ where: { studentId } })).toBe(0);
   await pay("Ashadh").expect(201);
   const correct = (feeStartMonth: string) => request(app).put(ledgerPath + "/fee-start").set("Authorization", auth)
     .send({ academicYearId, previousMonth: "Ashadh", feeStartMonth, reason: "Verified admission date" });
@@ -1131,7 +1131,7 @@ it("starts fees at enrollment, preserves existing students and protects payments
   await correct("Jestha").expect(200);
   await correct("Baisakh").expect(409);
   expect((await get(ledgerPath)).body.data.monthGrid[2].totalPaid).toBe(2500);
-  expect(await prisma.auditLog.count({ where: { entityId: studentId, action: "FEE_START_CORRECTED" } })).toBe(1);
+  expect(await fixturePrisma.auditLog.count({ where: { entityId: studentId, action: "FEE_START_CORRECTED" } })).toBe(1);
 });
 
 it("preserves fee receipt replay status, payment pagination, and private notice responses", async () => {
@@ -1142,7 +1142,7 @@ it("preserves fee receipt replay status, payment pagination, and private notice 
   const academicYearId = school.year.id;
   const studentId = school.student.id;
   const category = await createTestFeeCategory(school.school.id, { name: "Contract tuition" });
-  await prisma.feeStructure.create({
+  await fixturePrisma.feeStructure.create({
     data: { academicYearId, gradeId: school.grade.id, feeCategoryId: category.id, amount: 125, frequency: "MONTHLY" },
   });
   const post = (path: string) => request(app).post(path).set("Authorization", authorization);

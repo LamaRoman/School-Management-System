@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import request from "supertest";
 import { todayInNepalBS } from "../../modules/fees/payments/feeReceiptDate.service";
 import {
-  app, prisma, authHeader, cleanDatabase, createTestFeeCategory, createTestUser,
+  app, fixturePrisma, authHeader, cleanDatabase, createTestFeeCategory, createTestUser,
   disconnectDatabase, loginAs, seedSchoolContext,
 } from "../helpers";
 
@@ -26,7 +26,7 @@ beforeAll(async () => {
   outsider = authHeader((await loginAs("accountant@other-reconciliation.test")).token);
   date = todayInNepalBS();
   categoryId = (await createTestFeeCategory(school.school.id, { name: "Tuition" })).id;
-  await prisma.feeStructure.create({
+  await fixturePrisma.feeStructure.create({
     data: { gradeId: school.grade.id, academicYearId: school.year.id, feeCategoryId: categoryId, amount: Number(amount) },
   });
 });
@@ -88,7 +88,7 @@ it("matches one existing bank deposit without changing the receipt, reported col
   await match({ ...payload, feeReceiptNumber: secondReceipt }).expect(409);
   expect(await get(endpoint)).toHaveLength(1);
 
-  const payment = await prisma.feePayment.findFirstOrThrow({ where: { academicYearId: school.year.id, receiptNumber: feeReceiptNumber } });
+  const payment = await fixturePrisma.feePayment.findFirstOrThrow({ where: { academicYearId: school.year.id, receiptNumber: feeReceiptNumber } });
   await request(app).delete(`/fees/payments/${payment.id}`).set("Authorization", accountant).expect(200);
   expect(await get(endpoint)).toEqual([expect.objectContaining({ statementReference, receiptCorrected: true })]);
   expect(await get(`/fees/receipt/${feeReceiptNumber}`)).toMatchObject({ totalAmount: 1250.67 });
@@ -103,7 +103,7 @@ it("rejects a mismatched amount, a cash receipt, and a receipt corrected before 
   const cashReceipt = await pay("Shrawan", "CASH");
   await match({ ...payload, feeReceiptNumber: cashReceipt }).expect(409);
 
-  const payment = await prisma.feePayment.findFirstOrThrow({ where: { academicYearId: school.year.id, receiptNumber: feeReceiptNumber } });
+  const payment = await fixturePrisma.feePayment.findFirstOrThrow({ where: { academicYearId: school.year.id, receiptNumber: feeReceiptNumber } });
   await request(app).delete(`/fees/payments/${payment.id}`).set("Authorization", accountant).expect(200);
   await match(payload).expect(409);
   expect(await get(endpoint)).not.toContainEqual(expect.objectContaining({ statementReference: payload.statementReference }));

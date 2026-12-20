@@ -3,7 +3,7 @@
 import request from "supertest";
 import {
   app,
-  prisma,
+  fixturePrisma,
   cleanDatabase,
   disconnectDatabase,
   createTestSchool,
@@ -42,7 +42,7 @@ const finalReport = (token: string) =>
   request(app).get(`/reports/final/${studentId}/${yearId}`).set("Authorization", authHeader(token));
 
 async function resetStatuses() {
-  await prisma.examResultStatus.deleteMany({});
+  await fixturePrisma.examResultStatus.deleteMany({});
 }
 
 beforeAll(async () => {
@@ -61,24 +61,24 @@ beforeAll(async () => {
   classmateId = (await createTestStudent(sectionId, { name: "Bina Rai", rollNo: 2 })).id;
 
   mathsId = (
-    await prisma.subject.create({
+    await fixturePrisma.subject.create({
       data: { name: "Maths", gradeId: grade.id, fullTheoryMarks: 100, fullPracticalMarks: 0, displayOrder: 1 },
     })
   ).id;
   scienceId = (
-    await prisma.subject.create({
+    await fixturePrisma.subject.create({
       data: { name: "Science", gradeId: grade.id, fullTheoryMarks: 100, fullPracticalMarks: 0, displayOrder: 2 },
     })
   ).id;
 
   firstTermId = (
-    await prisma.examType.create({ data: { name: "First Terminal", academicYearId: year.id, displayOrder: 1 } })
+    await fixturePrisma.examType.create({ data: { name: "First Terminal", academicYearId: year.id, displayOrder: 1 } })
   ).id;
   finalExamId = (
-    await prisma.examType.create({ data: { name: "Final", academicYearId: year.id, displayOrder: 2, isFinal: true } })
+    await fixturePrisma.examType.create({ data: { name: "Final", academicYearId: year.id, displayOrder: 2, isFinal: true } })
   ).id;
 
-  await prisma.gradingPolicy.createMany({
+  await fixturePrisma.gradingPolicy.createMany({
     data: [
       { examTypeId: firstTermId, gradeId: grade.id, weightagePercent: 50 },
       { examTypeId: finalExamId, gradeId: grade.id, weightagePercent: 50 },
@@ -88,7 +88,7 @@ beforeAll(async () => {
   // Only Maths entered so far — the half-entered state this feature is about.
   for (const sid of [studentId, classmateId]) {
     for (const examTypeId of [firstTermId, finalExamId]) {
-      await prisma.mark.create({
+      await fixturePrisma.mark.create({
         data: { studentId: sid, subjectId: mathsId, examTypeId, academicYearId: year.id, theoryMarks: 80 },
       });
     }
@@ -97,8 +97,8 @@ beforeAll(async () => {
   await createTestUser(school.id, "ADMIN", { email: "admin@publish.test", password: "Test@123" });
   adminToken = (await loginAs("admin@publish.test")).token;
 
-  const classTeacher = await prisma.teacher.create({ data: { name: "Kiran Thapa", schoolId: school.id } });
-  await prisma.teacherAssignment.create({
+  const classTeacher = await fixturePrisma.teacher.create({ data: { name: "Kiran Thapa", schoolId: school.id } });
+  await fixturePrisma.teacherAssignment.create({
     data: { teacherId: classTeacher.id, sectionId, isClassTeacher: true },
   });
   await createTestUser(school.id, "TEACHER", {
@@ -108,8 +108,8 @@ beforeAll(async () => {
   });
   classTeacherToken = (await loginAs("class@publish.test")).token;
 
-  const otherTeacher = await prisma.teacher.create({ data: { name: "Sita Gurung", schoolId: school.id } });
-  await prisma.teacherAssignment.create({
+  const otherTeacher = await fixturePrisma.teacher.create({ data: { name: "Sita Gurung", schoolId: school.id } });
+  await fixturePrisma.teacherAssignment.create({
     data: { teacherId: otherTeacher.id, sectionId: otherSectionId, isClassTeacher: true },
   });
   await createTestUser(school.id, "TEACHER", {
@@ -213,10 +213,10 @@ describe("who may mark a section's results complete (W1a)", () => {
 
   it("lets the class teacher reopen marks from a historical publication", async () => {
     const key = { examTypeId: firstTermId, sectionId };
-    await prisma.examResultStatus.create({ data: { ...key, status: "PUBLISHED" } });
+    await fixturePrisma.examResultStatus.create({ data: { ...key, status: "PUBLISHED" } });
     await setStatus(key, "ready", classTeacherToken).expect(200);
     await setStatus(key, "reopen", classTeacherToken).expect(200);
-    const row = await prisma.examResultStatus.findUniqueOrThrow({ where: { examTypeId_sectionId: key } });
+    const row = await fixturePrisma.examResultStatus.findUniqueOrThrow({ where: { examTypeId_sectionId: key } });
     expect(row.status).toBe("PUBLISHED");
     expect(row.markedReadyAt).toBeNull();
   });
@@ -250,10 +250,10 @@ describe("the soft gate names what is missing (W1b)", () => {
   });
 
   it("does not count an elective against students who do not take it", async () => {
-    const music = await prisma.subject.create({
+    const music = await fixturePrisma.subject.create({
       data: { name: "Music", gradeId, fullTheoryMarks: 100, fullPracticalMarks: 0, isOptional: true, displayOrder: 3 },
     });
-    await prisma.studentOptionalSubject.create({ data: { studentId, subjectId: music.id } });
+    await fixturePrisma.studentOptionalSubject.create({ data: { studentId, subjectId: music.id } });
 
     const res = await request(app)
       .get(`/result-status/section/${sectionId}/${firstTermId}`)
@@ -268,8 +268,8 @@ describe("the soft gate names what is missing (W1b)", () => {
     expect(musicRow.missingStudents).toHaveLength(1);
     expect(musicRow.missingStudents[0].name).toBe("Aarav Sharma");
 
-    await prisma.studentOptionalSubject.deleteMany({ where: { subjectId: music.id } });
-    await prisma.subject.delete({ where: { id: music.id } });
+    await fixturePrisma.studentOptionalSubject.deleteMany({ where: { subjectId: music.id } });
+    await fixturePrisma.subject.delete({ where: { id: music.id } });
   });
 });
 
@@ -295,7 +295,7 @@ describe("admin marks readiness overview", () => {
 
   it("checks the section and exam belong to the same academic year", async () => {
     const otherYear = await createTestAcademicYear(
-      (await prisma.school.findFirstOrThrow({ where: { code: "PUB" } })).id,
+      (await fixturePrisma.school.findFirstOrThrow({ where: { code: "PUB" } })).id,
       { yearBS: "2082", isActive: false }
     );
     const otherGrade = await createTestGrade(otherYear.id, { name: "Grade I", displayOrder: 1 });
@@ -303,7 +303,7 @@ describe("admin marks readiness overview", () => {
 
     await request(app).get(`/result-status/section/${otherYearSection.id}/${firstTermId}`)
       .set("Authorization", authHeader(adminToken)).expect(404);
-    await prisma.academicYear.delete({ where: { id: otherYear.id } });
+    await fixturePrisma.academicYear.delete({ where: { id: otherYear.id } });
   });
 });
 
@@ -330,7 +330,7 @@ describe("grade sheets and observation grading belong to the class teacher (W3b)
   });
 
   it("refuses observation grading for a section the teacher does not own", async () => {
-    const category = await prisma.observationCategory.create({
+    const category = await fixturePrisma.observationCategory.create({
       data: { name: "Punctuality", gradeId },
     });
 
@@ -344,7 +344,7 @@ describe("grade sheets and observation grading belong to the class teacher (W3b)
       })
       .expect(403);
 
-    expect(await prisma.observationResult.count({ where: { studentId } })).toBe(0);
+    expect(await fixturePrisma.observationResult.count({ where: { studentId } })).toBe(0);
 
     // ...and still allows the section's own class teacher.
     await request(app)
@@ -357,7 +357,7 @@ describe("grade sheets and observation grading belong to the class teacher (W3b)
       })
       .expect(200);
 
-    await prisma.observationResult.deleteMany({ where: { categoryId: category.id } });
-    await prisma.observationCategory.delete({ where: { id: category.id } });
+    await fixturePrisma.observationResult.deleteMany({ where: { categoryId: category.id } });
+    await fixturePrisma.observationCategory.delete({ where: { id: category.id } });
   });
 });

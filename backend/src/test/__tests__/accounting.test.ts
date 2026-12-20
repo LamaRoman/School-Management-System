@@ -2,7 +2,7 @@ import { Prisma } from "@prisma/client";
 import { randomUUID } from "node:crypto";
 import request from "supertest";
 import {
-  app, authHeader, cleanDatabase, createTestFeeCategory, createTestUser, disconnectDatabase, loginAs, prisma, seedSchoolContext,
+  app, authHeader, cleanDatabase, createTestFeeCategory, createTestUser, disconnectDatabase, loginAs, fixturePrisma, seedSchoolContext,
 } from "../helpers";
 
 let accountant: string;
@@ -259,7 +259,7 @@ it("checks funds for payments, transfers, and journal withdrawals before posting
   expect(backdated.body.error).toContain("2083/08/25");
 
   const fee = await createTestFeeCategory(context.school.id, { name: "Tuition for funds test" });
-  await prisma.feeStructure.create({
+  await fixturePrisma.feeStructure.create({
     data: { academicYearId: context.year.id, gradeId: context.grade.id, feeCategoryId: fee.id, frequency: "MONTHLY", amount: 25 },
   });
   await request(app).post("/fees/payments/bulk").set("Authorization", auth).send({

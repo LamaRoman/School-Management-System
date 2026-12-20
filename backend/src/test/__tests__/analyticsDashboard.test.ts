@@ -16,7 +16,8 @@
 import request from "supertest";
 import {
   app,
-  prisma,
+  fixturePrisma,
+  prisma as appPrisma,
   cleanDatabase,
   disconnectDatabase,
   createTestSchool,
@@ -60,7 +61,7 @@ const dashboard = (token: string, query = "") =>
   request(app).get(`/analytics/dashboard${query}`).set("Authorization", authHeader(token));
 
 async function addExamType(name: string, displayOrder: number, isFinal = false) {
-  return prisma.examType.create({
+  return fixturePrisma.examType.create({
     data: { name, academicYearId: yearId, displayOrder, isFinal },
   });
 }
@@ -71,13 +72,13 @@ async function addMark(
   examTypeId: string,
   theoryMarks: number
 ) {
-  return prisma.mark.create({
+  return fixturePrisma.mark.create({
     data: { studentId, subjectId, examTypeId, academicYearId: yearId, theoryMarks },
   });
 }
 
 beforeAll(async () => {
-  (prisma as unknown as { $on: (e: "query", cb: (ev: { query: string }) => void) => void }).$on(
+  (appPrisma as unknown as { $on: (e: "query", cb: (ev: { query: string }) => void) => void }).$on(
     "query",
     (ev) => capturing?.push(ev.query)
   );
@@ -102,12 +103,12 @@ beforeAll(async () => {
   await createTestStudent(sectionTwo.id, { name: "Two 1", rollNo: 1 });
 
   mathsId = (
-    await prisma.subject.create({
+    await fixturePrisma.subject.create({
       data: { name: "Maths", gradeId: gradeOne.id, fullTheoryMarks: 100, fullPracticalMarks: 0 },
     })
   ).id;
   scienceId = (
-    await prisma.subject.create({
+    await fixturePrisma.subject.create({
       data: { name: "Science", gradeId: gradeOne.id, fullTheoryMarks: 100, fullPracticalMarks: 0 },
     })
   ).id;
@@ -125,7 +126,7 @@ beforeAll(async () => {
   }
 
   for (let i = 0; i < gradeOneStudents.length; i++) {
-    await prisma.consolidatedResult.create({
+    await fixturePrisma.consolidatedResult.create({
       data: {
         studentId: gradeOneStudents[i],
         academicYearId: yearId,
@@ -195,7 +196,7 @@ describe("GET /analytics/dashboard — cost", () => {
     try {
       const extraSection = await createTestSection(extraGrade.id, { name: "A" });
       await createTestStudent(extraSection.id, { name: "Three 1", rollNo: 1 });
-      await prisma.subject.create({
+      await fixturePrisma.subject.create({
         data: { name: "English", gradeId: extraGrade.id, fullTheoryMarks: 100, fullPracticalMarks: 0 },
       });
       clearDashboardCache();
@@ -205,8 +206,8 @@ describe("GET /analytics/dashboard — cost", () => {
     } finally {
       // Undo in a finally: a failed assertion here otherwise leaves an extra
       // grade behind and the *next* test reports a confusing student count.
-      await prisma.examType.delete({ where: { id: extraExam.id } });
-      await prisma.grade.delete({ where: { id: extraGrade.id } });
+      await fixturePrisma.examType.delete({ where: { id: extraExam.id } });
+      await fixturePrisma.grade.delete({ where: { id: extraGrade.id } });
       clearDashboardCache();
     }
   });
@@ -224,7 +225,7 @@ describe("GET /analytics/dashboard — cost", () => {
     expect(warm.length - accountLookups.length).toBeLessThan(5);
 
     // Attendance marked after the cache filled must still show up.
-    await prisma.dailyAttendance.create({
+    await fixturePrisma.dailyAttendance.create({
       data: {
         studentId: gradeOneStudents[0],
         date: "2081/01/01",
@@ -236,7 +237,7 @@ describe("GET /analytics/dashboard — cost", () => {
     const res = await dashboard(adminToken, "?todayBS=2081/01/01").expect(200);
     expect(res.body.data.summary.todayAbsent).toBe(1);
 
-    await prisma.dailyAttendance.deleteMany({ where: { date: "2081/01/01" } });
+    await fixturePrisma.dailyAttendance.deleteMany({ where: { date: "2081/01/01" } });
   });
 });
 
@@ -261,9 +262,9 @@ describe("GET /analytics/dashboard — daily operations", () => {
   it("tracks unstarted, partial, and completed sections and keeps pending admissions current", async () => {
     const date = "2083/08/25";
     const query = `?todayBS=${date}`;
-    const year = await prisma.academicYear.findUniqueOrThrow({ where: { id: yearId } });
-    const admin = await prisma.user.findUniqueOrThrow({ where: { email: "admin@dashboard.test" } });
-    const grade = await prisma.grade.findFirstOrThrow({ where: { academicYearId: yearId, name: "Grade I" } });
+    const year = await fixturePrisma.academicYear.findUniqueOrThrow({ where: { id: yearId } });
+    const admin = await fixturePrisma.user.findUniqueOrThrow({ where: { email: "admin@dashboard.test" } });
+    const grade = await fixturePrisma.grade.findFirstOrThrow({ where: { academicYearId: yearId, name: "Grade I" } });
     await createTestSection(grade.id, { name: "Empty" });
 
     const initial = (await dashboard(adminToken, query).expect(200)).body.data.summary;
@@ -278,12 +279,12 @@ describe("GET /analytics/dashboard — daily operations", () => {
     };
     const priorYear = await createTestAcademicYear(year.schoolId, { yearBS: "2080", isActive: false });
     const priorGrade = await createTestGrade(priorYear.id, { name: "Grade I" });
-    await prisma.admission.createMany({ data: [
+    await fixturePrisma.admission.createMany({ data: [
       { ...application, studentName: "Awaiting review" },
       { ...application, studentName: "Already approved", status: "APPROVED" },
       { ...application, studentName: "Prior applicant", academicYearId: priorYear.id, applyingForGradeId: priorGrade.id },
     ] });
-    await prisma.dailyAttendance.createMany({ data: [
+    await fixturePrisma.dailyAttendance.createMany({ data: [
       { studentId: gradeOneStudents[0], date, academicYearId: yearId, status: "ABSENT" },
       { studentId: gradeOneStudents[1], date, academicYearId: yearId, status: "PRESENT" },
     ] });
@@ -298,13 +299,13 @@ describe("GET /analytics/dashboard — daily operations", () => {
     expect(foreign).toMatchObject({ todayPresent: 0, todayAbsent: 0, pendingAdmissions: 0 });
     expect(foreign.pendingSections).toMatchObject([{ gradeName: "Grade I", studentCount: 1, marked: 0 }]);
 
-    await prisma.dailyAttendance.createMany({ data: gradeOneStudents.slice(2).map(studentId => ({
+    await fixturePrisma.dailyAttendance.createMany({ data: gradeOneStudents.slice(2).map(studentId => ({
       studentId, date, academicYearId: yearId, status: "PRESENT",
     })) });
     const complete = (await dashboard(adminToken, query).expect(200)).body.data.summary;
     expect(complete.pendingSections).toMatchObject([{ gradeName: "Grade II", studentCount: 1, marked: 0 }]);
 
-    await prisma.calendarEvent.create({ data: {
+    await fixturePrisma.calendarEvent.create({ data: {
       schoolId: year.schoolId, createdById: admin.id, date,
       title: "School holiday", type: "HOLIDAY",
     } });
@@ -323,7 +324,7 @@ it("requires a date for the absent students query and falls back to the active y
   const get = () => request(app).get("/analytics/absent-students").set("Authorization", authHeader(adminToken));
   await get().expect(400, { error: "date is required" });
   const date = "2081/01/01";
-  await prisma.dailyAttendance.create({
+  await fixturePrisma.dailyAttendance.create({
     data: { studentId: gradeOneStudents[0], date, academicYearId: yearId, status: "ABSENT" },
   });
   const implicitYear = await get().query({ date }).expect(200);

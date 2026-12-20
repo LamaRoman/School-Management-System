@@ -19,7 +19,8 @@
 import request from "supertest";
 import {
   app,
-  prisma,
+  fixturePrisma,
+  prisma as appPrisma,
   cleanDatabase,
   disconnectDatabase,
   createTestSchool,
@@ -60,7 +61,7 @@ const roster = (ids: string[], absent: string[] = []) =>
   }));
 
 const totalsFor = (studentId: string) =>
-  prisma.attendance.findUnique({
+  fixturePrisma.attendance.findUnique({
     where: { studentId_academicYearId: { studentId, academicYearId: yearId } },
   });
 
@@ -87,7 +88,7 @@ async function captureQueries(run: () => Promise<unknown>): Promise<string[]> {
 
 beforeAll(async () => {
   // The client is configured with `emit: "event"` for queries under NODE_ENV=test.
-  (prisma as unknown as { $on: (e: "query", cb: (ev: { query: string }) => void) => void }).$on(
+  (appPrisma as unknown as { $on: (e: "query", cb: (ev: { query: string }) => void) => void }).$on(
     "query",
     (ev) => capturing?.push(ev.query)
   );
@@ -156,7 +157,7 @@ describe("POST /daily-attendance/bulk — totals recompute", () => {
 
     expect(await totalsFor(first)).toMatchObject({ totalDays: 2, presentDays: 1, absentDays: 1 });
 
-    const dailyRows = await prisma.dailyAttendance.count({
+    const dailyRows = await fixturePrisma.dailyAttendance.count({
       where: { studentId: first, academicYearId: yearId },
     });
     expect(dailyRows).toBe(2);
@@ -286,7 +287,7 @@ describe("POST /daily-attendance/bulk — totals recompute", () => {
 
     // And the totals are still right after all that history.
     const totals = await totalsFor(largeStudentIds[0]);
-    const dailyRows = await prisma.dailyAttendance.count({
+    const dailyRows = await fixturePrisma.dailyAttendance.count({
       where: { studentId: largeStudentIds[0], academicYearId: yearId },
     });
     expect(totals?.totalDays).toBe(dailyRows);
@@ -306,7 +307,7 @@ describe("POST /daily-attendance/bulk — totals recompute", () => {
       ],
     }).expect(200);
 
-    const row = await prisma.dailyAttendance.findFirstOrThrow({
+    const row = await fixturePrisma.dailyAttendance.findFirstOrThrow({
       where: { studentId: first, date: "2081/03/01" },
     });
     expect(row.status).toBe("ABSENT");
@@ -332,8 +333,8 @@ describe("POST /daily-attendance/bulk — clearStudentIds (back to grey on a clo
       records: [], clearStudentIds: [first],
     }).expect(200);
 
-    expect(await prisma.dailyAttendance.count({ where: { studentId: first, date: SATURDAY } })).toBe(0);
-    expect(await prisma.dailyAttendance.count({ where: { studentId: second, date: SATURDAY } })).toBe(1);
+    expect(await fixturePrisma.dailyAttendance.count({ where: { studentId: first, date: SATURDAY } })).toBe(0);
+    expect(await fixturePrisma.dailyAttendance.count({ where: { studentId: second, date: SATURDAY } })).toBe(1);
     expect(await totalsFor(first)).toMatchObject({ totalDays: 0, presentDays: 0, absentDays: 0 });
     expect(await totalsFor(second)).toMatchObject({ totalDays: 1, presentDays: 1 });
   });
@@ -349,7 +350,7 @@ describe("POST /daily-attendance/bulk — clearStudentIds (back to grey on a clo
       sectionId: otherSectionId, date: FRIDAY, academicYearId: yearId,
       records: [], clearStudentIds: [first],
     }).expect(400);
-    expect(await prisma.dailyAttendance.count({ where: { studentId: first, date: FRIDAY } })).toBe(1);
+    expect(await fixturePrisma.dailyAttendance.count({ where: { studentId: first, date: FRIDAY } })).toBe(1);
   });
 
   it("rejects an empty request and students from another section", async () => {

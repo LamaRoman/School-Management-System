@@ -10,7 +10,7 @@
 import request from "supertest";
 import {
   app,
-  prisma,
+  fixturePrisma,
   cleanDatabase,
   disconnectDatabase,
   createTestSchool,
@@ -142,7 +142,7 @@ describe("GET /daily-attendance/day", () => {
   });
 
   it("a school HOLIDAY event closes that day, but a non-HOLIDAY event does not", async () => {
-    await prisma.calendarEvent.createMany({
+    await fixturePrisma.calendarEvent.createMany({
       data: [
         { schoolId: schoolA.id, title: "Founders' Day", date: "2083/06/16", type: "HOLIDAY", createdById: adminA.id },
         { schoolId: schoolA.id, title: "Parents meeting", date: "2083/06/15", type: "MEETING", createdById: adminA.id },
@@ -156,7 +156,7 @@ describe("GET /daily-attendance/day", () => {
   });
 
   it("a national (master calendar) holiday closes the day for every school", async () => {
-    await prisma.masterCalendarEvent.create({
+    await fixturePrisma.masterCalendarEvent.create({
       data: { title: "Dashain Tika", date: "2083/06/14", type: "HOLIDAY", source: "MANUAL", createdById: adminA.id },
     });
     for (const token of [teacherAToken, teacherBToken]) {
@@ -184,7 +184,7 @@ describe("PUT /school/week", () => {
   it("is per school: School B still has only Saturday off", async () => {
     const sunB = await request(app).get("/daily-attendance/day?date=2083/06/18").set("Authorization", authHeader(teacherBToken)).expect(200);
     expect(sunB.body.data.closed).toBe(false);
-    const b = await prisma.school.findUnique({ where: { id: schoolB.id }, select: { weeklyOffDays: true } });
+    const b = await fixturePrisma.school.findUnique({ where: { id: schoolB.id }, select: { weeklyOffDays: true } });
     expect(b?.weeklyOffDays).toEqual([6]);
   });
 
@@ -207,9 +207,9 @@ describe("PUT /school/week", () => {
   });
 
   it("changing the week never touches the school profile", async () => {
-    const before = await prisma.school.findUnique({ where: { id: schoolA.id } });
+    const before = await fixturePrisma.school.findUnique({ where: { id: schoolA.id } });
     await request(app).put("/school/week").set("Authorization", authHeader(adminAToken)).send({ weeklyOffDays: [0, 6] }).expect(200);
-    const after = await prisma.school.findUnique({ where: { id: schoolA.id } });
+    const after = await fixturePrisma.school.findUnique({ where: { id: schoolA.id } });
     expect(after?.name).toBe(before?.name);
     expect(after?.code).toBe(before?.code);
     expect(after?.address).toBe(before?.address);
@@ -306,12 +306,12 @@ describe("saving attendance on a closed day (partial, only what was marked)", ()
     expect(byName["Pupil 1"]).toMatchObject({ status: "PRESENT", isMarked: true });
     expect(byName["Pupil 2"]).toMatchObject({ status: "ABSENT", isMarked: true });
     expect(byName["Pupil 3"]).toMatchObject({ status: null, isMarked: false });
-    expect(await prisma.dailyAttendance.count({ where: { date: SATURDAY, academicYearId: yearId } })).toBe(2);
+    expect(await fixturePrisma.dailyAttendance.count({ where: { date: SATURDAY, academicYearId: yearId } })).toBe(2);
   });
 
   it("year-to-date totals count the day only for the students who were recorded", async () => {
     const totals = await Promise.all(ids.map((studentId) =>
-      prisma.attendance.findUnique({ where: { studentId_academicYearId: { studentId, academicYearId: yearId } } })));
+      fixturePrisma.attendance.findUnique({ where: { studentId_academicYearId: { studentId, academicYearId: yearId } } })));
     expect(totals.map((t) => [t?.totalDays, t?.presentDays, t?.absentDays])).toEqual([[1, 1, 0], [1, 0, 1], [0, 0, 0]]);
   });
 
@@ -319,6 +319,6 @@ describe("saving attendance on a closed day (partial, only what was marked)", ()
     await save([{ studentId: ids[2], status: "PRESENT" }]).expect(200);
     const r = await read().expect(200);
     expect(r.body.data.map((x: any) => x.status)).toEqual(["PRESENT", "ABSENT", "PRESENT"]);
-    expect(await prisma.dailyAttendance.count({ where: { date: SATURDAY, academicYearId: yearId } })).toBe(3);
+    expect(await fixturePrisma.dailyAttendance.count({ where: { date: SATURDAY, academicYearId: yearId } })).toBe(3);
   });
 });

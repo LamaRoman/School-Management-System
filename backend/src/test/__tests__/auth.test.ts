@@ -12,7 +12,7 @@ import { createHash, randomUUID } from "node:crypto";
 import jwt from "jsonwebtoken";
 import {
   app,
-  prisma,
+  fixturePrisma,
   cleanDatabase,
   disconnectDatabase,
   createTestSchool,
@@ -73,7 +73,7 @@ describe("POST /auth/login", () => {
       { algorithm: "HS256", expiresIn: "15m" },
     );
     const refreshToken = randomUUID();
-    await prisma.refreshToken.create({
+    await fixturePrisma.refreshToken.create({
       data: { userId: user.id, tokenHash: createHash("sha256").update(refreshToken).digest("hex"), expiresAt: new Date(Date.now() + 60_000) },
     });
 
@@ -83,7 +83,7 @@ describe("POST /auth/login", () => {
     await request(app).post("/auth/refresh").send({ refreshToken }).expect(401);
     const oldPdfLink = signPdfLink(user.id, "/term/legacy-student/legacy-exam", "color");
     await request(app).get(`/pdf/dl/${oldPdfLink}`).expect(401);
-    expect(await prisma.refreshToken.count({ where: { userId: user.id } })).toBe(0);
+    expect(await fixturePrisma.refreshToken.count({ where: { userId: user.id } })).toBe(0);
   });
 
   it("removes the parent account and portal API routes", async () => {
@@ -194,8 +194,8 @@ describe("Account lockout (5 failures → 15min lock)", () => {
 
   beforeAll(async () => {
     // Clean previous lockout records for this email
-    await prisma.loginAttempt.deleteMany({ where: { email: lockoutEmail } });
-    const school = await prisma.school.findFirst();
+    await fixturePrisma.loginAttempt.deleteMany({ where: { email: lockoutEmail } });
+    const school = await fixturePrisma.school.findFirst();
     await createTestUser(school!.id, "ADMIN", {
       email: lockoutEmail,
       password: lockoutPassword,
@@ -236,7 +236,7 @@ describe("GET /auth/me", () => {
   let token: string;
 
   beforeAll(async () => {
-    const user = await prisma.user.findFirst({ where: { email: "admin@authtest.com" } });
+    const user = await fixturePrisma.user.findFirst({ where: { email: "admin@authtest.com" } });
     if (user) {
       const result = await loginAs("admin@authtest.com");
       token = result.token;
@@ -278,7 +278,7 @@ describe("POST /auth/change-password", () => {
   const changePassEmail = "changepass@authtest.com";
 
   beforeAll(async () => {
-    const school = await prisma.school.findFirst();
+    const school = await fixturePrisma.school.findFirst();
     await createTestUser(school!.id, "ADMIN", {
       email: changePassEmail,
       password: originalPassword,
@@ -374,11 +374,11 @@ describe("POST /auth/logout", () => {
   });
 
   it("should delete all refresh tokens on logout", async () => {
-    const admin = await prisma.user.findFirst({ where: { email: "admin@authtest.com" } });
+    const admin = await fixturePrisma.user.findFirst({ where: { email: "admin@authtest.com" } });
     const { token } = await loginAs("admin@authtest.com");
 
     // Verify refresh tokens exist before logout
-    const beforeCount = await prisma.refreshToken.count({
+    const beforeCount = await fixturePrisma.refreshToken.count({
       where: { userId: admin!.id },
     });
     expect(beforeCount).toBeGreaterThan(0);
@@ -390,7 +390,7 @@ describe("POST /auth/logout", () => {
       .expect(200);
 
     // All refresh tokens should be deleted
-    const afterCount = await prisma.refreshToken.count({
+    const afterCount = await fixturePrisma.refreshToken.count({
       where: { userId: admin!.id },
     });
     expect(afterCount).toBe(0);
@@ -443,7 +443,7 @@ describe("POST /auth/refresh", () => {
       .expect(200);
 
     // Age the rotation past the grace window; reusing the old token is now a replay
-    await prisma.refreshToken.updateMany({
+    await fixturePrisma.refreshToken.updateMany({
       where: { rotatedAt: { not: null } },
       data: { rotatedAt: new Date(Date.now() - REFRESH_GRACE_MS - 5_000) },
     });
@@ -470,12 +470,12 @@ describe("POST /auth/refresh", () => {
   it("should sweep rotated tokens older than the grace window", async () => {
     const { refreshToken } = await loginAs("admin@authtest.com");
     await request(app).post("/auth/refresh").send({ refreshToken }).expect(200);
-    await prisma.refreshToken.updateMany({
+    await fixturePrisma.refreshToken.updateMany({
       where: { rotatedAt: { not: null } },
       data: { rotatedAt: new Date(Date.now() - 10 * 60 * 1000) },
     });
     await cleanupExpiredAuthRecords();
-    expect(await prisma.refreshToken.count({ where: { rotatedAt: { not: null } } })).toBe(0);
+    expect(await fixturePrisma.refreshToken.count({ where: { rotatedAt: { not: null } } })).toBe(0);
   });
 
   it("should reject missing refresh token", async () => {
@@ -493,7 +493,7 @@ describe("POST /auth/refresh", () => {
   });
 
   it("should reject refresh for deactivated user", async () => {
-    const school = await prisma.school.findFirst();
+    const school = await fixturePrisma.school.findFirst();
     const deactivateUser = await createTestUser(school!.id, "TEACHER", {
       email: "deactivate-refresh@authtest.com",
       password: "Test@123",
@@ -501,7 +501,7 @@ describe("POST /auth/refresh", () => {
     const { refreshToken } = await loginAs("deactivate-refresh@authtest.com");
 
     // Deactivate the user
-    await prisma.user.update({
+    await fixturePrisma.user.update({
       where: { id: deactivateUser.id },
       data: { isActive: false },
     });
@@ -521,7 +521,7 @@ describe("Role-based authorization", () => {
   let adminToken: string;
 
   beforeAll(async () => {
-    const school = await prisma.school.findFirst();
+    const school = await fixturePrisma.school.findFirst();
     await createTestUser(school!.id, "TEACHER", {
       email: "teacher-role@authtest.com",
       password: "Test@123",

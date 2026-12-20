@@ -1,6 +1,6 @@
 import request from "supertest";
 import {
-  app, authHeader, cleanDatabase, createTestUser, disconnectDatabase, loginAs, prisma,
+  app, authHeader, cleanDatabase, createTestUser, disconnectDatabase, loginAs, fixturePrisma,
 } from "../helpers";
 
 const password = "SetupTest@123";
@@ -44,7 +44,7 @@ it("updates the checklist from a new school through first enrollment, with schoo
   await create("/exam-types", { name: "First Terminal", academicYearId: year.id });
   const teacherEmail = "teacher@setup.test";
   await create("/teachers", { name: "First Teacher", email: teacherEmail, password });
-  const teacher = await prisma.teacher.findFirstOrThrow({ where: { schoolId: school.id } });
+  const teacher = await fixturePrisma.teacher.findFirstOrThrow({ where: { schoolId: school.id } });
   const teacherAuth = authHeader((await loginAs(teacherEmail, password)).token);
   await request(app).get("/analytics/school-setup").set("Authorization", teacherAuth).expect(403);
 
@@ -64,7 +64,7 @@ it("updates the checklist from a new school through first enrollment, with schoo
   expect(await progress()).toEqual({ ...academic, assignments: true, students: true });
   expect(await progress(other.auth)).toEqual(blank);
 
-  await prisma.teacherAssignment.update({
+  await fixturePrisma.teacherAssignment.update({
     where: { id: assignment.id }, data: { isTemporary: true, expiresAt: new Date(0) },
   });
   expect((await progress()).assignments).toBe(false);

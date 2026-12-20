@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import request from "supertest";
 import { todayInNepalBS } from "../../modules/fees/payments/feeReceiptDate.service";
 import { addDaysBS } from "../../modules/calendar/bsRange.service";
-import { app, authHeader, cleanDatabase, createTestUser, disconnectDatabase, loginAs, prisma, seedSchoolContext } from "../helpers";
+import { app, authHeader, cleanDatabase, createTestUser, disconnectDatabase, loginAs, fixturePrisma, seedSchoolContext } from "../helpers";
 
 let auth: string;
 let other: string;
@@ -312,8 +312,8 @@ it("uses unclassified stock on invoices and lets the accountant organize it late
   expect(ledger.body.data).toContainEqual(expect.objectContaining({ name: "Stock-in-Hand", balance: "127.50" }));
 
   // Simulate an invoice posted before names were stored on documents.
-  await prisma.stockDocument.update({ where: { id: purchase.id }, data: { partyName: null } });
-  await prisma.stockDocumentLine.update({ where: { id: purchase.lines[0].id }, data: { itemName: null } });
+  await fixturePrisma.stockDocument.update({ where: { id: purchase.id }, data: { partyName: null } });
+  await fixturePrisma.stockDocumentLine.update({ where: { id: purchase.lines[0].id }, data: { itemName: null } });
   const renamed = await request(app).patch(`/inventory/items/${item.id}`).set("Authorization", accountant)
     .send({ name: "Exercise Book A5", categoryId: category.id }).expect(200);
   expect(renamed.body.data).toMatchObject({
@@ -348,7 +348,7 @@ it("records existing stock with its cost and fixes an old number entered as the 
   const today = todayInNepalBS();
   await request(app).post("/inventory/items").set("Authorization", accountant)
     .send({ code: "NUM", name: "Numeric unit", unit: "500" }).expect(400);
-  const legacy = await prisma.stockItem.create({
+  const legacy = await fixturePrisma.stockItem.create({
     data: { schoolId: school.school.id, code: "1123", name: "Pants", unit: "500" },
   });
   const opening = () => request(app).post(`/inventory/items/${legacy.id}/opening-stock`).set("Authorization", accountant)

@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import request from "supertest";
 import {
   app, authHeader, cleanDatabase, createTestFeeCategory, createTestUser, disconnectDatabase,
-  loginAs, prisma, seedSchoolContext,
+  loginAs, fixturePrisma, seedSchoolContext,
 } from "../helpers";
 import { todayInNepalBS } from "../../modules/fees/payments/feeReceiptDate.service";
 import { purgeDueSchools } from "../../modules/schools/schoolDeletion.service";
@@ -32,7 +32,7 @@ it("schedules once, disables access, and deletes only the scheduled school's rec
   const post = async (path: string, data: object) =>
     (await request(app).post(path).set("Authorization", auth).send(data).expect(201)).body.data;
   const tuition = await createTestFeeCategory(school.school.id);
-  await prisma.feeStructure.create({ data: {
+  await fixturePrisma.feeStructure.create({ data: {
     gradeId: school.grade.id, academicYearId: school.year.id, feeCategoryId: tuition.id, amount: 100,
   } });
   const receipt = await post("/fees/payments/bulk", {
@@ -54,8 +54,8 @@ it("schedules once, disables access, and deletes only the scheduled school's rec
     kind: "DEBIT_NOTE", originalId: purchase.id, postingDate: date, narration: "Demo return", requestKey: randomUUID(),
     lines: [{ originalLineId: purchase.lines[0].id, quantity: "1" }],
   });
-  await prisma.loginAttempt.create({ data: { email: school.admin.email, attempts: 1 } });
-  await prisma.tokenBlocklist.create({ data: { userId: school.admin.id, jti: randomUUID(), expiresAt: new Date(Date.now() + day) } });
+  await fixturePrisma.loginAttempt.create({ data: { email: school.admin.email, attempts: 1 } });
+  await fixturePrisma.tokenBlocklist.create({ data: { userId: school.admin.id, jti: randomUUID(), expiresAt: new Date(Date.now() + day) } });
 
   const schoolPath = `/super-admin/schools/${school.school.id}`;
   const del = (authorization: string) => request(app).delete(schoolPath).set("Authorization", authorization);
@@ -76,28 +76,28 @@ it("schedules once, disables access, and deletes only the scheduled school's rec
   await request(app).get("/auth/me").set("Authorization", authHeader(login.token)).expect(401);
   await request(app).post("/auth/refresh").send({ refreshToken: login.refreshToken }).expect(401);
   await request(app).post("/auth/login").send({ email: school.admin.email, password: school.adminPassword }).expect(401);
-  expect(await prisma.refreshToken.count({ where: { user: { schoolId: school.school.id } } })).toBe(0);
+  expect(await fixturePrisma.refreshToken.count({ where: { user: { schoolId: school.school.id } } })).toBe(0);
 
   const storage = jest.spyOn(uploads, "purgeSchoolUploads").mockResolvedValue();
   try {
     await purgeDueSchools(new Date(deadline.getTime() - 1));
     expect(storage).not.toHaveBeenCalled();
-    expect(await prisma.feePayment.count({ where: { academicYearId: school.year.id } })).toBe(1);
+    expect(await fixturePrisma.feePayment.count({ where: { academicYearId: school.year.id } })).toBe(1);
     storage.mockRejectedValueOnce(new Error("Demo storage unavailable"));
     await purgeDueSchools(deadline);
-    expect(await prisma.school.count({ where: { id: school.school.id } })).toBe(1);
+    expect(await fixturePrisma.school.count({ where: { id: school.school.id } })).toBe(1);
 
     await purgeDueSchools(deadline);
     expect(storage).toHaveBeenLastCalledWith(school.school.id, false);
-    expect(await prisma.school.count({ where: { id: school.school.id } })).toBe(0);
-    expect(await prisma.user.count({ where: { schoolId: school.school.id } })).toBe(0);
-    expect(await prisma.student.count({ where: { id: school.student.id } })).toBe(0);
-    expect(await prisma.feePayment.count({ where: { academicYearId: school.year.id } })).toBe(0);
-    expect(await prisma.accountingJournal.count({ where: { schoolId: school.school.id } })).toBe(0);
-    expect(await prisma.stockItem.count({ where: { schoolId: school.school.id } })).toBe(0);
-    expect(await prisma.tokenBlocklist.count({ where: { userId: school.admin.id } })).toBe(0);
-    expect(await prisma.loginAttempt.count({ where: { email: school.admin.email } })).toBe(0);
-    expect(await prisma.student.count({ where: { id: other.student.id } })).toBe(1);
+    expect(await fixturePrisma.school.count({ where: { id: school.school.id } })).toBe(0);
+    expect(await fixturePrisma.user.count({ where: { schoolId: school.school.id } })).toBe(0);
+    expect(await fixturePrisma.student.count({ where: { id: school.student.id } })).toBe(0);
+    expect(await fixturePrisma.feePayment.count({ where: { academicYearId: school.year.id } })).toBe(0);
+    expect(await fixturePrisma.accountingJournal.count({ where: { schoolId: school.school.id } })).toBe(0);
+    expect(await fixturePrisma.stockItem.count({ where: { schoolId: school.school.id } })).toBe(0);
+    expect(await fixturePrisma.tokenBlocklist.count({ where: { userId: school.admin.id } })).toBe(0);
+    expect(await fixturePrisma.loginAttempt.count({ where: { email: school.admin.email } })).toBe(0);
+    expect(await fixturePrisma.student.count({ where: { id: other.student.id } })).toBe(1);
     await loginAs(other.admin.email);
   } finally {
     storage.mockRestore();
@@ -106,9 +106,9 @@ it("schedules once, disables access, and deletes only the scheduled school's rec
 
 it("does not schedule previously inactive schools automatically", async () => {
   const legacy = await seedSchoolContext({ schoolCode: "OLD" });
-  await prisma.school.update({ where: { id: legacy.school.id }, data: { isActive: false } });
+  await fixturePrisma.school.update({ where: { id: legacy.school.id }, data: { isActive: false } });
   await purgeDueSchools(new Date(Date.now() + 30 * day));
-  expect(await prisma.school.findUnique({ where: { id: legacy.school.id } })).toMatchObject({
+  expect(await fixturePrisma.school.findUnique({ where: { id: legacy.school.id } })).toMatchObject({
     isActive: false, deleteAfter: null,
   });
 });

@@ -17,7 +17,7 @@
 import request from "supertest";
 import {
   app,
-  prisma,
+  fixturePrisma,
   cleanDatabase,
   disconnectDatabase,
   seedSchoolContext,
@@ -64,7 +64,7 @@ beforeAll(async () => {
   rita = ctx.student;
   sita = await createTestStudent(ctx.section.id, { name: "Sita", rollNo: 2 });
 
-  const examType = await prisma.examType.create({
+  const examType = await fixturePrisma.examType.create({
     data: {
       name: "First Terminal",
       academicYearId: ctx.year.id,
@@ -76,7 +76,7 @@ beforeAll(async () => {
 
   [subjectA, subjectB] = await Promise.all(
     ["Subject A", "Subject B"].map((name, i) =>
-      prisma.subject.create({
+      fixturePrisma.subject.create({
         data: {
           name,
           fullTheoryMarks: 100,
@@ -90,7 +90,7 @@ beforeAll(async () => {
   );
 
   const mark = (studentId: string, subjectId: string, theoryMarks: number | null, isAbsent = false) =>
-    prisma.mark.create({
+    fixturePrisma.mark.create({
       data: { studentId, subjectId, examTypeId, academicYearId: ctx.year.id, theoryMarks, practicalMarks: 0, isAbsent },
     });
 

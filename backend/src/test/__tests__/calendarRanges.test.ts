@@ -12,7 +12,7 @@
 import request from "supertest";
 import {
   app,
-  prisma,
+  fixturePrisma,
   cleanDatabase,
   disconnectDatabase,
   createTestSchool,
@@ -42,7 +42,7 @@ beforeAll(async () => {
   await cleanDatabase();
   schoolA = await createTestSchool({ name: "Range A", code: "RGA" });
   schoolB = await createTestSchool({ name: "Range B", code: "RGB" });
-  await prisma.school.update({ where: { id: schoolA.id }, data: { websiteUrl: "https://range-a.example.test" } });
+  await fixturePrisma.school.update({ where: { id: schoolA.id }, data: { websiteUrl: "https://range-a.example.test" } });
   await createTestUser(schoolA.id, "ADMIN", { email: "admin@rga.test", password: "Test@123" });
   await createTestUser(schoolA.id, "TEACHER", { email: "teacher@rga.test", password: "Test@123" });
   await createTestUser(schoolB.id, "TEACHER", { email: "teacher@rgb.test", password: "Test@123" });
@@ -114,7 +114,7 @@ describe("a holiday range closes every day in it", () => {
       .send({ title: "Summer Holiday", date: FIRST, endDate: LAST, type: "HOLIDAY" }).expect(201);
     expect(r.body.data).toMatchObject({ title: "Summer Holiday", date: FIRST, endDate: LAST, type: "HOLIDAY" });
     breakId = r.body.data.id;
-    expect(await prisma.calendarEvent.count({ where: { schoolId: schoolA.id } })).toBe(1); // one entry, not seven
+    expect(await fixturePrisma.calendarEvent.count({ where: { schoolId: schoolA.id } })).toBe(1); // one entry, not seven
   });
 
   it("attendance sees every day of it as closed, with the holiday's own name", async () => {
@@ -214,7 +214,7 @@ describe("the public website feed keeps its old shape", () => {
     const ids = res.body.data.map((e: any) => e.id);
     expect(new Set(ids).size).toBe(ids.length);
     // the first day keeps the entry's own id
-    const original = await prisma.calendarEvent.findFirst({ where: { schoolId: schoolA.id, title: { startsWith: "Summer Holiday" } } });
+    const original = await fixturePrisma.calendarEvent.findFirst({ where: { schoolId: schoolA.id, title: { startsWith: "Summer Holiday" } } });
     expect(summer[0].id).toBe(original!.id);
   });
 
@@ -234,7 +234,7 @@ describe("schools never see or touch each other's calendars (multi-tenancy)", ()
   beforeAll(async () => {
     await createTestUser(schoolB.id, "ADMIN", { email: "admin@rgb.test", password: "Test@123" });
     adminBToken = (await loginAs("admin@rgb.test")).token;
-    aEventId = (await prisma.calendarEvent.findFirstOrThrow({ where: { schoolId: schoolA.id, title: { startsWith: "Summer Holiday" } } })).id;
+    aEventId = (await fixturePrisma.calendarEvent.findFirstOrThrow({ where: { schoolId: schoolA.id, title: { startsWith: "Summer Holiday" } } })).id;
     const b = await request(app).post("/calendar-events").set("Authorization", authHeader(adminBToken))
       .send({ title: "B Winter Break", date: "2083/09/01", endDate: "2083/09/05", type: "HOLIDAY" }).expect(201);
     bEventId = b.body.data.id;
@@ -257,10 +257,10 @@ describe("schools never see or touch each other's calendars (multi-tenancy)", ()
   });
 
   it("B cannot edit or delete A's entry, and A's entry is unchanged", async () => {
-    const before = await prisma.calendarEvent.findUniqueOrThrow({ where: { id: aEventId } });
+    const before = await fixturePrisma.calendarEvent.findUniqueOrThrow({ where: { id: aEventId } });
     await request(app).put(`/calendar-events/${aEventId}`).set("Authorization", authHeader(adminBToken)).send({ title: "hijacked", endDate: null }).expect(404);
     await request(app).delete(`/calendar-events/${aEventId}`).set("Authorization", authHeader(adminBToken)).expect(404);
-    const after = await prisma.calendarEvent.findUniqueOrThrow({ where: { id: aEventId } });
+    const after = await fixturePrisma.calendarEvent.findUniqueOrThrow({ where: { id: aEventId } });
     expect(after).toMatchObject({ title: before.title, date: before.date, endDate: before.endDate, schoolId: schoolA.id });
   });
 
@@ -268,14 +268,14 @@ describe("schools never see or touch each other's calendars (multi-tenancy)", ()
     await request(app).put("/school/week").set("Authorization", authHeader(adminBToken)).send({ weeklyOffDays: [0, 6] }).expect(200);
     const sunday = "2083/06/18";
     expect((await dayOf(teacherBToken, sunday)).reasons.map((r: any) => r.kind)).toContain("WEEKLY_OFF");
-    const a = await prisma.school.findUniqueOrThrow({ where: { id: schoolA.id }, select: { weeklyOffDays: true } });
+    const a = await fixturePrisma.school.findUniqueOrThrow({ where: { id: schoolA.id }, select: { weeklyOffDays: true } });
     expect(a.weeklyOffDays).toEqual([6]);
   });
 
   it("the public feed of one school never contains the other's entries", async () => {
     const aFeed = (await request(app).get(`/public/calendar/${schoolA.id}`).expect(200)).body.data;
     expect(aFeed.some((e: any) => e.title === "B Winter Break")).toBe(false);
-    await prisma.school.update({ where: { id: schoolB.id }, data: { websiteUrl: "https://range-b.example.test" } });
+    await fixturePrisma.school.update({ where: { id: schoolB.id }, data: { websiteUrl: "https://range-b.example.test" } });
     const bFeed = (await request(app).get(`/public/calendar/${schoolB.id}`).expect(200)).body.data;
     expect(bFeed.filter((e: any) => e.title === "B Winter Break")).toHaveLength(5);
     expect(bFeed.some((e: any) => /Summer Holiday/.test(e.title))).toBe(false);
@@ -302,7 +302,7 @@ describe("staff calendar access", () => {
   });
 
   it("reserves calendar editing for admins", async () => {
-    const id = (await prisma.calendarEvent.findFirstOrThrow({ where: { schoolId: schoolA.id, title: "Sports Day" } })).id;
+    const id = (await fixturePrisma.calendarEvent.findFirstOrThrow({ where: { schoolId: schoolA.id, title: "Sports Day" } })).id;
     const auth = { Authorization: authHeader(teacherAToken) };
     await request(app).post("/calendar-events").set(auth).send({ title: "x", date: "2083/07/20", type: "HOLIDAY" }).expect(403);
     await request(app).put(`/calendar-events/${id}`).set(auth).send({ title: "x" }).expect(403);

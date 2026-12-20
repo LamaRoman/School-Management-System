@@ -1,6 +1,6 @@
 import request from "supertest";
 import {
-  app, prisma, cleanDatabase, disconnectDatabase, createTestSchool, createTestUser,
+  app, fixturePrisma, cleanDatabase, disconnectDatabase, createTestSchool, createTestUser,
   createTestAcademicYear, createTestGrade, createTestSection, createTestStudent, loginAs, authHeader,
 } from "../helpers";
 
@@ -46,7 +46,7 @@ it("preserves create, list, detail, update, and delete responses", async () => {
   const laterStudent = await createTestStudent(section.id, { rollNo: 5 });
   const earlierStudent = await createTestStudent(section.id, { rollNo: 2 });
   const inactiveStudent = await createTestStudent(section.id, { rollNo: 1 });
-  await prisma.student.update({ where: { id: inactiveStudent.id }, data: { isActive: false } });
+  await fixturePrisma.student.update({ where: { id: inactiveStudent.id }, data: { isActive: false } });
 
   const list = await request(app).get("/sections").query({ gradeId }).set("Authorization", teacher).expect(200);
   expect(list.body.data.map(row => row.id)).toEqual([firstSectionId, section.id]);
@@ -63,7 +63,7 @@ it("preserves create, list, detail, update, and delete responses", async () => {
 
   // Move back so deletion leaves the original section in place.
   await request(app).put(path).set("Authorization", admin).send({ gradeId }).expect(200);
-  await prisma.student.deleteMany({ where: { sectionId: section.id } });
+  await fixturePrisma.student.deleteMany({ where: { sectionId: section.id } });
   await request(app).delete(path).set("Authorization", admin).expect(200, { data: { message: "Section deleted" } });
 });
 
@@ -71,7 +71,7 @@ it("preserves the last-section rule and its error response", async () => {
   await request(app).delete("/sections/" + firstSectionId).set("Authorization", admin).expect(400, {
     error: "Cannot delete the last section. Every grade must have at least one section.",
   });
-  expect(await prisma.section.count({ where: { id: firstSectionId } })).toBe(1);
+  expect(await fixturePrisma.section.count({ where: { id: firstSectionId } })).toBe(1);
 });
 
 it("preserves authentication, validation, and school boundaries", async () => {

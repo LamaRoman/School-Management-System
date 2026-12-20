@@ -1,7 +1,7 @@
 import request from "supertest";
 import {
   app,
-  prisma,
+  fixturePrisma,
   cleanDatabase,
   disconnectDatabase,
   seedSchoolContext,
@@ -58,8 +58,8 @@ beforeAll(async () => {
   ctx = await seedSchoolContext({ schoolCode: "ACS", yearBS: "2081" });
   adminToken = (await loginAs(ctx.admin.email, ctx.adminPassword)).token;
   otherSectionId = (await createTestSection(ctx.grade.id, { name: "B" })).id;
-  const teacher = await prisma.teacher.create({ data: { name: "Class Teacher", schoolId: ctx.school.id } });
-  await prisma.teacherAssignment.create({
+  const teacher = await fixturePrisma.teacher.create({ data: { name: "Class Teacher", schoolId: ctx.school.id } });
+  await fixturePrisma.teacherAssignment.create({
     data: { teacherId: teacher.id, sectionId: ctx.section.id, isClassTeacher: true },
   });
   const user = await createTestUser(ctx.school.id, "TEACHER", { email: "attendance@test.school", teacherId: teacher.id });
@@ -67,21 +67,21 @@ beforeAll(async () => {
 
   [firstId, secondId, finalId] = (await Promise.all(
     ["First Terminal", "Second Terminal", "Final"].map((name, index) =>
-      prisma.examType.create({ data: { name, academicYearId: ctx.year.id, displayOrder: index + 1, isFinal: index === 2 } })
+      fixturePrisma.examType.create({ data: { name, academicYearId: ctx.year.id, displayOrder: index + 1, isFinal: index === 2 } })
     ),
   )).map((exam) => exam.id);
 
-  const subject = await prisma.subject.create({
+  const subject = await fixturePrisma.subject.create({
     data: { name: "English", fullTheoryMarks: 50, creditHour: 4, gradeId: ctx.grade.id },
   });
   for (const examTypeId of [firstId, secondId, finalId]) {
-    await prisma.mark.create({
+    await fixturePrisma.mark.create({
       data: { studentId: ctx.student.id, subjectId: subject.id, examTypeId, academicYearId: ctx.year.id, theoryMarks: 40 },
     });
-    await prisma.gradingPolicy.create({ data: { examTypeId, gradeId: ctx.grade.id, weightagePercent: examTypeId === finalId ? 50 : 25 } });
+    await fixturePrisma.gradingPolicy.create({ data: { examTypeId, gradeId: ctx.grade.id, weightagePercent: examTypeId === finalId ? 50 : 25 } });
   }
 
-  await prisma.dailyAttendance.createMany({
+  await fixturePrisma.dailyAttendance.createMany({
     data: Array.from({ length: 7 }, (_, index) => ({
       studentId: ctx.student.id,
       academicYearId: ctx.year.id,
@@ -97,9 +97,9 @@ afterAll(async () => {
 });
 
 beforeEach(async () => {
-  await prisma.examAttendance.deleteMany({ where: { studentId: ctx.student.id } });
-  await prisma.examResultStatus.deleteMany({ where: { sectionId: ctx.section.id } });
-  await prisma.dailyAttendance.updateMany({
+  await fixturePrisma.examAttendance.deleteMany({ where: { studentId: ctx.student.id } });
+  await fixturePrisma.examResultStatus.deleteMany({ where: { sectionId: ctx.section.id } });
+  await fixturePrisma.dailyAttendance.updateMany({
     where: { studentId: ctx.student.id, date: firstPeriod.endDate },
     data: { status: "ABSENT" },
   });
@@ -159,13 +159,13 @@ it("saves each terminal independently of earlier snapshots and marks readiness",
     .send({ sectionId: ctx.section.id, examTypeId: firstId })
     .expect(200);
   expect(await termAttendance(firstId)).toEqual({ presentDays: 1, totalDays: 2 });
-  expect(await prisma.notice.count()).toBe(0);
+  expect(await fixturePrisma.notice.count()).toBe(0);
 });
 
 it("uses saved figures for reprints and lets the teacher refresh them without changing later terms", async () => {
   await save(firstId, firstPeriod).expect(200);
   await save(secondId, secondPeriod).expect(200);
-  await prisma.dailyAttendance.updateMany({
+  await fixturePrisma.dailyAttendance.updateMany({
     where: { studentId: ctx.student.id, date: firstPeriod.endDate },
     data: { status: "PRESENT" },
   });
@@ -203,7 +203,7 @@ it("adds saved term totals and picks up a correction without updating Final", as
     finalTermAttendance: { presentDays: 1, totalDays: 1 },
   });
 
-  await prisma.dailyAttendance.updateMany({
+  await fixturePrisma.dailyAttendance.updateMany({
     where: { studentId: ctx.student.id, date: firstPeriod.endDate },
     data: { status: "PRESENT" },
   });
@@ -225,12 +225,12 @@ it("adds saved term totals and picks up a correction without updating Final", as
     expect(finalOnly).toMatch(/Final Terminal attendance: <b[^>]*>1\/1</);
     expect(finalOnly).not.toContain("Annual attendance");
   } finally {
-    await prisma.reportCardSettings.deleteMany({ where: { schoolId: ctx.school.id } });
+    await fixturePrisma.reportCardSettings.deleteMany({ where: { schoolId: ctx.school.id } });
   }
 });
 
 it("uses old attendance snapshots without requiring teachers to assign a date range", async () => {
-  await prisma.examAttendance.create({
+  await fixturePrisma.examAttendance.create({
     data: {
       examTypeId: firstId, studentId: ctx.student.id,
       presentDays: 40, totalDays: 42, cumulativePresent: 40, cumulativeTotal: 42,

@@ -16,7 +16,7 @@ import sharp from "sharp";
 import request from "supertest";
 import {
   app,
-  prisma,
+  fixturePrisma,
   cleanDatabase,
   disconnectDatabase,
   createTestSchool,
@@ -37,7 +37,7 @@ let sectionId: string;
 
 /** Gallery photos and calendar events both require an author. */
 async function addPublicContent(schoolId: string, createdById: string) {
-  await prisma.galleryPhoto.create({
+  await fixturePrisma.galleryPhoto.create({
     data: {
       schoolId,
       createdById,
@@ -47,7 +47,7 @@ async function addPublicContent(schoolId: string, createdById: string) {
       displayOrder: 1,
     },
   });
-  await prisma.calendarEvent.create({
+  await fixturePrisma.calendarEvent.create({
     data: { schoolId, createdById, title: "Annual Day", date: "2081/05/05", type: "EVENT" },
   });
 }
@@ -58,7 +58,7 @@ beforeAll(async () => {
   // Active, with a website — the only one that should be served.
   const live = await createTestSchool({ name: "Live School", code: "LIV" });
   liveSchoolId = live.id;
-  await prisma.school.update({
+  await fixturePrisma.school.update({
     where: { id: live.id },
     data: { websiteUrl: "https://live.example.test" },
   });
@@ -77,7 +77,7 @@ beforeAll(async () => {
     password: "Test@123",
   });
   await addPublicContent(suspended.id, suspendedAdmin.id);
-  await prisma.school.update({
+  await fixturePrisma.school.update({
     where: { id: suspended.id },
     data: { websiteUrl: "https://suspended.example.test", isActive: false },
   });
@@ -92,7 +92,7 @@ beforeAll(async () => {
   await addPublicContent(noWebsite.id, noWebsiteAdmin.id);
 
   // Internal event types must stay private regardless of any of the above.
-  await prisma.calendarEvent.create({
+  await fixturePrisma.calendarEvent.create({
     data: {
       schoolId: live.id,
       createdById: liveAdmin.id,
@@ -129,7 +129,7 @@ describe("S6a — only an active school with a website is served publicly", () =
       .toEqual([]);
 
     // The rows are still there — this is a serving decision, not a deletion.
-    expect(await prisma.galleryPhoto.count({ where: { schoolId: suspendedSchoolId } })).toBe(1);
+    expect(await fixturePrisma.galleryPhoto.count({ where: { schoolId: suspendedSchoolId } })).toBe(1);
   });
 
   it("does not serve a school that never registered a website", async () => {
@@ -189,7 +189,7 @@ describe("S5 — exam types are school-scoped in the PDF builders", () => {
   it("refuses because the exam type is not ours, not because no marks turned up", async () => {
     const foreignSchool = await createTestSchool({ name: "Foreign PDF School", code: "FPD" });
     const foreignYear = await createTestAcademicYear(foreignSchool.id, { yearBS: "2081" });
-    const foreignExam = await prisma.examType.create({
+    const foreignExam = await fixturePrisma.examType.create({
       data: { name: "First Terminal", academicYearId: foreignYear.id, displayOrder: 1 },
     });
     const student = await createTestStudent(sectionId, { name: "Local Student", rollNo: 1 });
@@ -207,9 +207,9 @@ describe("S5 — exam types are school-scoped in the PDF builders", () => {
     // school's exam name. Now it is refused at the lookup instead.
     expect(res.body.error).not.toMatch(/no marks found/i);
 
-    await prisma.student.delete({ where: { id: student.id } });
-    await prisma.academicYear.delete({ where: { id: foreignYear.id } });
-    await prisma.school.delete({ where: { id: foreignSchool.id } });
+    await fixturePrisma.student.delete({ where: { id: student.id } });
+    await fixturePrisma.academicYear.delete({ where: { id: foreignYear.id } });
+    await fixturePrisma.school.delete({ where: { id: foreignSchool.id } });
   });
 });
 
@@ -223,7 +223,7 @@ describe("S8 — student photos have a server-side size cap", () => {
       .send({ name: "Oversized Photo", sectionId, photo: oversized });
 
     expect(res.status).toBe(400);
-    expect(await prisma.student.count({ where: { name: "Oversized Photo" } })).toBe(0);
+    expect(await fixturePrisma.student.count({ where: { name: "Oversized Photo" } })).toBe(0);
   });
 
   it("checks decoded size, image content and preserves the stored photo after rejection", async () => {
@@ -240,7 +240,7 @@ describe("S8 — student photos have a server-side size cap", () => {
       "data:image/jpeg;base64," + png.toString("base64"), "data:image/gif;base64,R0lGODlh"]) {
       await request(app).put("/students/" + id).set("Authorization", auth).send({ photo: invalid }).expect(400);
     }
-    expect((await prisma.student.findUniqueOrThrow({ where: { id } })).photo).toBe(photo);
+    expect((await fixturePrisma.student.findUniqueOrThrow({ where: { id } })).photo).toBe(photo);
     const webp = "data:image/webp;base64," + (await image.webp().toBuffer()).toString("base64");
     const optimized = await request(app).put("/students/" + id).set("Authorization", auth).send({ photo: webp }).expect(200);
     expect(optimized.body.data.photo).toBe(webp);
@@ -251,6 +251,6 @@ describe("S8 — student photos have a server-side size cap", () => {
       .send({ photo: "data:image/jpeg;base64," + jpeg.toString("base64") }).expect(200);
     await request(app).post("/students/bulk").set("Authorization", auth)
       .send({ sectionId, students: [{ name: "Rejected photo", photo: padded(limit) }] }).expect(400);
-    expect(await prisma.student.count({ where: { name: "Rejected photo" } })).toBe(0);
+    expect(await fixturePrisma.student.count({ where: { name: "Rejected photo" } })).toBe(0);
   });
 });

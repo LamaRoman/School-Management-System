@@ -1,7 +1,7 @@
 import request from "supertest";
 import {
   app, authHeader, cleanDatabase, createTestGrade, createTestSection, disconnectDatabase, loginAs,
-  prisma, seedSchoolContext,
+  fixturePrisma, seedSchoolContext,
 } from "../helpers";
 
 let context: Awaited<ReturnType<typeof seedSchoolContext>>;
@@ -57,6 +57,6 @@ it("rolls back the enrollment claim when the section belongs to another grade", 
   });
   const { body } = await request(app).get(path).set("Authorization", auth).expect(200);
   expect(body.data.status).toBe("APPROVED");
-  expect(await prisma.student.count({ where: { name: studentName } })).toBe(0);
+  expect(await fixturePrisma.student.count({ where: { name: studentName } })).toBe(0);
   await post(path + "/enroll").send({ sectionId: context.section.id, feeStartMonth: "Ashadh" }).expect(200);
 });

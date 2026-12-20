@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import request from "supertest";
 import { todayInNepalBS } from "../../modules/fees/payments/feeReceiptDate.service";
 import {
-  app, prisma, authHeader, cleanDatabase, createTestFeeCategory, createTestUser,
+  app, fixturePrisma, authHeader, cleanDatabase, createTestFeeCategory, createTestUser,
   disconnectDatabase, loginAs, seedSchoolContext,
 } from "../helpers";
 
@@ -20,7 +20,7 @@ async function seedDemoSchool(code: string, amount: number) {
     (await request(app).post(path).set("Authorization", accountantAuth).send(data).expect(201)).body.data;
 
   const tuition = await createTestFeeCategory(context.school.id, { name: "Tuition" });
-  await prisma.feeStructure.create({
+  await fixturePrisma.feeStructure.create({
     data: { gradeId: context.grade.id, academicYearId: context.year.id, feeCategoryId: tuition.id, amount },
   });
   const payment = {
@@ -130,7 +130,7 @@ it("rejects expired access and refresh credentials while another valid session k
 
   const proof = await loginAs(schoolA.admin.email);
   const tokenHash = createHash("sha256").update(login.refreshToken!).digest("hex");
-  await prisma.refreshToken.update({ where: { tokenHash }, data: { expiresAt: new Date(0) } });
+  await fixturePrisma.refreshToken.update({ where: { tokenHash }, data: { expiresAt: new Date(0) } });
   await request(app).post("/auth/refresh").send({ refreshToken: login.refreshToken }).expect(401);
   await request(app).post("/auth/refresh").send({ refreshToken: proof.refreshToken }).expect(200);
 });

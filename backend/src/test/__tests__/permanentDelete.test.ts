@@ -10,7 +10,7 @@
 import request from "supertest";
 import {
   app,
-  prisma,
+  fixturePrisma,
   cleanDatabase,
   disconnectDatabase,
   seedSchoolContext,
@@ -55,7 +55,7 @@ describe("students", () => {
     // One parent has only this child; the other also has the sibling.
     soleParentId = (await createTestUser(ctx.school.id, "PARENT", { isActive: false })).id;
     sharedParentId = (await createTestUser(ctx.school.id, "PARENT", { isActive: false })).id;
-    await prisma.parentStudent.createMany({
+    await fixturePrisma.parentStudent.createMany({
       data: [
         { parentId: soleParentId, studentId: gone.id },
         { parentId: sharedParentId, studentId: gone.id },
@@ -64,7 +64,7 @@ describe("students", () => {
     });
     paidStudent = await createTestStudent(ctx.section.id, { name: "Student with Fee History", rollNo: 4 });
     const category = await createTestFeeCategory(ctx.school.id);
-    await prisma.feePayment.create({
+    await fixturePrisma.feePayment.create({
       data: {
         studentId: paidStudent.id, feeCategoryId: category.id, academicYearId: ctx.year.id,
         amount: 1500, paymentDate: "2081/01/05", receiptNumber: "RCP-DTS-000001",
@@ -91,7 +91,7 @@ describe("students", () => {
     await del(`/students/${gone.id}/permanent`).expect(400);
     await del(`/students/${gone.id}/permanent`, "delete").expect(400);
     await del(`/students/${sibling.id}/permanent`, "delete permanently").expect(400);
-    expect(await prisma.student.findUnique({ where: { id: sibling.id } })).not.toBeNull();
+    expect(await fixturePrisma.student.findUnique({ where: { id: sibling.id } })).not.toBeNull();
   });
 
   it("protects the receipt and student records after deactivation and attempted permanent deletion", async () => {
@@ -100,27 +100,27 @@ describe("students", () => {
     const receipt = await request(app).get("/fees/receipt/RCP-DTS-000001")
       .set("Authorization", authHeader(adminToken)).expect(200);
     expect(receipt.body.data.totalAmount).toBe(1500);
-    expect(await prisma.feePayment.count({ where: { studentId: paidStudent.id } })).toBe(1);
+    expect(await fixturePrisma.feePayment.count({ where: { studentId: paidStudent.id } })).toBe(1);
   });
 
   it("deletes the student and their legacy login while preserving archived parent accounts", async () => {
     await del(`/students/${gone.id}/permanent`, "  Delete Permanently ").expect(200);
 
-    expect(await prisma.student.findUnique({ where: { id: gone.id } })).toBeNull();
-    expect(await prisma.feePayment.count({ where: { studentId: gone.id } })).toBe(0);
-    expect(await prisma.user.findUnique({ where: { id: studentLoginId } })).toBeNull();
-    expect(await prisma.user.findUnique({ where: { id: soleParentId } })).toMatchObject({ isActive: false });
-    expect(await prisma.parentStudent.count({ where: { parentId: soleParentId } })).toBe(0);
+    expect(await fixturePrisma.student.findUnique({ where: { id: gone.id } })).toBeNull();
+    expect(await fixturePrisma.feePayment.count({ where: { studentId: gone.id } })).toBe(0);
+    expect(await fixturePrisma.user.findUnique({ where: { id: studentLoginId } })).toBeNull();
+    expect(await fixturePrisma.user.findUnique({ where: { id: soleParentId } })).toMatchObject({ isActive: false });
+    expect(await fixturePrisma.parentStudent.count({ where: { parentId: soleParentId } })).toBe(0);
     // An archive link to another student remains.
-    expect(await prisma.user.findUnique({ where: { id: sharedParentId } })).not.toBeNull();
-    expect(await prisma.parentStudent.count({ where: { parentId: sharedParentId } })).toBe(1);
+    expect(await fixturePrisma.user.findUnique({ where: { id: sharedParentId } })).not.toBeNull();
+    expect(await fixturePrisma.parentStudent.count({ where: { parentId: sharedParentId } })).toBe(1);
   });
 
   it("does not delete another school's student", async () => {
     const other = await seedSchoolContext({ schoolName: "Other School", schoolCode: "OTH2", adminEmail: "admin-oth2@test.com" });
-    await prisma.student.update({ where: { id: other.student.id }, data: { isActive: false } });
+    await fixturePrisma.student.update({ where: { id: other.student.id }, data: { isActive: false } });
     await del(`/students/${other.student.id}/permanent`, "delete permanently").expect(404);
-    expect(await prisma.student.findUnique({ where: { id: other.student.id } })).not.toBeNull();
+    expect(await fixturePrisma.student.findUnique({ where: { id: other.student.id } })).not.toBeNull();
   });
 });
 
@@ -128,9 +128,9 @@ describe("teachers", () => {
   it("deletes a deactivated teacher and their assignments, but keeps their posts and a locked login", async () => {
     const teacher = await createTestTeacher(ctx.school.id, { name: "Leaving Teacher" });
     const login = await createTestUser(ctx.school.id, "TEACHER", { teacherId: teacher.id });
-    const subject = await prisma.subject.create({ data: { name: "Maths", fullTheoryMarks: 50, gradeId: ctx.grade.id } });
-    await prisma.teacherAssignment.create({ data: { teacherId: teacher.id, sectionId: ctx.section.id, subjectId: subject.id } });
-    const homework = await prisma.homework.create({
+    const subject = await fixturePrisma.subject.create({ data: { name: "Maths", fullTheoryMarks: 50, gradeId: ctx.grade.id } });
+    await fixturePrisma.teacherAssignment.create({ data: { teacherId: teacher.id, sectionId: ctx.section.id, subjectId: subject.id } });
+    const homework = await fixturePrisma.homework.create({
       data: { title: "Exercise 1", subjectId: subject.id, sectionId: ctx.section.id, academicYearId: ctx.year.id, assignedById: login.id, assignedDate: "2081/01/05" },
     });
 
@@ -139,20 +139,20 @@ describe("teachers", () => {
     await del(`/teachers/${teacher.id}/permanent`, "nope").expect(400);
     await del(`/teachers/${teacher.id}/permanent`, "delete permanently").expect(200);
 
-    expect(await prisma.teacher.findUnique({ where: { id: teacher.id } })).toBeNull();
-    expect(await prisma.teacherAssignment.count({ where: { teacherId: teacher.id } })).toBe(0);
-    expect(await prisma.homework.findUnique({ where: { id: homework.id } })).not.toBeNull();
-    const kept = await prisma.user.findUniqueOrThrow({ where: { id: login.id } });
+    expect(await fixturePrisma.teacher.findUnique({ where: { id: teacher.id } })).toBeNull();
+    expect(await fixturePrisma.teacherAssignment.count({ where: { teacherId: teacher.id } })).toBe(0);
+    expect(await fixturePrisma.homework.findUnique({ where: { id: homework.id } })).not.toBeNull();
+    const kept = await fixturePrisma.user.findUniqueOrThrow({ where: { id: login.id } });
     expect(kept.isActive).toBe(false);
     expect(kept.teacherId).toBeNull();
   });
 
   it("leaves every report card unchanged: marks belong to the student, not the teacher who entered them", async () => {
     const teacher = await createTestTeacher(ctx.school.id, { name: "Marks Teacher" });
-    const subject = await prisma.subject.create({ data: { name: "Science", fullTheoryMarks: 50, creditHour: 4, gradeId: ctx.grade.id } });
-    await prisma.teacherAssignment.create({ data: { teacherId: teacher.id, sectionId: ctx.section.id, subjectId: subject.id } });
-    const exam = await prisma.examType.create({ data: { name: "Term With Teacher", academicYearId: ctx.year.id, displayOrder: 9 } });
-    await prisma.mark.create({
+    const subject = await fixturePrisma.subject.create({ data: { name: "Science", fullTheoryMarks: 50, creditHour: 4, gradeId: ctx.grade.id } });
+    await fixturePrisma.teacherAssignment.create({ data: { teacherId: teacher.id, sectionId: ctx.section.id, subjectId: subject.id } });
+    const exam = await fixturePrisma.examType.create({ data: { name: "Term With Teacher", academicYearId: ctx.year.id, displayOrder: 9 } });
+    await fixturePrisma.mark.create({
       data: { studentId: ctx.student.id, subjectId: subject.id, examTypeId: exam.id, academicYearId: ctx.year.id, theoryMarks: 41 },
     });
     const card = async () =>
