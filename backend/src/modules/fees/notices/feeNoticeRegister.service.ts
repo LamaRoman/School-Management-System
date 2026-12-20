@@ -10,7 +10,7 @@ import type { AuthPayload } from "../../auth/auth";
 import type { z } from "zod";
 import type * as validation from "../fee.validation";
 import * as repository from "./feeNoticeRegister.repository";
-import { inTransaction } from "../fee.repository";
+import { inSchoolTransaction } from "../../schools/schoolTransaction";
 
 export async function issueNotices(schoolId: string, actor: AuthPayload, body: z.infer<typeof validation.issueNoticesSchema>) {
   const { studentId, sectionId, academicYearId, month, dueDate } = body;
@@ -37,7 +37,7 @@ export async function changeNotice(schoolId: string, actor: AuthPayload, params:
   const actorId = actor.userId;
   const { version, action, reason, dueDate } = body;
   if (dueDate !== undefined) assertPostingDate(dueDate);
-  const result = await inTransaction(async tx => {
+  const result = await inSchoolTransaction(schoolId, async tx => {
     await lockBooks(tx, schoolId);
     const notice = await repository.findNoticeForChange(tx, params.id, schoolId);
     if (!notice) throw new NotFoundError("Notice unavailable.");
@@ -52,25 +52,25 @@ export async function changeNotice(schoolId: string, actor: AuthPayload, params:
     } : null;
     await repository.recordNoticeAudit(tx, { userId: actorId, entity: "FeeNotice", entityId: id,
       action: next ? "NOTICE_REVISED" : "NOTICE_CANCELLED", detail: { reason, reference, version } });
-    return repository.applyNoticeChange(tx, id, next ? { snapshot: next, dueDate: next.dueDate, version: version + 1 } : { cancelledAt: new Date() });
+    return repository.applyNoticeChange(tx, id, schoolId, next ? { snapshot: next, dueDate: next.dueDate, version: version + 1 } : { cancelledAt: new Date() });
   });
   return result;
 }
 
 export async function noticeHistory(schoolId: string, params: { id: string }) {
-  const record = await repository.findNoticeHistory(schoolId, params.id);
+  const record = await inSchoolTransaction(schoolId, tx => repository.findNoticeHistory(tx, schoolId, params.id));
   if (!record) throw new NotFoundError("Notice unavailable.");
   return record;
 }
 
 export async function listNotices(schoolId: string, query: z.infer<typeof validation.listNoticesSchema>) {
   const { academicYearId, reference, studentId, gradeId, sectionId, month, name, before, noticeDate, register } = query;
-  const notices = await repository.listNoticeRegister({ schoolId, academicYearId, reference, studentId, month,
+  const notices = await inSchoolTransaction(schoolId, tx => repository.listNoticeRegister(tx, { schoolId, academicYearId, reference, studentId, month,
       cancelledAt: register ? undefined : null,
       student: { name: name ? { contains: name, mode: "insensitive" } : undefined, sectionId, section: { gradeId } },
       snapshot: noticeDate ? { path: ["noticeDate"], equals: noticeDate } : undefined,
       id: before ? { lt: before } : undefined,
-    }, register ? 31 : 50);
+    }, register ? 31 : 50));
   const page = register ? notices.slice(0, 30) : notices;
   const balances = new Map<string, Map<string, number>>();
   const today = todayInNepalBS();

@@ -1,3 +1,4 @@
+import type { Prisma } from "@prisma/client";
 import prisma from "../../../utils/prisma";
 import { feeStartSelection } from "./feeObligations.service";
 import { receiptSchoolSelect,receiptStudentSelect } from "../payments/feeReceiptSnapshot.service";
@@ -61,8 +62,8 @@ export function listLedgerOverrides(studentId: string, academicYearId: string) {
   });
 }
 
-export function listLedgerPayments(studentId: string, academicYearId: string) {
-  return prisma.feePayment.findMany({
+export function listLedgerPayments(tx: Prisma.TransactionClient, studentId: string, academicYearId: string) {
+  return tx.feePayment.findMany({
     where: { studentId, academicYearId, deletedAt: null },
     include: { notice: { select: { reference: true } }, feeCategory: { select: { name: true } } },
     orderBy: [{ createdAt: "desc" }, { id: "desc" }],

@@ -6,6 +6,7 @@ import { Prisma } from "@prisma/client";
 import { BusinessRuleError } from "../../../errors/BusinessRuleError";
 import { NotFoundError } from "../../../errors/NotFoundError";
 import { verifyAcademicYear,verifySection,verifyStudent } from "../../schools/schoolScope";
+import { inSchoolTransaction } from "../../schools/schoolTransaction";
 import logger from "../../../utils/logger";
 import { receiptStudentDetails } from "../payments/feeReceiptSnapshot.service";
 import { sanitizeSchool } from "../../schools/sanitizeSchool";
@@ -91,7 +92,7 @@ export async function studentLedger(schoolId: string, params: { studentId: strin
   const [student, overrides, payments, individualAssignments] = await Promise.all([
     repository.findLedgerStudent(studentId, academicYearId),
     repository.listLedgerOverrides(studentId, academicYearId),
-    repository.listLedgerPayments(studentId, academicYearId),
+    inSchoolTransaction(schoolId, tx => repository.listLedgerPayments(tx, studentId, academicYearId)),
     repository.listLedgerAssignments(studentId, academicYearId),
   ]);
 

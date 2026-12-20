@@ -1,5 +1,17 @@
+import { PrismaClient } from "@prisma/client";
+import { env } from "../../config/env";
 import { NotFoundError } from "../../errors/NotFoundError";
 import prisma from "../../utils/prisma";
+import { inSchoolTransaction } from "./schoolTransaction";
+
+// Staging can give the deletion worker only the grants needed for its job.
+const purgeDb = env.SCHOOL_PURGE_DATABASE_URL
+  ? new PrismaClient({ datasources: { db: { url: env.SCHOOL_PURGE_DATABASE_URL } } })
+  : prisma;
+
+export function disconnectPurgeDatabase() {
+  return purgeDb === prisma ? Promise.resolve() : purgeDb.$disconnect();
+}
 
 export function schedule(schoolId: string, deadline: Date) {
   return prisma.$transaction(async tx => {
@@ -18,7 +30,7 @@ export function schedule(schoolId: string, deadline: Date) {
 }
 
 export function findDueSchools(now: Date) {
-  return prisma.school.findMany({
+  return purgeDb.school.findMany({
     where: { isActive: false, deleteAfter: { lte: now } },
     orderBy: { deleteAfter: "asc" },
     select: { id: true, logo: true },
@@ -27,9 +39,9 @@ export function findDueSchools(now: Date) {
 
 export async function hasStoredUploads(schoolId: string) {
   const [gallery, announcements, students] = await Promise.all([
-    prisma.galleryPhoto.findFirst({ where: { schoolId, storageType: "s3" }, select: { id: true } }),
-    prisma.announcement.findFirst({ where: { schoolId, storageType: "s3" }, select: { id: true } }),
-    prisma.student.findFirst({
+    purgeDb.galleryPhoto.findFirst({ where: { schoolId, storageType: "s3" }, select: { id: true } }),
+    purgeDb.announcement.findFirst({ where: { schoolId, storageType: "s3" }, select: { id: true } }),
+    purgeDb.student.findFirst({
       where: { photo: { contains: ".amazonaws.com/" }, section: { grade: { academicYear: { schoolId } } } },
       select: { id: true },
     }),
@@ -38,7 +50,7 @@ export async function hasStoredUploads(schoolId: string) {
 }
 
 export function purge(schoolId: string, now: Date) {
-  return prisma.$transaction(async tx => {
+  return inSchoolTransaction(schoolId, async tx => {
     await tx.$queryRaw`SELECT id FROM schools WHERE id = ${schoolId} FOR UPDATE`;
     const school = await tx.school.findFirst({
       where: { id: schoolId, isActive: false, deleteAfter: { lte: now } }, select: { id: true },
@@ -59,5 +71,5 @@ export function purge(schoolId: string, now: Date) {
     await tx.accountingJournal.deleteMany({ where: { schoolId } });
     await tx.school.delete({ where: { id: schoolId } });
     return true;
-  }, { timeout: 60_000 });
+  }, { timeout: 60_000 }, purgeDb);
 }
