@@ -1,52 +1,47 @@
-import rateLimit from "express-rate-limit";
+import rateLimit, { ipKeyGenerator } from "express-rate-limit";
+import { env } from "../config/env";
 
-export function createRateLimiters() {
-  const loginLimiter = rateLimit({
-    windowMs: 15 * 60 * 1000,
-    max: 20,
-    message: { error: "Too many login attempts. Please try again in 15 minutes." },
-    standardHeaders: true,
-    legacyHeaders: false,
-  });
+const skipInTest = () => env.NODE_ENV === "test";
+const windowMs = 15 * 60 * 1000;
 
-  // change-password triggers bcrypt.compare (on currentPassword) and bcrypt.hash
-  // (on newPassword) — both CPU-bound. Apply a strict limiter so an authenticated
-  // attacker can't repeatedly call it to burn CPU.
-  const passwordLimiter = rateLimit({
-    windowMs: 15 * 60 * 1000,
-    max: 5,
-    message: { error: "Too many password change attempts. Please try again later." },
-    standardHeaders: true,
-    legacyHeaders: false,
-  });
+export const loginLimiter = rateLimit({
+  windowMs,
+  max: 20,
+  message: { error: "Too many login attempts. Please try again in 15 minutes." },
+  standardHeaders: true,
+  legacyHeaders: false,
+  skip: skipInTest,
+});
 
-  const apiLimiter = rateLimit({
-    windowMs: 15 * 60 * 1000,
-    max: 500,
-    message: { error: "Too many requests. Please slow down." },
-    standardHeaders: true,
-    legacyHeaders: false,
-    // Mounting publicLimiter on /public is not enough on its own: this one is
-    // mounted on "/" and would still run afterwards, re-imposing the 500 cap it
-    // is meant to be exempt from.
-    skip: (req) => req.path.startsWith("/public/") || req.path === "/public",
-  });
+// Runs after authentication and before the controller's bcrypt work.
+export const passwordLimiter = rateLimit({
+  windowMs,
+  max: 5,
+  message: { error: "Too many password change attempts. Please try again later." },
+  standardHeaders: true,
+  legacyHeaders: false,
+  skip: skipInTest,
+  keyGenerator: (req) => req.user!.userId,
+});
 
-  // S6d — /public/* needs its own budget. The general limiter is 500 requests
-  // per 15 minutes *per IP*, and a school's server-rendered website makes every
-  // one of its visitors' requests arrive from a single server IP. Under quite
-  // modest traffic the site would rate-limit itself, presenting as an
-  // intermittently broken gallery that looks like a bug in the website.
-  //
-  // Still limited, just far higher, and these responses are cacheable
-  // (see publicCache) so a well-behaved site should rarely come near it.
-  const publicLimiter = rateLimit({
-    windowMs: 15 * 60 * 1000,
-    max: 5_000,
-    message: { error: "Too many requests. Please slow down." },
-    standardHeaders: true,
-    legacyHeaders: false,
-  });
+export const apiLimiter = rateLimit({
+  windowMs,
+  max: 500,
+  message: { error: "Too many requests. Please slow down." },
+  standardHeaders: true,
+  legacyHeaders: false,
+  skip: skipInTest,
+  keyGenerator: (req) => req.user
+    ? `user:${req.user.userId}`
+    : `ip:${ipKeyGenerator(req.ip)}`,
+});
 
-  return { loginLimiter, passwordLimiter, publicLimiter, apiLimiter };
-}
+// A school website's server can make requests on behalf of many visitors.
+export const publicLimiter = rateLimit({
+  windowMs,
+  max: 5_000,
+  message: { error: "Too many requests. Please slow down." },
+  standardHeaders: true,
+  legacyHeaders: false,
+  skip: skipInTest,
+});
