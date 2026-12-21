@@ -2,6 +2,7 @@ import type { Request, Response, NextFunction } from "express";
 import type { UserRole } from "@prisma/client";
 import { AuthenticationError } from "../../errors/AuthenticationError";
 import { ForbiddenError } from "../../errors/ForbiddenError";
+import { apiLimiter } from "../../middleware/rateLimit";
 import { authenticateAccessToken, type AuthPayload } from "./auth.service";
 
 export { cleanupExpiredAuthRecords, isRetiredLoginRole } from "./auth.service";
@@ -16,17 +17,24 @@ declare global {
   }
 }
 
-export async function authenticate(req: Request, _res: Response, next: NextFunction) {
+export async function authenticate(req: Request, res: Response, next: NextFunction) {
   // Prefer the browser cookie when it and a mobile/API Bearer header are both present.
   const header = req.headers.authorization;
   const token = req.cookies?.zs_access_token || (header?.startsWith("Bearer ") ? header.split(" ")[1] : undefined);
 
-  if (!token) throw new AuthenticationError("Authentication required");
+  let user: AuthPayload;
+  try {
+    if (!token) throw new AuthenticationError("Authentication required");
+    user = await authenticateAccessToken(token);
+  } catch (error) {
+    if (!(error instanceof AuthenticationError)) throw error;
+    await apiLimiter(req, res, (limitError) => next(limitError ?? error));
+    return;
+  }
 
-  const user = await authenticateAccessToken(token);
   req.user = user;
   if (user.schoolId) req.schoolId = user.schoolId;
-  next();
+  await apiLimiter(req, res, next);
 }
 
 export function authorize(...roles: UserRole[]) {

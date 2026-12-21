@@ -8,7 +8,7 @@ import prisma from "./utils/prisma";
 import { errorHandler } from "./errors/errorHandler";
 import requestLogger from "./middleware/requestLogger";
 import helmet from "helmet";
-import { createRateLimiters } from "./middleware/rateLimit";
+import { apiLimiter, loginLimiter, publicLimiter } from "./middleware/rateLimit";
 import pdfRoutes from "./modules/pdf/pdf.routes";
 
 // Routes
@@ -98,14 +98,10 @@ app.use(
   })
 );
 
-// ─── Rate limiting (disabled in test environment) ────────
-if (env.NODE_ENV !== "test") {
-  const { loginLimiter, passwordLimiter, publicLimiter, apiLimiter } = createRateLimiters();
-  app.use("/auth/login", loginLimiter);
-  app.use("/auth/change-password", passwordLimiter);
-  app.use("/public", publicLimiter);
-  app.use("/", apiLimiter);
-}
+// These routes run without access-token authentication, so they use IP limits.
+app.use("/auth/login", loginLimiter);
+app.use("/public", publicLimiter);
+app.use(["/auth/refresh", "/pdf/dl", "/health"], apiLimiter);
 
 // Health check.
 //

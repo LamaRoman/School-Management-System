@@ -174,6 +174,27 @@ describe("Fee Structure", () => {
       })
       .expect(400);
   });
+
+  it.each([
+    { path: "/fees/structure", field: "examTypeId", bulk: false },
+    { path: "/fees/structure/bulk", field: "entries.0.examTypeId", bulk: true },
+  ])("rejects an exam ID on a monthly fee at $path", async ({ path, field, bulk }) => {
+    const academicYearId = ctx.year.id;
+    const exam = await fixturePrisma.examType.create({ data: { academicYearId, name: field } });
+    const scope = { academicYearId, gradeId: ctx.grade.id };
+    const entry = { feeCategoryId: structureCategoryId, amount: 2500, frequency: "MONTHLY", examTypeId: exam.id };
+
+    const res = await request(app)
+      .post(path)
+      .set("Authorization", authHeader(financeToken))
+      .send(bulk ? { ...scope, entries: [entry] } : { ...scope, ...entry })
+      .expect(400);
+
+    expect(res.body.details).toContainEqual({
+      field,
+      message: "Only per-exam fees can specify an exam",
+    });
+  });
 });
 
 // ─── BULK PAYMENTS ──────────────────────────────────────────────────────────────
