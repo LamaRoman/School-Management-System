@@ -33,3 +33,22 @@ psql -X "$STAGING_MIGRATION_DATABASE_URL" -f scripts/fee-notice-rls/disable.sql
 ```
 
 Keep the transaction-aware build, the existing app filters, and both restricted credentials. The rollback only removes RLS from the pilot tables. Rerun the existing app-level isolation and fee tests with `TEST_FEE_NOTICE_RLS` unset. Re-enable the policies using the same activation procedure after the rehearsal.
+
+## Production migration automation
+
+The production API starts with `node dist/server.js` and keeps its restricted database credentials. The Production migrations workflow compares the candidate commit with the serving Railway deployment. Releases with the same migration history skip the sandbox. Releases with changes run `npm run migrate:prod` in a temporary private Railway sandbox and remove it after the run. If deployment metadata is unavailable, the workflow checks the database directly. The owner URL resolves from the Postgres service inside the sandbox.
+
+Configure this once for production:
+
+1. Create the GitHub environment `railway-production-migrations` and restrict deployments to the `main` branch. Save an environment-scoped Railway **project token** for production as the environment secret `RAILWAY_PRODUCTION_MIGRATION_TOKEN`. This token can operate on the production environment. Keep it confined to this workflow.
+2. Enable **Wait for CI** on the production API's GitHub deployment trigger. A failed migration workflow blocks that release.
+3. Using the database owner, allow the API role to read the three migration status columns. The release check needs no migration write access.
+
+   ```sql
+   GRANT SELECT (migration_name, finished_at, rolled_back_at)
+   ON public._prisma_migrations TO zentara_production_app;
+   ```
+
+4. After this workflow and checker are on `main`, set the production API's **Pre-deploy Command** to `node scripts/verify-migrations.cjs` with a 30-second timeout. This independently blocks a deploy when any bundled migration is missing or a migration has failed. It also covers a manual redeploy or a CI run that did not complete.
+
+Use additive migrations when the previous API needs to stay compatible during rollout. If a migration fails, check the failed migration and then rerun the workflow from `main`. After a successful retry, redeploy the intended commit if Railway already skipped it. A failed check leaves the prior API version serving. Schema changes applied by an earlier successful migration are still present.

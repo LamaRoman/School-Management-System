@@ -1,0 +1,39 @@
+name: Production migrations
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: production-migrations
+  cancel-in-progress: false
+
+jobs:
+  migrate:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    environment: railway-production-migrations
+    env:
+      RAILWAY_PROJECT_ID: e05140a0-5117-4858-af73-cb2da2c2bd96
+      RAILWAY_ENVIRONMENT_ID: 01160d1e-4b34-41cb-8e91-90cce80bf61c
+      RAILWAY_API_SERVICE_ID: 9b4b0536-1c94-40ed-a5ff-223979c249e9
+
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+      - name: Install Railway CLI
+        run: npm install --global @railway/cli@5.91.2 --no-audit --no-fund
+      - name: Apply pending production migrations when migration files changed
+        env:
+          RAILWAY_TOKEN: ${{ secrets.RAILWAY_PRODUCTION_MIGRATION_TOKEN }}
+        run: bash scripts/railway/run-production-migrations.sh
