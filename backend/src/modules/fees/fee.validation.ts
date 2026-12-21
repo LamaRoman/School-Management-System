@@ -22,6 +22,9 @@ export const structureEntry = z.object({
 }).refine(entry => entry.frequency !== "PER_EXAM" || Boolean(entry.examTypeId), {
   message: "Select an exam for each per-exam fee",
   path: ["examTypeId"],
+}).refine(entry => entry.frequency === "PER_EXAM" || entry.examTypeId === undefined, {
+  message: "Only per-exam fees can specify an exam",
+  path: ["examTypeId"],
 }).transform(({ feeCategoryId, amount, frequency, examTypeId }) => ({ feeCategoryId, amount, frequency, examTypeId }));
 
 export const structureScope = z.object({
