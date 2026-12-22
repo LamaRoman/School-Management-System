@@ -6,11 +6,12 @@ const windowMs = 15 * 60 * 1000;
 
 export const loginLimiter = rateLimit({
   windowMs,
-  max: 20,
+  max: 100,
   message: { error: "Too many login attempts. Please try again in 15 minutes." },
   standardHeaders: true,
   legacyHeaders: false,
   skip: skipInTest,
+  skipSuccessfulRequests: true,
 });
 
 // Runs after authentication and before the controller's bcrypt work.
