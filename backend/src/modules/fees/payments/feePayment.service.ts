@@ -1,5 +1,5 @@
 import { noticeAmounts,type InvoiceResult } from "../notices/feeNotice.service";
-import { startMonthFor,buildExamMonthMap,nepaliMonths,feeObligations,feeAllocationKey,feeMinorUnits,feeRupees } from "../billing/feeObligations.service";
+import { startMonthFor,buildExamMonthMap,nepaliMonths,feeObligations,feeAllocationKey,feeMinorUnits,feeRupees,groupByKey } from "../billing/feeObligations.service";
 import { createHash,randomUUID } from "node:crypto";
 import { assertPostingDate,createJournal,lockBooks } from "../../accounting/accounting.service";
 import { postFeeReceipt } from "../accounting/feeAccounting.service";
@@ -88,8 +88,41 @@ export async function correctFeeStart(schoolId: string, actor: AuthPayload, para
   return { feeStartMonth: nepaliMonths[month - 1] };
 }
 
+type ReceiptAmount = z.infer<typeof validation.collectPaymentsSchema>["items"][number];
+
+function receiptAllocation(items: ReceiptAmount[]) {
+  const totals = new Map<string, number>();
+  for (const item of items) {
+    const key = feeAllocationKey(item.feeCategoryId, item.paidMonth ?? null);
+    totals.set(key, (totals.get(key) ?? 0) + feeMinorUnits(item.amount));
+  }
+  return totals;
+}
+
+function receiptMethod(method?: string | null) {
+  return method?.trim().toLowerCase() || "cash";
+}
+
+async function findMatchingReceipt(
+  tx: Prisma.TransactionClient,
+  scope: { studentId: string; academicYearId: string },
+  date: string,
+  method: string | undefined,
+  items: ReceiptAmount[],
+) {
+  const lines = await repository.listSameDayReceiptLines(tx, scope, date);
+  const receipts = groupByKey(lines.filter(line => receiptMethod(line.paymentMethod) === receiptMethod(method)), line => line.receiptNumber!);
+  const requested = receiptAllocation(items);
+  for (const [receiptNumber, receiptLines] of receipts) {
+    const recorded = receiptAllocation(receiptLines);
+    if (recorded.size === requested.size && [...requested].every(([key, amount]) => recorded.get(key) === amount)) {
+      return receiptNumber;
+    }
+  }
+}
+
 export async function collectPayments(schoolId: string, ipAddress: string | undefined, actor: AuthPayload, body: z.infer<typeof validation.collectPaymentsSchema>) {
-  const { studentId, academicYearId, paymentDate, paymentMethod, remarks, receivedFrom, noticeReference, externalReceipt, requestKey, items } = body;
+  const { studentId, academicYearId, paymentDate, paymentMethod, remarks, receivedFrom, noticeReference, externalReceipt, requestKey, confirmedRepeatOf, items } = body;
   const date = normalizeReceiptDate(paymentDate);
   assertPostingDate(date);
   const amount = items.reduce((sum, item) => sum.plus(item.amount), new Prisma.Decimal(0));
@@ -155,6 +188,18 @@ export async function collectPayments(schoolId: string, ipAddress: string | unde
       balances.set(key, balance - amount);
     }
 
+    const scope = { studentId, academicYearId };
+    if (externalReceipt) {
+      const existing = await repository.findExternalReceipt(tx, scope, externalReceipt);
+      if (existing) throw new ConflictError(`This external receipt is already recorded as ${existing.receiptNumber}.`);
+    } else {
+      const matchingReceipt = await findMatchingReceipt(tx, scope, date, paymentMethod, items);
+      if (matchingReceipt && matchingReceipt !== confirmedRepeatOf) return { matchingReceipt };
+      if (!matchingReceipt && confirmedRepeatOf) {
+        throw new ConflictError("The matching receipt changed. Review the ledger before recording the payment.");
+      }
+    }
+
     const { code, ...receiptSchool } = school;
     const receiptStudent = snapshotReceiptStudent(student);
     const prefix = code ?? schoolId.slice(-6).toUpperCase();
@@ -176,6 +221,8 @@ export async function collectPayments(schoolId: string, ipAddress: string | unde
       })));
     return { receiptNumber, createdCount: created.length };
   }, { timeout: 15000 });
+
+  if ("matchingReceipt" in result) return { matchingReceipt: result.matchingReceipt };
 
   return {
       created: result.createdCount > 0,

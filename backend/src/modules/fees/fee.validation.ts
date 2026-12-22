@@ -100,6 +100,7 @@ export const collectPaymentsSchema = z.object({
   externalReceipt: z.string().trim().min(1).max(100).optional(),
   receivedFrom: z.string().trim().max(120).optional(),
   requestKey: z.string().regex(/^[A-Za-z0-9_-]{16,100}$/).optional(),
+  confirmedRepeatOf: z.string().trim().min(1).max(100).optional(),
   items: z.array(z.object({
     feeCategoryId: z.string().min(1),
     amount: z.number().positive().max(500_000)

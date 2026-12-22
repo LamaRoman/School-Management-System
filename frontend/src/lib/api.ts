@@ -1,5 +1,12 @@
 const API_BASE = process.env.NEXT_PUBLIC_API_URL || "";
 
+export class ApiResponseError extends Error {
+  constructor(message: string, readonly status: number, readonly body: Record<string, unknown>) {
+    super(message);
+    this.name = "ApiResponseError";
+  }
+}
+
 export function getErrorMessage(error: unknown, fallback = "Something went wrong"): string {
   return error instanceof Error && error.message ? error.message : fallback;
 }
@@ -111,7 +118,7 @@ class ApiClient {
     const json = await res.json();
 
     if (!res.ok) {
-      throw new Error(json.error || "Something went wrong");
+      throw new ApiResponseError(json.error || "Something went wrong", res.status, json);
     }
     return json.data;
   }
