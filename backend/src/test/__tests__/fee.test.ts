@@ -396,6 +396,48 @@ describe("Bulk Payments + Receipts", () => {
     })).toBe(1);
   });
 
+  it("requires confirmation before recording an identical partial payment with a new request key", async () => {
+    const auth = authHeader(financeToken);
+    const payload = {
+      studentId: ctx.student.id, academicYearId: ctx.year.id, paymentDate: todayInNepalBS(),
+      items: [{ feeCategoryId: paymentCategoryId, amount: 400, paidMonth: "Bhadra" }],
+    };
+    const post = (extra: Record<string, unknown>) => request(app).post("/fees/payments/bulk")
+      .set("Authorization", auth).send({ ...payload, ...extra });
+
+    const firstKey = randomUUID();
+    const first = await post({ requestKey: firstKey }).expect(201);
+    const receiptNumber = first.body.data.receiptNumber;
+    await post({ requestKey: firstKey }).expect(200);
+
+    const repeat = await post({ requestKey: randomUUID(), remarks: "Retry after refresh" }).expect(409);
+    expect(repeat.body.matchingReceipt).toBe(receiptNumber);
+
+    const confirmations = await Promise.all([randomUUID(), randomUUID()].map(requestKey =>
+      post({ requestKey, confirmedRepeatOf: receiptNumber })));
+    expect(confirmations.map(response => response.status).sort()).toEqual([201, 409]);
+    const secondReceipt = confirmations.find(response => response.status === 201)!.body.data.receiptNumber;
+    expect(confirmations.find(response => response.status === 409)!.body.matchingReceipt).toBe(secondReceipt);
+    expect(secondReceipt).not.toBe(receiptNumber);
+    expect(await fixturePrisma.feePayment.count({
+      where: { studentId: ctx.student.id, feeCategoryId: paymentCategoryId, paidMonth: "Bhadra" },
+    })).toBe(2);
+  });
+
+  it("rejects a reused external receipt reference even when the request key and allocations change", async () => {
+    const post = (paidMonth: string, externalReceipt: string) => request(app).post("/fees/payments/bulk")
+      .set("Authorization", authHeader(financeToken)).send({
+        studentId: ctx.student.id, academicYearId: ctx.year.id, paymentDate: todayInNepalBS(),
+        requestKey: randomUUID(), externalReceipt,
+        items: [{ feeCategoryId: paymentCategoryId, amount: 400, paidMonth }],
+      });
+
+    const first = await post("Ashwin", "PARTIAL-001").expect(201);
+    const duplicate = await post("Kartik", "PARTIAL-001").expect(409);
+    expect(duplicate.body.error).toContain(first.body.data.receiptNumber);
+    await post("Ashwin", "PARTIAL-002").expect(201);
+  });
+
   it("uses the remaining amount for a partially paid advance month", async () => {
     const auth = authHeader(financeToken);
     await request(app).post("/fees/payments/bulk").set("Authorization", auth).send({

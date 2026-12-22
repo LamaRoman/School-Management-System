@@ -70,6 +70,23 @@ export function findPostedPaymentRequest(tx: Prisma.TransactionClient, schoolId:
   });
 }
 
+type StudentFeePeriod = { studentId: string; academicYearId: string };
+
+export function findExternalReceipt(tx: Prisma.TransactionClient, scope: StudentFeePeriod, externalReceipt: string) {
+  return tx.feePayment.findFirst({
+    where: { ...scope, externalReceipt, deletedAt: null, receiptNumber: { not: null } },
+    select: { receiptNumber: true },
+  });
+}
+
+export function listSameDayReceiptLines(tx: Prisma.TransactionClient, scope: StudentFeePeriod, paymentDate: string) {
+  return tx.feePayment.findMany({
+    where: { ...scope, paymentDate, deletedAt: null, receiptNumber: { not: null } },
+    select: { receiptNumber: true, feeCategoryId: true, amount: true, paidMonth: true, paymentMethod: true },
+    orderBy: [{ createdAt: "desc" }, { receiptNumber: "desc" }],
+  });
+}
+
 export function listActiveNotices(tx: Prisma.TransactionClient, schoolId: string, studentId: string, academicYearId: string) {
   return tx.feeNotice.findMany({
     where: { schoolId, studentId, academicYearId, cancelledAt: null },

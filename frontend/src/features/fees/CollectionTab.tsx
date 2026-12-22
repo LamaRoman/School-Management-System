@@ -2,11 +2,12 @@ import { allocateCollection, formatFeeAmount, remainingFee, sumFeeAmounts } from
 import type { PrintableNotice, PrintableReceipt } from "@/lib/feePrintUtils";
 import { useState, useRef } from "react";
 import useSWR, { useSWRConfig } from "swr";
-import { api } from "@/lib/api";
+import { api, ApiResponseError } from "@/lib/api";
 import toast from "react-hot-toast";
 import { Printer, X, Receipt, ArrowLeft, ChevronRight, FileText, Check } from "lucide-react";
 import { BS_MONTH_NAMES, getCurrentBSMonthName, getTodayBS } from "@/lib/bsDate";
 import BSDatePicker from "@/components/ui/BSDatePicker";
+import { useConfirm } from "@/components/ui/ConfirmDialog";
 import type { Grade, FeeLedgerLine, LedgerData } from "./feeTypes";
 import { studentLedgerPath } from "./feePaths";
 
@@ -39,6 +40,7 @@ export function CollectionTab({ activeYear, grades, initialStudentId, readOnly }
   const [receipt, setReceipt] = useState<{ receiptNumber: string; totalAmount: number; studentName: string; paymentDate: string } | null>(null);
   const paymentRequest = useRef<{ signature: string; key: string } | null>(null);
   const paymentPending = useRef(false);
+  const confirm = useConfirm();
   const { mutate } = useSWRConfig();
   const { data: printableReceipt, error: printError, mutate: retryReceipt } = useSWR<PrintableReceipt>(
     receipt ? `/fees/receipt/${encodeURIComponent(receipt.receiptNumber)}` : null,
@@ -184,12 +186,31 @@ export function CollectionTab({ activeYear, grades, initialStudentId, readOnly }
     if (paymentRequest.current?.signature !== signature) {
       paymentRequest.current = { signature, key: crypto.randomUUID() };
     }
+    const requestKey = paymentRequest.current.key;
+    const recordPayment = (confirmedRepeatOf?: string) => api.post<{ receiptNumber: string; totalAmount: number }>(
+      "/fees/payments/bulk", { ...payload, requestKey, confirmedRepeatOf },
+    );
     paymentPending.current = true;
     setSaving(true);
     try {
-      const result = await api.post<{ receiptNumber: string; totalAmount: number }>(
-        "/fees/payments/bulk", { ...payload, requestKey: paymentRequest.current.key },
-      );
+      let result;
+      try {
+        result = await recordPayment();
+      } catch (error) {
+        if (!(error instanceof ApiResponseError) || error.status !== 409 || typeof error.body.matchingReceipt !== "string") throw error;
+        const matchingReceipt = error.body.matchingReceipt;
+        const confirmed = await confirm({
+          title: "Record a separate payment?",
+          message: `Receipt ${matchingReceipt} already records the same amount for these fees. Confirm only if you received a second payment.`,
+          confirmLabel: "Record separate payment",
+          variant: "warning",
+        });
+        if (!confirmed) {
+          await reloadLedger();
+          return;
+        }
+        result = await recordPayment(matchingReceipt);
+      }
       setExternalReceipt(""); setPartial("");
       setReceipt({ ...result, studentName: ledger.student.name, paymentDate });
       setReceivedFrom("");

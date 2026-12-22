@@ -93,7 +93,15 @@ export async function correctFeeStart(req: Request, res: Response) {
 }
 
 export async function collectPayments(req: Request, res: Response) {
-  const { created, ...receipt } = await feePayment.collectPayments(getSchoolId(req), req.ip, req.user!, req.body);
+  const result = await feePayment.collectPayments(getSchoolId(req), req.ip, req.user!, req.body);
+  if ("matchingReceipt" in result) {
+    res.status(409).json({
+      error: `A matching payment is already recorded as ${result.matchingReceipt}.`,
+      matchingReceipt: result.matchingReceipt,
+    });
+    return;
+  }
+  const { created, ...receipt } = result;
   sendSuccess(res, receipt, created ? 201 : 200);
 }
 
