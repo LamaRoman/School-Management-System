@@ -12,7 +12,7 @@ import { useGrades } from "@/hooks/useReferenceData";
 import { useAuth } from "@/hooks/useAuth";
 import { useSchoolSubscription } from "@/hooks/useSchoolSubscription";
 import StudentPlacementPanel from "./StudentPlacementPanel";
-import AdmissionFinder from "./AdmissionFinder";
+import AdmissionFinder, { AdmissionNameMatches, type AdmissionMatch } from "./AdmissionFinder";
 import { AdmissionForm, newAdmissionForm } from "./AdmissionForm";
 
 interface Admission {
@@ -70,6 +70,7 @@ function Admissions() {
   const [processingPhoto, setProcessingPhoto] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [showForm, setShowForm] = useState(false);
+  const [returningMatch, setReturningMatch] = useState<AdmissionMatch | null>(null);
   const [feeStartMonth, setFeeStartMonth] = useState(getCurrentBSMonthName);
   const [enrollingId, setEnrollingId] = useState<string | null>(null);
   const [enrollSectionId, setEnrollSectionId] = useState("");
@@ -87,10 +88,11 @@ function Admissions() {
     setProcessingPhoto(false);
     setForm(newAdmissionForm());
     setShowForm(false);
+    setReturningMatch(null);
   };
 
   const handleSubmit = async () => {
-    if (processingPhoto || submitting) return;
+    if (processingPhoto || submitting || returningMatch) return;
     if (!form.studentName.trim() || !form.applyingForGradeId || !form.appliedDate || !activeYear) {
       toast.error("Student name, grade, and applied date are required");
       return;
@@ -249,10 +251,14 @@ function Admissions() {
         </div>
       </div>
       {placementMode ? <StudentPlacementPanel mode="transfer" grades={grades} activeYear={activeYear}/> : <>
-      {showFinder && <AdmissionFinder grades={grades} activeYear={activeYear} canPlace={canPlace} disabled={submitting || processingPhoto || showForm} onClose={()=>setShowFinder(false)} onNew={name=>{setForm({...newAdmissionForm(),studentName:name});setShowForm(true); setFocusedApplication(null);}} onApplication={(id,status)=>{setShowForm(false);handleFilterChange(status);setFocusedApplication(id);setCurrentPage(1);}} onEnrollment={async()=>{await reloadAdmissions();}}/>}
+      {showFinder && <AdmissionFinder grades={grades} activeYear={activeYear} canPlace={canPlace} disabled={submitting || processingPhoto || showForm} onClose={()=>setShowFinder(false)} onNew={name=>{setShowFinder(false);setForm({...newAdmissionForm(),studentName:name});setShowForm(true);setFocusedApplication(null);}} onApplication={(id,status)=>{setShowForm(false);handleFilterChange(status);setFocusedApplication(id);setCurrentPage(1);}} onEnrollment={async()=>{await reloadAdmissions();}}/>}
 
       {/* Application Form */}
-      {showForm && (
+      {showForm && returningMatch && (
+        <div className="mb-6"><StudentPlacementPanel key={returningMatch.id} mode="returning" grades={grades} activeYear={activeYear} initialStudent={returningMatch}
+          onClose={()=>setReturningMatch(null)} onFinished={async()=>{resetForm();await reloadAdmissions();void mutate(key=>typeof key==="string" && key.startsWith("/admissions/search-students?"));}}/></div>
+      )}
+      {showForm && !returningMatch && (
         <AdmissionForm
           form={form}
           setForm={setForm}
@@ -264,6 +270,8 @@ function Admissions() {
           submitting={submitting}
           resetForm={resetForm}
           handleSubmit={handleSubmit}
+          nameMatches={form.studentName.trim().length >= 2 && <AdmissionNameMatches name={form.studentName} activeYear={activeYear} canPlace={canPlace} busy={submitting || processingPhoto}
+            onSelect={setReturningMatch} onApplication={(id,status)=>{resetForm();handleFilterChange(status);setFocusedApplication(id);setCurrentPage(1);}}/>}
         />
       )}
 
