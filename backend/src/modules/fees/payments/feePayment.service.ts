@@ -244,7 +244,7 @@ export async function collectPayments(schoolId: string, ipAddress: string | unde
     };
 }
 
-export async function correctPayment(schoolId: string, ipAddress: string | undefined, actor: AuthPayload, params: { id: string }) {
+export async function correctPayment(schoolId: string, ipAddress: string | undefined, actor: AuthPayload, params: { id: string; reason: string }) {
   const userId = actor.userId;
   const result = await inTransaction(async tx => {
     await lockBooks(tx, schoolId);
@@ -280,7 +280,7 @@ export async function correctPayment(schoolId: string, ipAddress: string | undef
     await repository.markPaymentCorrected(tx, payment.id, correctionDate);
     await repository.recordCorrectionAudit(tx, {
         userId, action: "PAYMENT_DELETED", entity: "FeePayment", entityId: payment.id,
-        detail: { receiptNumber: payment.receiptNumber, amount: payment.amount, ...(reversalVoucherNumber ? { reversalVoucherNumber } : {}) },
+        detail: { receiptNumber: payment.receiptNumber, amount: payment.amount, reason: params.reason, correctedByEmail: actor.email, ...(reversalVoucherNumber ? { reversalVoucherNumber } : {}) },
         ipAddress: ipAddress ?? null,
       });
     return { paymentId: payment.id, receiptNumber: payment.receiptNumber, reversalVoucherNumber };

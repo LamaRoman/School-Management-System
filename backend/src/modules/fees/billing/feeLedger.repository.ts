@@ -102,6 +102,14 @@ export function findReceiptPayments(schoolId: string, receiptNumber: string) {
   });
 }
 
+export function findReceiptCorrectionAudits(schoolId: string, paymentIds: string[]) {
+  return prisma.auditLog.findMany({
+    where: { entity: "FeePayment", action: "PAYMENT_DELETED", entityId: { in: paymentIds }, user: { schoolId } },
+    select: { entityId: true, detail: true, createdAt: true, user: { select: { email: true } } },
+    orderBy: { createdAt: "asc" },
+  });
+}
+
 export function findInvoiceSchool(schoolId: string) {
   return prisma.school.findFirst({ where: { id: schoolId } });
 }

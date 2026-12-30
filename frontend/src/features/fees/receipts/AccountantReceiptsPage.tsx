@@ -1,15 +1,20 @@
 "use client";
 
 import { formatFeeAmount } from "@/lib/feeAmounts";
-import { Suspense, useState, type FormEvent } from "react";
+import { Suspense, useEffect, useRef, useState, type FormEvent } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { createPortal } from "react-dom";
-import useSWR from "swr";
-import { CalendarDays, ChevronLeft, ChevronRight, Printer, Search } from "lucide-react";
+import useSWR, { useSWRConfig } from "swr";
+import toast from "react-hot-toast";
+import { api, getErrorMessage } from "@/lib/api";
+import { CalendarDays, ChevronDown, ChevronLeft, ChevronRight, Printer, Search } from "lucide-react";
 import BSDatePicker from "@/components/ui/BSDatePicker";
 import { formatBSDateLong, getTodayBS } from "@/lib/bsDate";
 import { groupReceipts, type Payment } from "./accountantReceipts";
+
+interface CorrectionOption { paymentId: string; category: string; paidMonth: string | null; amount: number }
+interface CorrectionHistory { category: string; paidMonth: string | null; amount: number; date: string | null; correctedAt: string | null; correctedBy: string | null; reason: string | null }
 
 interface ReceiptDetail {
   printAllowed?: boolean;
@@ -25,6 +30,8 @@ interface ReceiptDetail {
   advanceMonths?: string[];
   feeTiming?: "ADVANCE" | "MIXED" | "REGULAR";
   corrections?: { category: string; paidMonth: string | null; amount: number; date: string | null }[];
+  correctionHistory?: CorrectionHistory[];
+  correctionOptions?: CorrectionOption[];
 }
 
 const money = (amount: number) => `Rs ${formatFeeAmount(amount)}`;
@@ -34,7 +41,17 @@ function paymentMethod(value: string | null) {
   return value ? names[value.toUpperCase()] ?? value : "Cash";
 }
 
-function ReceiptContents({ receipt }: { receipt: ReceiptDetail }) {
+function correctionTimestamp(entry: CorrectionHistory): string {
+  const date = entry.date ? displayDate(entry.date) : "";
+  const at = entry.correctedAt ? new Date(entry.correctedAt) : null;
+  if (!at || Number.isNaN(at.getTime())) return date || "Not recorded";
+  const time = new Intl.DateTimeFormat("en-NP", { hour: "numeric", minute: "2-digit", second: "2-digit", hour12: true, timeZone: "Asia/Kathmandu" }).format(at);
+  if (date) return `${date} · ${time} Nepal time`;
+  const fallbackDate = new Intl.DateTimeFormat("en-NP", { dateStyle: "medium", timeZone: "Asia/Kathmandu" }).format(at);
+  return `${fallbackDate} · ${time} Nepal time`;
+}
+
+function ReceiptContents({ receipt, showAudit = false }: { receipt: ReceiptDetail; showAudit?: boolean }) {
   return (
     <>
       <p className="font-semibold text-primary">{receipt.student.name} · {receipt.student.className} {receipt.student.section}</p>
@@ -55,11 +72,27 @@ function ReceiptContents({ receipt }: { receipt: ReceiptDetail }) {
       {!!receipt.corrections?.length && (
         <div className="mt-4 border-t border-slate-200 pt-3 text-sm">
           <p className="font-semibold">{receipt.corrections.length === receipt.items.length ? "Voided receipt" : "Partially corrected receipt"}</p>
-          <ul className="mt-1 space-y-1">
-            {receipt.corrections.map((entry, index) => (
-              <li key={index}>{entry.category}{entry.paidMonth && ` (${entry.paidMonth})`} · {money(entry.amount)} reversed{entry.date && ` on ${displayDate(entry.date)}`}</li>
-            ))}
-          </ul>
+          {showAudit && receipt.correctionHistory?.length ? (
+            <ul className="mt-2 space-y-2" aria-label="Payment correction history">
+              {receipt.correctionHistory.map((entry, index) => (
+                <li key={index} className="rounded-lg border border-slate-200 bg-slate-50 p-3">
+                  <p className="font-semibold">{entry.category}{entry.paidMonth && ` (${entry.paidMonth})`} · {money(entry.amount)} reversed</p>
+                  <p className="mt-1 text-xs text-slate-600">Corrected: {correctionTimestamp(entry)}</p>
+                  <p className="mt-1 text-sm break-words">Corrected by: {entry.correctedBy ?? "Not recorded"}</p>
+                  <p className="mt-1 text-sm whitespace-pre-wrap break-words">Reason: {entry.reason ?? "Not recorded"}</p>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <ul className="mt-1 space-y-1">
+              {receipt.corrections.map((entry, index) => (
+                <li key={index}>{entry.category}{entry.paidMonth && ` (${entry.paidMonth})`} · {money(entry.amount)} reversed{entry.date && ` on ${displayDate(entry.date)}`}</li>
+              ))}
+            </ul>
+          )}
+          <p className="mt-3 text-right font-semibold text-slate-800">
+            Net recorded {money((Math.round(receipt.totalAmount * 100) - receipt.corrections.reduce((sum, entry) => sum + Math.round(entry.amount * 100), 0)) / 100)}
+          </p>
         </div>
       )}
     </>
@@ -91,8 +124,55 @@ function PrintCopy({ receipt }: { receipt: ReceiptDetail }) {
 
 function ReceiptPreview({ number, onClose }: { number: string; onClose: () => void }) {
   const { data, error, mutate } = useSWR<ReceiptDetail>(`/fees/receipt/${encodeURIComponent(number)}`);
+  const { mutate: revalidate } = useSWRConfig();
+  const panel = useRef<HTMLElement>(null);
+  const dialog = useRef<HTMLDialogElement>(null);
+  const correctionLock = useRef(false);
+  const [paymentId, setPaymentId] = useState("");
+  const [reason, setReason] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [correctionError, setCorrectionError] = useState("");
+  const options = data?.correctionOptions ?? [];
+  const chosen = options.find(item => item.paymentId === paymentId);
+  useEffect(() => { panel.current?.scrollIntoView({ block: "nearest" }); }, [number]);
+
+  function openCorrection() {
+    if (!options.length || correctionLock.current) return;
+    setPaymentId(options.length === 1 ? options[0].paymentId : "");
+    setReason("");
+    setCorrectionError("");
+    dialog.current?.showModal();
+  }
+
+  async function submitCorrection(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (correctionLock.current || !chosen || !reason.trim()) return;
+    correctionLock.current = true;
+    setSaving(true);
+    setCorrectionError("");
+    try {
+      await api.delete(`/fees/payments/${encodeURIComponent(chosen.paymentId)}`, { reason: reason.trim() });
+      dialog.current?.close();
+      toast.success("Payment corrected. Original receipt preserved.");
+      // Revalidate all affected financial views; do not optimistically change money.
+      await Promise.allSettled([
+        mutate(),
+        revalidate(key => typeof key === "string" && (
+          key.startsWith("/accountant-reports/") || key.startsWith("/fees/student-ledger/") ||
+          key.startsWith("/fees/section-overview") || key.startsWith("/fees/payments") || key.startsWith("/accounting/")
+        ), undefined, { revalidate: true }),
+      ]);
+    } catch (err) {
+      setCorrectionError(getErrorMessage(err, "Could not correct payment"));
+      // Another operator may have corrected it. Refresh before another attempt.
+      void mutate();
+    } finally {
+      correctionLock.current = false;
+      setSaving(false);
+    }
+  }
   return (
-    <section className="card p-4 sm:p-6" aria-labelledby="receipt-preview">
+    <section ref={panel} className="card p-4 sm:p-6" aria-labelledby="receipt-preview">
       <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
         <h2 id="receipt-preview" className="text-lg font-bold text-primary">Receipt {number}</h2>
         <div className="flex flex-wrap gap-2">
@@ -103,7 +183,39 @@ function ReceiptPreview({ number, onClose }: { number: string; onClose: () => vo
       {error && <p role="alert" className="text-sm text-red-700">Could not load this receipt. <button type="button" className="underline" onClick={() => void mutate()}>Retry</button></p>}
       {!data && !error && <p role="status" className="text-sm text-slate-500">Loading receipt…</p>}
       {data && <>
-        <ReceiptContents receipt={data} />
+        <ReceiptContents receipt={data} showAudit />
+        {options.length > 0 && !error && (
+          <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 pt-4 print:hidden">
+            <p className="text-sm text-slate-600">Only use this if a payment was recorded incorrectly.</p>
+            <button type="button" onClick={openCorrection} disabled={saving} className="rounded-lg border border-red-200 px-3 py-2 text-sm font-semibold text-red-700 hover:bg-red-50 focus-visible:outline-2 focus-visible:outline-red-600">Correct payment</button>
+          </div>
+        )}
+        <dialog ref={dialog} className="m-auto max-h-[90vh] w-[calc(100%-2rem)] max-w-lg overflow-y-auto rounded-xl border-0 bg-white p-6 text-slate-800 shadow-xl backdrop:bg-slate-900/40 print:hidden"
+          aria-labelledby="correction-title" onCancel={event => { if (correctionLock.current) event.preventDefault(); }}>
+          <form onSubmit={submitCorrection}>
+            <h3 id="correction-title" className="text-lg font-bold text-slate-900">Correct this payment?</h3>
+            <p className="mt-1 text-sm text-slate-600">{data.receiptNumber} · {data.student.name}</p>
+            {options.length > 1 && <label className="mt-4 block text-sm font-semibold">Fee payment to correct
+              <select className="input mt-1 w-full" value={paymentId} onChange={e => setPaymentId(e.target.value)} required disabled={saving}>
+                <option value="">Choose the incorrect payment</option>
+                {options.map(item => <option key={item.paymentId} value={item.paymentId}>{item.category}{item.paidMonth ? ` (${item.paidMonth})` : ""} · {money(item.amount)}</option>)}
+              </select>
+            </label>}
+            {chosen && <div className="mt-4 rounded-lg border border-slate-200 bg-slate-50 p-3 text-sm">
+              <div className="flex justify-between gap-2"><span>{chosen.category}{chosen.paidMonth && ` · ${chosen.paidMonth}`}</span><strong>{money(chosen.amount)}</strong></div>
+              <p className="mt-1 text-xs text-slate-600">Original payment method: {paymentMethod(data.paymentMethod)}</p>
+            </div>}
+            <p className="mt-4 text-sm leading-relaxed text-slate-600">This reverses the selected recorded payment and its accounting posting, restores the student's outstanding fee, and preserves the original receipt. It does not move or refund money.</p>
+            <label className="mt-4 block text-sm font-semibold">Reason for correction <span className="text-red-700">*</span>
+              <textarea className="input mt-1 w-full" rows={3} maxLength={500} required value={reason} onChange={e => setReason(e.target.value)} disabled={saving} />
+            </label>
+            {correctionError && <p role="alert" className="mt-2 text-sm text-red-700">{correctionError}</p>}
+            <div className="mt-5 flex flex-wrap justify-end gap-2">
+              <button type="button" className="btn-outline text-sm" disabled={saving} onClick={() => dialog.current?.close()}>Cancel</button>
+              <button type="submit" disabled={saving || !chosen || !reason.trim()} className="rounded-lg bg-red-700 px-4 py-2 text-sm font-semibold text-white hover:bg-red-800 disabled:opacity-50">{saving ? "Correcting…" : "Confirm correction"}</button>
+            </div>
+          </form>
+        </dialog>
         {data.printAllowed === false ? <p className="text-sm">{data.externalReceipt ? "External receipt · " + data.externalReceipt : "Internal record only"}</p> : <PrintCopy receipt={data} />}
       </>}
     </section>
@@ -120,6 +232,10 @@ function AccountantReceipts({ initialReceipt }: { initialReceipt: string }) {
   if (filters.date) params.set("paymentDate", filters.date);
   const { data, error, mutate } = useSWR<{ payments: Payment[]; hasMore: boolean }>(`/accountant-reports/payment-history?${params}`);
   const receipts = groupReceipts(data?.payments ?? []);
+
+  function toggleReceipt(number: string) {
+    setSelected(current => current === number ? "" : number);
+  }
 
   function applyFilters(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -171,7 +287,8 @@ function AccountantReceipts({ initialReceipt }: { initialReceipt: string }) {
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {receipts.map((receipt) => (
-                  <tr key={receipt.id} className="hover:bg-slate-50">
+                  <tr key={receipt.id} onClick={() => toggleReceipt(receipt.receiptNumber)}
+                    className={`cursor-pointer hover:bg-teal-50/60 ${selected === receipt.receiptNumber ? "bg-teal-50" : ""}`}>
                     <td className="whitespace-nowrap px-4 py-3 font-semibold text-primary">
                       {receipt.receiptNumber}
                       {receipt.externalReceipt && <span className="block text-xs">External · {receipt.externalReceipt}</span>}
@@ -184,9 +301,11 @@ function AccountantReceipts({ initialReceipt }: { initialReceipt: string }) {
                     <td className="whitespace-nowrap px-4 py-3">{paymentMethod(receipt.paymentMethod)}</td>
                     <td className="whitespace-nowrap px-4 py-3 font-semibold tabular-nums">{money(receipt.amount)}</td>
                     <td className="px-4 py-3">
-                      <button type="button" className="inline-flex items-center gap-1.5 whitespace-nowrap font-medium text-blue-700 hover:underline"
-                        aria-label={`View receipt ${receipt.receiptNumber}`} onClick={() => setSelected(receipt.receiptNumber)}>
-                        <Printer size={15} aria-hidden /> View
+                      <button type="button" className="rounded-lg p-2 text-teal-800 hover:bg-teal-100 focus-visible:outline-2 focus-visible:outline-teal-700"
+                        aria-label={`${selected === receipt.receiptNumber ? "Close" : "View"} receipt ${receipt.receiptNumber}`}
+                        aria-expanded={selected === receipt.receiptNumber}
+                        onClick={event => { event.stopPropagation(); toggleReceipt(receipt.receiptNumber); }}>
+                        {selected === receipt.receiptNumber ? <ChevronDown size={18} aria-hidden /> : <ChevronRight size={18} aria-hidden />}
                       </button>
                     </td>
                   </tr>

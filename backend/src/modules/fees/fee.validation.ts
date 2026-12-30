@@ -203,3 +203,6 @@ export function parseOverride({ effectiveMonth, ...input }: z.infer<typeof saveO
 export function parseAssignment({ effectiveMonth, ...input }: z.infer<typeof saveAssignmentSchema>) {
   return { ...input, month: parseTimelineMonth(effectiveMonth) };
 }
+
+// Correction is a financial write: an explicit, non-blank audit reason is mandatory.
+export const correctPaymentSchema = z.object({ reason: z.string().trim().min(1).max(500) }).strict();

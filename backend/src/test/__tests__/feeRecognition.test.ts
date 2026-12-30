@@ -141,7 +141,7 @@ it("recognizes a Jestha advance for Kartik in Mangsir, and for Mangsir in Poush,
   const foodPayment = await fixturePrisma.feePayment.findFirstOrThrow({
     where: { academicYearId, receiptNumber, paidMonth: "Mangsir", feeCategoryId: food.id },
   });
-  await request(app).delete(`/fees/payments/${foodPayment.id}`).set("Authorization", auth).expect(200);
+  await request(app).delete(`/fees/payments/${foodPayment.id}`).set("Authorization", auth).send({ reason: "Synthetic correction test" }).expect(200);
   const afterCorrection = await get("/accounting/financial-statements", end);
   expect(afterCorrection.profitAndLoss.totalIncome).toBe("2230.25");
   expect(afterCorrection.balanceSheet).toMatchObject({ totalAssets: "2230.25", totalLiabilities: "0.00", difference: "0.00" });
