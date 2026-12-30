@@ -34,6 +34,14 @@ test("organized XLSX retains all normalized literals and formula-like strings, r
   for(const source of fixture.sheets)assert.deepEqual(rawTable(parsed,source.name),[source.headers,...source.rows]);
   assert.equal(parsed.getWorksheet("Backup information").getCell("B3").value,fixture.academicYearId);
   assert.equal(parsed.getWorksheet("Backup information").state,"hidden");
+  assert(parsed.worksheets.filter(ws=>ws.name.startsWith("Archive ")).length >= 4);
+  for(const ws of parsed.worksheets) assert.equal(ws.state,ws.name.startsWith("Archive ")||ws.name==="Backup information" ? "hidden" : "visible",ws.name);
+  assert.equal(parsed.views[0].activeTab,0);
+  assert(parsed.getWorksheet("Start here").getCell("B2").value);
+  // Normal hidden state remains reversible via Excel Unhide, retaining raw data.
+  const archive=parsed.getWorksheet("Archive fees");
+  archive.state="visible";
+  assert.deepEqual(rawTable(parsed,"Fee balances"),[fixture.sheets.find(x=>x.name==="Fee balances").headers,...fixture.sheets.find(x=>x.name==="Fee balances").rows]);
   const overview=parsed.getWorksheet("Annual overview");
   assert.equal(overview.getCell("C9").result,1000);
   assert.equal(overview.getCell("C10").result,600);
@@ -65,6 +73,8 @@ test("legacy raw backup upgrades safely and subsequent same-handle writes retain
   const parsed=await load(current);
   assert.equal(parsed.getWorksheet("Students").getCell("B8").value,"Updated");
   assert.equal(writes,2);
+  assert(parsed.worksheets.filter(ws=>ws.name.startsWith("Archive ")).every(ws=>ws.state==="hidden"));
+  assert.deepEqual(rawTable(parsed,"Students"),[updated.sheets[0].headers,...updated.sheets[0].rows]);
   await assert.rejects(writeBackup(handle,{...fixture,academicYearId:"another-year"}),/belongs to another/);
   await assert.rejects(writeBackup(handle,{...fixture,schoolId:"another-school"}),/belongs to another/);
   await assert.rejects(writeBackup(handle,{...fixture,sheets:[sheet("Bad",["id"],[[{}]])]}),/non-scalar/);
@@ -76,4 +86,14 @@ test("empty export and plan-limited data provide no fictitious accounting or inv
   assert.equal(parsed.getWorksheet("Inventory"),undefined);
   assert.equal(parsed.getWorksheet("Annual overview").getCell("C9").result,0);
   assert.deepEqual(rawTable(parsed,"Students"),[["id","name"]]);
+});
+
+test("accounting and fallback archive tabs are hidden and retain exact original data",async()=>{
+  const extras=[sheet("Ledgers",["id","name"],[]),sheet("Future export table",["id","raw"],[["other-1","=2+2"]])];
+  const data={...fixture,sheets:[...fixture.sheets,...extras]};
+  const parsed=await load(asFile(await generateBackupWorkbook(data)));
+  assert.equal(parsed.getWorksheet("Archive accounting").state,"hidden");
+  assert.equal(parsed.getWorksheet("Archive other").state,"hidden");
+  assert.deepEqual(rawTable(parsed,"Future export table"),[extras[1].headers,...extras[1].rows]);
+  assert(parsed.worksheets.filter(ws=>ws.state==="visible").some(ws=>ws.name==="Start here"));
 });

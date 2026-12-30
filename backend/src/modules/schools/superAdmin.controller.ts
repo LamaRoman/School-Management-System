@@ -1,7 +1,7 @@
 import type { Request, Response } from "express";
 import { BusinessRuleError } from "../../errors/BusinessRuleError";
 import { sendSuccess } from "../../shared/http/response";
-import { scheduleSchoolDeletion } from "./schoolDeletion.service";
+import { scheduleSchoolDeletion, cancelSchoolDeletion, deleteSchoolNow } from "./schoolDeletion.service";
 import { removeSchoolLogo, replaceSchoolLogo } from "./schoolLogo.service";
 import * as schools from "./superAdmin.service";
 import type { AddSchoolAdmin, CreateSchool, UpdateSchool, UpdateSchoolAccess } from "./superAdmin.validation";
@@ -45,6 +45,14 @@ export async function removeLogo(req: Request, res: Response) {
 
 export async function deleteSchool(req: Request, res: Response) {
   sendSuccess(res, { deleteAfter: await scheduleSchoolDeletion(req.params.id) }, 202);
+}
+
+export async function cancelDeletion(req: Request, res: Response) {
+  sendSuccess(res, await cancelSchoolDeletion(req.params.id));
+}
+
+export async function deleteImmediately(req: Request, res: Response) {
+  sendSuccess(res, await deleteSchoolNow(req.params.id));
 }
 
 export async function listAdmins(req: Request, res: Response) {

@@ -33,6 +33,10 @@ export async function listJournals(req: Request, res: Response) {
   sendSuccess(res, await service.listJournals(getSchoolId(req), validation.listJournalsSchema.parse(req.query)));
 }
 
+export async function dayBookRegister(req: Request, res: Response) {
+  sendSuccess(res, await service.dayBookRegister(getSchoolId(req), validation.dayBookRegisterSchema.parse(req.query)));
+}
+
 export async function dayBook(req: Request, res: Response) {
   sendSuccess(res, await service.dayBook(getSchoolId(req), validation.dayBookSchema.parse(req.query)));
 }

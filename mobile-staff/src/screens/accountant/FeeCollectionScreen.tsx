@@ -15,7 +15,7 @@ import {
 } from 'react-native';
 import { useAuth } from '../../hooks/useAuth';
 import { useSubscription } from '../../hooks/useSubscription';
-import { canCollectFees } from '../../utils/subscription';
+import { canCollectFees, canWriteFeature } from '../../utils/subscription';
 import { api, getErrorMessage } from '../../api/client';
 import { Card, Button, EmptyState, LoadingScreen } from '../../components/ui';
 import { Colors, Spacing, Radius, FontSize, FontWeight } from '../../theme';
@@ -47,6 +47,7 @@ export default function FeeCollectionScreen() {
   const { user } = useAuth();
   const sub = useSubscription();
   const canCollect = canCollectFees(sub.entitlement, sub.fresh, user?.role);
+  const canSend = user?.role==="ACCOUNTANT" && canCollect && canWriteFeature(sub.entitlement, sub.fresh, "PARENT_PORTAL");
   // Reference data
   const [grades, setGrades] = useState<Grade[]>([]);
   const [sections, setSections] = useState<Section[]>([]);
@@ -81,6 +82,16 @@ export default function FeeCollectionScreen() {
   const paymentPending = useRef(false);
   const paymentRequest = useRef<{ signature: string; key: string } | null>(null);
   const [initError, setInitError] = useState('');
+  const [sendingNotice,setSendingNotice]=useState(false);
+  const [noticeDue,setNoticeDue]=useState('');
+  const [showSent,setShowSent]=useState(false);
+  type SentRow={id:string;sentAt:string;recipient:string;sender:string;snapshot:{student:{name:string;className:string;section:string};month:string;yearBS:string;amount:number;dueDate:string|null;items:{category:string;amount:number;paidMonth?:string}[]}};
+  const [sentHistory,setSentHistory]=useState<SentRow[]>([]);
+  const [sentNext,setSentNext]=useState<string|null>(null);
+  const [historyBusy,setHistoryBusy]=useState(false);
+  const noticePending=useRef(false);
+  const noticeRequest=useRef<{signature:string;key:string}|null>(null);
+
 
   // ── Boot ──────────────────────────────────────────────────────────────────
 
@@ -175,6 +186,32 @@ export default function FeeCollectionScreen() {
   const payment = useMemo(() => selectPayment(groups, selection, partial), [groups, selection, partial]);
   const todayMonthIndex = Number(getTodayBS().split('/')[1]);
   const todayMonth = BS_MONTH_NAMES[todayMonthIndex - 1] ?? '';
+  async function sendNotice(single:boolean) {
+    if (!canSend||noticePending.current||!activeYear||!todayMonth||(single?!selectedStudent:!selectedSection)) return;
+    if (noticeDue.trim()&&!/^\d{4}\/\d{2}\/\d{2}$/.test(noticeDue.trim())) return Alert.alert("Payment deadline","Use YYYY/MM/DD (BS), or leave blank.");
+    const payload={academicYearId:activeYear.id,month:todayMonth,dueDate:noticeDue.trim()||undefined,...(single?{studentId:selectedStudent!.id}:{sectionId:selectedSection!.id})};
+    noticePending.current=true;
+    const confirmed=await new Promise<boolean>(r=>Alert.alert(single?"Send to linked parent(s)?":"Send to class parents?", "Sends current "+todayMonth+" dues only. Students without linked parents or outstanding fees are skipped. No new charge.",[{text:"Cancel",style:"cancel",onPress:()=>r(false)},{text:"Send",onPress:()=>r(true)}],{cancelable:true,onDismiss:()=>r(false)}));
+    if(!confirmed){noticePending.current=false;return;}
+    setSendingNotice(true);
+    try{
+      const signature=JSON.stringify(payload);
+      if(noticeRequest.current?.signature!==signature)noticeRequest.current={signature,key:`mobile-${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}-${Math.random().toString(36).slice(2)}`};
+      const result=await api.post<{sent:number;unlinked:number;settled:number;replayed:boolean}>("/parent-portal/management/fee-notices",{...payload,requestKey:noticeRequest.current.key});
+      noticeRequest.current=null;
+      Alert.alert("Fee notices",result.replayed?"Already sent: "+result.sent+" deliveries.":result.sent+" sent · "+result.unlinked+" without linked parents · "+result.settled+" with no fees due");
+      if(showSent)void loadSent();
+    }catch(e){Alert.alert("Could not send notice",getErrorMessage(e));}
+    finally{noticePending.current=false;setSendingNotice(false);}
+  }
+  async function loadSent(before?:string) {
+    if(!activeYear||historyBusy)return;
+    setHistoryBusy(true);
+    try{const page=await api.get<{rows:SentRow[];next:string|null}>("/parent-portal/management/fee-notices",{academicYearId:activeYear.id,...(before?{before}:{})});
+      setSentHistory(old=>before?[...old,...page.rows]:page.rows);setSentNext(page.next);setShowSent(true);}
+    catch(e){Alert.alert("Could not load history",getErrorMessage(e));}
+    finally{setHistoryBusy(false);}
+  }
   const toggle = (key: string) => {
     if (!canCollect || paying || paymentPending.current) return;
     setPartial(''); setSelection(prev => prev.includes(key) ? prev.filter(k=>k!==key) : [...prev,key]);
@@ -278,6 +315,15 @@ export default function FeeCollectionScreen() {
           </View>
         )}
 
+        {canSend&&selectedSection&&<View style={{paddingHorizontal:Spacing.lg,paddingVertical:Spacing.md}}><Card>
+          <Text style={s.invName}>Fee notices · {todayMonth}</Text>
+          <Text style={s.choiceDetail}>Send to the linked parent's app. Printing is available on web.</Text>
+          <TextInput accessibilityLabel="Payment deadline (BS, optional)" placeholder="Deadline (YYYY/MM/DD BS, optional)" value={noticeDue} onChangeText={setNoticeDue} style={s.picker} editable={!sendingNotice}/>
+          {selectedStudent&&<Button title="Send to parents" disabled={sendingNotice||paying||ledgerLoading} onPress={()=>void sendNotice(true)}/>}
+          <Button title="Send to class parents" variant="outline" disabled={sendingNotice||paying} onPress={()=>void sendNotice(false)}/>
+          <Button title={showSent?"Hide sent history":"Sent history"} variant="outline" disabled={historyBusy} onPress={()=>showSent?setShowSent(false):void loadSent()}/>
+          {showSent&&<View>{sentHistory.length?sentHistory.map(n=><View key={n.id} style={{paddingVertical:8,borderTopWidth:1,borderTopColor:Colors.border}}><Text style={s.choiceTitle}>{n.snapshot.student.name} · {n.snapshot.student.className} {n.snapshot.student.section} · Rs {feeAmount(n.snapshot.amount)}</Text><Text style={s.choiceDetail}>To {n.recipient} · {n.snapshot.month} {n.snapshot.yearBS}</Text><Text style={s.choiceDetail}>{new Date(n.sentAt).toLocaleString('en-GB',{timeZone:'Asia/Kathmandu'})} · {n.sender}{n.snapshot.dueDate?' · Due '+n.snapshot.dueDate:''}</Text>{n.snapshot.items.map((i,k)=><Text key={k} style={s.choiceDetail}>{i.category}{i.paidMonth?' · '+i.paidMonth:''} · Rs {feeAmount(i.amount)}</Text>)}</View>):<Text style={s.choiceDetail}>No sent fee notices.</Text>}{sentNext&&<Button title="Load more" disabled={historyBusy} variant="outline" onPress={()=>void loadSent(sentNext)}/>}</View>}
+        </Card></View>}
         {/* Invoice loading */}
         {ledgerLoading && (
           <View style={s.center}>

@@ -12,6 +12,7 @@ import {
 import toast from "react-hot-toast";
 import { api } from "@/lib/api";
 import { useAuth } from "@/hooks/useAuth";
+import { usePendingPaymentProofs, PAYMENT_PROOFS_HREF } from "@/features/parentPortal/usePendingPaymentProofs";
 import { useSchoolSubscription } from "@/hooks/useSchoolSubscription";
 import { canRead, canWrite, featureForPath } from "@/features/subscriptions/subscriptionTypes";
 import { groupReceipts, type Payment } from "@/features/fees/receipts/accountantReceipts";
@@ -191,6 +192,7 @@ export default function AccountantDashboardPage() {
   const { user } = useAuth();
   const school = useSWR<{ name: string }>("/school");
   const { data: subscription } = useSchoolSubscription();
+  const pendingProofs=usePendingPaymentProofs(user?.role==="ACCOUNTANT"&&user.emailVerified===true&&canRead(subscription,"PARENT_PORTAL"));
   const showAdvanced = canRead(subscription, "ADVANCED_FEES");
   const canCollect = canWrite(subscription, "BASIC_FEES") && (user?.role === "ADMIN" && subscription?.plan === "BASIC" || user?.role === "ACCOUNTANT" && canWrite(subscription, "ACCOUNTANT"));
   const year = useSWR<{ id: string; yearBS: string } | null>("/academic-years/active");
@@ -239,6 +241,8 @@ export default function AccountantDashboardPage() {
           {canRead(subscription,"BASIC_FEES") && <Link href="/accountant/fees" className={canCollect?"btn-primary":"btn-outline"}>{canCollect?<Plus size={17}/>:<Banknote size={17}/>} {canCollect?"Collect fee":"Fee overview"}</Link>}
         </div>
       </header>
+      {!!pendingProofs.data?.pendingCount && <section role="status" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-300 bg-amber-50 p-4 text-amber-950 sm:p-5"><div className="flex items-start gap-3"><span className="rounded-lg bg-amber-100 p-2 text-amber-800"><AlertTriangle size={22}/></span><div><h2 className="text-lg font-bold">{pendingProofs.data.pendingCount} {pendingProofs.data.pendingCount===1?"payment awaiting verification":"payments awaiting verification"}</h2><p className="mt-1 text-sm">{money(Number(pendingProofs.data.pendingAmount))} submitted · Not yet included in collected fees.</p></div></div><Link href={PAYMENT_PROOFS_HREF} className="rounded-lg bg-amber-800 px-4 py-2 text-sm font-semibold text-white hover:bg-amber-900">Review payments <span aria-hidden>›</span></Link></section>}
+      {pendingProofs.error&&!pendingProofs.data&&<p className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900" role="alert">Payment verification status unavailable. <button className="underline" onClick={()=>void pendingProofs.mutate()}>Retry</button></p>}
       {error && <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800"><span>Some dashboard data could not be loaded.</span><button type="button" className="font-semibold underline" onClick={retry}>Retry</button></div>}
       {year.data === null && <p className="text-sm text-slate-600">Set an active academic year to see fee targets and outstanding balances.</p>}
       {(year.isLoading||collections.isLoading) && <p role="status" className="text-sm text-slate-600">Loading dashboard…</p>}

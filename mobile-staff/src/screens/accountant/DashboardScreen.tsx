@@ -2,11 +2,11 @@ import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
   View, Text, ScrollView, StyleSheet, RefreshControl,
   TouchableOpacity, Modal, FlatList, TextInput,
-  ActivityIndicator,
+  ActivityIndicator, Linking, Alert,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect } from '@react-navigation/native';
-import { api, getErrorMessage } from '../../api/client';
+import { api, getErrorMessage, API_BASE } from '../../api/client';
 import { useAuth } from '../../hooks/useAuth';
 import { useSubscription } from '../../hooks/useSubscription';
 import { canCollectFees } from '../../utils/subscription';
@@ -489,6 +489,11 @@ export default function AccountantDashboard({ navigation }: any) {
   const canCollect = canCollectFees(sub.entitlement, sub.fresh, user?.role);
   const hasFeeRead = sub.canRead('BASIC_FEES');
   const hasReportRead = sub.canRead('ADVANCED_FEES');
+  const hasParentProofRead=isAccountant&&sub.canRead('PARENT_PORTAL');
+  const [pendingProofs,setPendingProofs]=useState<{pendingCount:number;pendingAmount:string}|null>(null);
+  const [pendingProofError,setPendingProofError]=useState(false);
+  const pendingEpoch=useRef(0);
+  const reviewUrl=API_BASE.replace(/\/+$/,'')==='https://api.school.zentaralabs.com'?'https://school.zentaralabs.com/accountant/parents#payment-proofs':null;
   const [activeYear, setActiveYear] = useState<AcademicYear | null>(null);
   const [cashbook, setCashbook] = useState<CashbookData | null>(null);
   const [monthProgress, setMonthProgress] = useState<MonthProgress | null>(null);
@@ -581,6 +586,16 @@ export default function AccountantDashboard({ navigation }: any) {
     }
   }, [isAccountant]);
 
+  const loadPendingProofs=useCallback(async()=>{
+    const epoch=++pendingEpoch.current;
+    if(!hasParentProofRead){setPendingProofs(null);setPendingProofError(false);return;}
+    try{
+      const data=await api.get<{pendingCount:number;pendingAmount:string}>('/parent-portal/management/payment-proof-summary');
+      if(epoch===pendingEpoch.current){setPendingProofs(data);setPendingProofError(false);}
+    }catch{if(epoch===pendingEpoch.current){setPendingProofs(null);setPendingProofError(true);}}
+  },[hasParentProofRead,user?.id]);
+  useFocusEffect(useCallback(()=>{void loadPendingProofs();return()=>{pendingEpoch.current++;}},[loadPendingProofs]));
+
   // Reload data every time this tab gets focus (e.g. after collecting a fee)
   useFocusEffect(
     useCallback(() => { load(true); }, [load])
@@ -593,7 +608,7 @@ export default function AccountantDashboard({ navigation }: any) {
   }, [navigation]);
 
   if (loading) return <LoadingScreen />;
-  if (loadIssue === 'all' && !activeYear) return <ErrorState message={loadMessage ?? undefined} onRetry={() => load()} />;
+  if (loadIssue === 'all' && !activeYear && !pendingProofs?.pendingCount) return <ErrorState message={loadMessage ?? undefined} onRetry={() => load()} />;
 
   return (
     <>
@@ -603,7 +618,7 @@ export default function AccountantDashboard({ navigation }: any) {
         refreshControl={
           <RefreshControl
             refreshing={refreshing}
-            onRefresh={() => { setRefreshing(true); load(true); }}
+            onRefresh={() => { setRefreshing(true); load(true); void loadPendingProofs(); }}
           />
         }
       >
@@ -625,6 +640,12 @@ export default function AccountantDashboard({ navigation }: any) {
               <ErrorState message={`${loadIssue === 'all' ? "Couldn't load the dashboard" : "Some figures couldn't be loaded"}${loadMessage ? ` — ${loadMessage}` : ''}`} onRetry={() => load(true)} />
             )}
 
+            {hasParentProofRead&&!!pendingProofs?.pendingCount&&<View accessibilityRole="alert" style={{backgroundColor:'#fffbeb',borderColor:'#fcd34d',borderWidth:1,borderRadius:12,padding:16,gap:8}}>
+              <View style={{flexDirection:'row',alignItems:'center',gap:8}}><Ionicons name="alert-circle-outline" color="#92400e" size={22}/><Text style={{fontSize:FontSize.lg,fontWeight:'700',color:'#78350f',flex:1}}>{pendingProofs.pendingCount} {pendingProofs.pendingCount===1?'payment awaiting verification':'payments awaiting verification'}</Text></View>
+              <Text style={{fontSize:FontSize.sm,color:'#92400e'}}>Rs {Number(pendingProofs.pendingAmount).toLocaleString('en-NP',{maximumFractionDigits:2})} submitted · Not yet collected</Text>
+              {reviewUrl?<TouchableOpacity accessibilityRole="button" onPress={()=>void Linking.openURL(reviewUrl).catch(()=>Alert.alert('Review payment proofs','Open the school web portal and choose Parent Portal → Payment proofs.'))} style={{backgroundColor:'#92400e',borderRadius:8,padding:10,alignItems:'center'}}><Text style={{fontWeight:'600',color:'#fff'}}>Review payments on web</Text></TouchableOpacity>:<Text style={{fontSize:FontSize.sm,color:'#78350f'}}>Review in Parent Portal → Payment proofs on the web.</Text>}
+            </View>}
+            {hasParentProofRead&&pendingProofError&&<TouchableOpacity accessibilityRole="button" onPress={()=>void loadPendingProofs()}><Text style={{color:'#92400e',fontSize:FontSize.sm}}>Payment verification status unavailable. Tap to retry.</Text></TouchableOpacity>}
             <View style={compact.cashCard}>
               <View style={compact.cashTop}>
                 <View style={{ flex: 1 }}>

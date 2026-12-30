@@ -8,6 +8,7 @@ export const createAcademicYearSchema = z.object({
 });
 
 export const updateAcademicYearSchema = createAcademicYearSchema.partial();
+export const deleteAcademicYearSchema = z.object({ confirm: z.string().trim().min(1).max(200) }).strict();
 
 export type CreateAcademicYear = z.infer<typeof createAcademicYearSchema>;
 export type UpdateAcademicYear = z.infer<typeof updateAcademicYearSchema>;

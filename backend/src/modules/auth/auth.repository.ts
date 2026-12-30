@@ -126,13 +126,6 @@ export async function revokeSessionVersion(userId: string, sessionVersion: numbe
   });
 }
 
-export function clearAfterAdminPasswordReset(userId: string, email: string) {
-  return prisma.$transaction([
-    prisma.loginAttempt.deleteMany({ where: { email: { equals: email, mode: "insensitive" } } }),
-    prisma.refreshToken.deleteMany({ where: { userId } }),
-  ]);
-}
-
 export function deleteExpiredRevocations(now: Date) {
   return prisma.tokenBlocklist.deleteMany({ where: { expiresAt: { lt: now } } });
 }

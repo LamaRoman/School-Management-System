@@ -10,7 +10,6 @@ const standardFeatures = [...basicFeatures, 'EXAM_SEATING', 'CERTIFICATES', 'ACC
 const basic: Entitlement = { plan: 'BASIC', status: 'ACTIVE', readOnly: false, features: basicFeatures, readableFeatures: basicFeatures };
 const standard: Entitlement = { ...basic, plan: 'STANDARD', features: standardFeatures, readableFeatures: standardFeatures };
 const pro: Entitlement = { ...basic, plan: 'PRO', features: [...FEATURES], readableFeatures: [...FEATURES] };
-const legacy: Entitlement = { ...pro, plan: 'LEGACY', status: 'LEGACY' };
 
 test('Basic includes observation grading and core teachers can write, but not premium modules', () => {
   assert(canReadWorkspace(basic, 'TEACHER'));
@@ -21,15 +20,14 @@ test('Basic includes observation grading and core teachers can write, but not pr
   assert(!canReadWorkspace(basic, 'ACCOUNTANT'));
 });
 
-test('Standard and Pro unlock accountant workspace; Legacy stays fully usable', () => {
-  for (const plan of [standard, pro, legacy]) {
+test('Standard and Pro unlock accountant workspace', () => {
+  for (const plan of [standard, pro]) {
     assert(canReadWorkspace(plan, 'ACCOUNTANT'));
     assert(canCollectFees(plan, true, 'ACCOUNTANT'));
     assert(!canCollectFees(plan, true, 'ADMIN')); // preserve fee overview-only admin role
   }
   assert(!canReadFeature(standard, 'WEBSITE'));
   assert(canReadFeature(pro, 'WEBSITE'));
-  assert(canWriteFeature(legacy, true, 'OBSERVATIONS'));
 });
 
 test('Basic administrator may collect fees but teacher and downgraded accountant cannot', () => {
@@ -126,7 +124,6 @@ test("Mobile admin dashboard does not show normal active subscription, alert onl
  assert.equal(subscriptionAlert({...base,status:"GRACE",periodEnd:iso(-1),graceEnd:iso(6)},now)?.kind,"grace");
  assert.equal(subscriptionAlert({...base,status:"EXPIRED",readOnly:true},now)?.tone,"red");
  assert.equal(subscriptionAlert({...base,status:"UNASSIGNED",readOnly:true},now)?.tone,"red");
- assert.equal(subscriptionAlert(legacy,now),null);
 });
 
 test("mobile comparison lists only additional tier features and the web-only Excel backup", async () => {

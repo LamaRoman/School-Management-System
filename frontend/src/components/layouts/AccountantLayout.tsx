@@ -7,6 +7,7 @@ import { useAuth } from "@/hooks/useAuth";
 import { useSchoolSubscription } from "@/hooks/useSchoolSubscription";
 import { canRead, canWrite, featureForPath } from "@/features/subscriptions/subscriptionTypes";
 import { SchoolSubscriptionBanner, SubscriptionFeatureGate, SubscriptionLoadState } from "@/features/subscriptions/SchoolSubscriptionBanner";
+import { usePendingPaymentProofs } from "@/features/parentPortal/usePendingPaymentProofs";
 import StaffActivationPrompt from "@/features/auth/StaffActivationPrompt";
 import {
   UserPlus,
@@ -41,6 +42,7 @@ export default function AccountantLayout({ children }: { children: React.ReactNo
   const router = useRouter();
   const pathname = usePathname();
   const { data: subscription, error: subscriptionError, mutate: reloadSubscription } = useSchoolSubscription(!!user && allowedRoles.includes(user.role));
+  const pendingProofs=usePendingPaymentProofs(user?.role==="ACCOUNTANT"&&user.emailVerified===true&&canRead(subscription,"PARENT_PORTAL"));
   const roleAccess = user?.role === "ADMIN" || canRead(subscription, "ACCOUNTANT");
   const visibleTabs = roleAccess ? tabs.filter(tab => (user?.role === "ACCOUNTANT" || !["/accountant/parents", "/accountant/excel-backup"].includes(tab.href)) && canRead(subscription, featureForPath(tab.href))) : [];
 
@@ -57,9 +59,9 @@ export default function AccountantLayout({ children }: { children: React.ReactNo
 
   return (
     <>
-      <WorkspaceShell roleLabel="Accountant Panel" navItems={visibleTabs.map(tab => isAdmin && tab.href === "/accountant/fees" ? { ...tab, label: subscription?.plan === "BASIC" ? "Fee Collection" : "Fee Overview" } : tab)} userLabel={user?.email} onChangePassword={() => setShowChangePassword(true)} onLogout={logout} returnHref={isAdmin ? "/admin" : undefined}>
+      <WorkspaceShell roleLabel="Accountant Panel" navItems={visibleTabs.map(tab => isAdmin && tab.href === "/accountant/fees" ? { ...tab, label: subscription?.plan === "BASIC" ? "Fee Collection" : "Fee Overview" } : tab.href==="/accountant/parents" ? {...tab,badge:pendingProofs.data?.pendingCount} : tab)} userLabel={user?.email} onChangePassword={() => setShowChangePassword(true)} onLogout={logout} returnHref={isAdmin ? "/admin" : undefined}>
         {authorized ? subscription ? <>
-          {!isAdmin && subscription.status !== "LEGACY" && <div className="px-4 pt-3 sm:px-6 print:hidden empty:hidden"><SchoolSubscriptionBanner subscription={subscription}/></div>}
+          {!isAdmin && <div className="px-4 pt-3 sm:px-6 print:hidden empty:hidden"><SchoolSubscriptionBanner subscription={subscription}/></div>}
           {!roleAccess ? <SubscriptionFeatureGate subscription={subscription} feature="ACCOUNTANT">{null}</SubscriptionFeatureGate> : <>
             {user?.role === "ACCOUNTANT" && !canWrite(subscription, "ACCOUNTANT") && !subscription.readOnly && <p className="mx-4 mb-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900 print:hidden">This workspace is read-only. Contact your school administrator.</p>}
             <SubscriptionFeatureGate subscription={subscription} feature={featureForPath(pathname)}>{children}</SubscriptionFeatureGate>

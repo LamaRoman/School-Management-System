@@ -1,5 +1,7 @@
 "use client";
 import { useState } from "react";
+import Link from "next/link";
+import DataState from "@/components/ui/DataState";
 import { api, getErrorMessage } from "@/lib/api";
 import toast from "react-hot-toast";
 import { Plus, Trash2, Users, Layers, X } from "lucide-react";
@@ -10,7 +12,7 @@ export default function GradesPage() {
   const confirm = useConfirm();
   // This page is the writer of the grade/section tree every other page reads,
   // so it edits the shared cache rather than a local copy of it.
-  const { activeYear, grades, loading, mutate: fetchData } = useGrades();
+  const { activeYear, grades, loading, error, retry, mutate: fetchData } = useGrades();
   const [showGradeForm, setShowGradeForm] = useState(false);
   const [gradeForm, setGradeForm] = useState<{ name: string; displayOrder: number }>({ name: "", displayOrder: 0 });
   const [addingSectionFor, setAddingSectionFor] = useState<string | null>(null);
@@ -18,7 +20,7 @@ export default function GradesPage() {
 
   const addGrade = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!activeYear) return toast.error("Create an academic year first");
+    if (!activeYear) return toast.error("Activate an academic year in Academic Years first");
     try {
       await api.post("/grades", { ...gradeForm, academicYearId: activeYear.id });
       toast.success("Grade added");
@@ -50,7 +52,7 @@ export default function GradesPage() {
   };
 
   const seedAllGrades = async () => {
-    if (!activeYear) return toast.error("Create an academic year first");
+    if (!activeYear) return toast.error("Activate an academic year in Academic Years first");
     const gradeNames = ["Nursery", "LKG", "UKG", "I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X"];
     try {
       for (let i = 0; i < gradeNames.length; i++) {
@@ -64,7 +66,8 @@ export default function GradesPage() {
   const totalSections = grades.reduce((s, g) => s + g.sections.length, 0);
   const totalStudents = grades.reduce((s, g) => s + g.sections.reduce((s2, sec) => s2 + (sec._count?.students ?? 0), 0), 0);
 
-  if (loading) return <div className="card p-8 text-center text-gray-400">Loading...</div>;
+  if (loading) return <div className="card"><DataState kind="loading" title="Loading grades and academic year…"/></div>;
+  if (error) return <div className="card"><DataState kind="error" title="Could not load grades or the active year" retry={retry}/></div>;
 
   return (
     <div>
@@ -80,7 +83,7 @@ export default function GradesPage() {
           {grades.length === 0 && activeYear && (
             <button onClick={seedAllGrades} className="btn-outline text-xs">Quick: Add Nursery–X</button>
           )}
-          <button onClick={() => { setShowGradeForm(!showGradeForm); setGradeForm({ name: "", displayOrder: grades.length }); }} className="btn-primary">
+          <button disabled={!activeYear} onClick={() => { setShowGradeForm(!showGradeForm); setGradeForm({ name: "", displayOrder: grades.length }); }} className="btn-primary">
             <Plus size={16} /> Add Grade
           </button>
         </div>
@@ -105,7 +108,7 @@ export default function GradesPage() {
       )}
 
       {/* Add Grade Form */}
-      {showGradeForm && (
+      {showGradeForm && activeYear && (
         <div className="card p-5 mb-6">
           <h3 className="text-sm font-semibold text-primary mb-3">New Grade</h3>
           <form onSubmit={addGrade} className="flex flex-wrap gap-4 items-end">
@@ -131,8 +134,8 @@ export default function GradesPage() {
           <div className="w-16 h-16 rounded-full bg-primary/5 flex items-center justify-center mx-auto mb-4">
             <Layers size={28} className="text-primary/40" />
           </div>
-          <p className="text-gray-500 text-sm mb-1">No grades yet</p>
-          <p className="text-gray-400 text-xs">Add grades above or use the quick seed to create Nursery through X.</p>
+          <p className="text-gray-500 text-sm mb-1">{activeYear ? "No grades yet" : "No active academic year"}</p>
+          {activeYear ? <p className="text-gray-400 text-xs">Add grades above or use the quick seed to create Nursery through X.</p> : <Link href="/admin/academic-years" className="text-sm font-semibold text-teal-700 hover:underline">Go to Academic Years to create or activate one</Link>}
         </div>
       )}
 

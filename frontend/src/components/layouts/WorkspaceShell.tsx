@@ -6,7 +6,7 @@ import { usePathname } from "next/navigation";
 import { ArrowLeft, KeyRound, LogOut, Menu, X, type LucideIcon } from "lucide-react";
 import styles from "./AdminWorkspace.module.css";
 
-export type WorkspaceNavItem = { href: string; label: string; icon: LucideIcon; children?: WorkspaceNavItem[] };
+export type WorkspaceNavItem = { href: string; label: string; icon: LucideIcon; badge?: number; children?: WorkspaceNavItem[] };
 
 export default function WorkspaceShell({
   roleLabel, navItems, userLabel, onChangePassword, onLogout, returnHref, padded = false,
@@ -46,7 +46,7 @@ export default function WorkspaceShell({
             const children = item.children ?? [];
             const childActive = children.some(child => pathname === child.href || pathname.startsWith(child.href + "/"));
             return <div key={item.href}>
-              <Link href={item.href} aria-current={active ? "page" : undefined} className={`flex items-center gap-2.5 rounded-lg px-3 py-2.5 text-[15px] font-medium transition-colors ${active||childActive ? "bg-[#e4f2ee] text-teal-800 font-semibold" : "text-slate-700 hover:bg-[#e4f2ee] hover:text-teal-800"}`}><item.icon size={18} className="shrink-0"/>{item.label}</Link>
+              <Link href={item.href} aria-current={active ? "page" : undefined} className={`flex items-center gap-2.5 rounded-lg px-3 py-2.5 text-[15px] font-medium transition-colors ${active||childActive ? "bg-[#e4f2ee] text-teal-800 font-semibold" : "text-slate-700 hover:bg-[#e4f2ee] hover:text-teal-800"}`}><item.icon size={18} className="shrink-0"/>{item.label}{!!item.badge&&<span aria-label={item.badge+" pending payments"} className="ml-auto rounded-full bg-amber-100 px-2 py-0.5 text-xs font-bold text-amber-900">{item.badge>99?"99+":item.badge}</span>}</Link>
               {(active||childActive)&&children.length>0&&<ul aria-label={`${item.label} pages`} className="ml-5 mt-1 space-y-1 border-l border-teal-100 pl-2">{children.map(child=>{const selected=pathname===child.href||pathname.startsWith(child.href+"/");return <li key={child.href}><Link href={child.href} aria-current={selected?"page":undefined} className={`flex items-center gap-2 rounded-lg px-3 py-2.5 text-sm ${selected?"bg-[#e4f2ee] font-semibold text-teal-800":"text-slate-600 hover:bg-[#e4f2ee] hover:text-teal-800"}`}><child.icon size={16}/>{child.label}</Link></li>})}</ul>}
             </div>;
           })}

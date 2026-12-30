@@ -59,7 +59,7 @@ export default function AdminTeachersPage() {
   const [showForm, setShowForm] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [showInactive, setShowInactive] = useState(false);
-  const [resetPasswordId, setResetPasswordId] = useState<string | null>(null);
+  const [createLoginId, setCreateLoginId] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
   const [form, setForm] = useState({
     name: "", nameNp: "", phone: "", email: "",
@@ -146,7 +146,7 @@ export default function AdminTeachersPage() {
     } catch (e) { toast.error(getErrorMessage(e)); }
   };
 
-  const resetTarget = teachers.find(teacher => teacher.id === resetPasswordId);
+  const createLoginTarget = teachers.find(teacher => teacher.id === createLoginId);
 
   if (loading) return <div className="card p-8 text-center text-gray-400">Loading...</div>;
 
@@ -200,11 +200,11 @@ export default function AdminTeachersPage() {
         </div>
       )}
 
-      {resetTarget && !resetTarget.user?.staffPasswordSetupPending && (
+      {createLoginTarget && !createLoginTarget.user && (
         <TeacherAccountForm
-          key={resetTarget.id}
-          teacher={resetTarget}
-          onClose={() => setResetPasswordId(null)}
+          key={createLoginTarget.id}
+          teacher={createLoginTarget}
+          onClose={() => setCreateLoginId(null)}
           onSaved={() => void fetchTeachers()}
         />
       )}
@@ -267,11 +267,11 @@ export default function AdminTeachersPage() {
                   <button onClick={() => handleStartEdit(t)} className="p-1.5 hover:bg-surface rounded text-gray-400 hover:text-primary" aria-label="Edit"><Edit2 size={16} /></button>
                   {t.user?.staffPasswordSetupPending ? (
                     t.isActive && t.user.isActive && <ResendStaffSetupButton path={`/teachers/${t.id}/setup-email`} onRefresh={() => void fetchTeachers()} />
-                  ) : (
-                    <button type="button" onClick={() => setResetPasswordId(t.id)} className="p-1.5 hover:bg-amber-50 rounded text-gray-400 hover:text-amber-600" aria-label={t.user ? "Reset password" : "Create login account"}>
+                  ) : !t.user ? (
+                    <button type="button" onClick={() => setCreateLoginId(t.id)} className="p-1.5 hover:bg-amber-50 rounded text-gray-400 hover:text-amber-600" aria-label="Create login account">
                       <KeyRound size={16} aria-hidden="true" />
                     </button>
-                  )}
+                  ) : null}
                   {t.isActive ? (
                     <button onClick={() => handleDeactivate(t.id, t.name)} className="p-1.5 hover:bg-red-50 rounded text-gray-400 hover:text-red-600" aria-label="Deactivate"><UserX size={16} /></button>
                   ) : (
@@ -361,11 +361,11 @@ export default function AdminTeachersPage() {
                       </button>
                       {t.user?.staffPasswordSetupPending ? (
                         t.isActive && t.user.isActive && <ResendStaffSetupButton path={`/teachers/${t.id}/setup-email`} onRefresh={() => void fetchTeachers()} />
-                      ) : (
-                        <button type="button" onClick={() => setResetPasswordId(t.id)} className="p-1.5 hover:bg-amber-50 rounded text-gray-400 hover:text-amber-600" aria-label={t.user ? "Reset password" : "Create login account"}>
-                          <KeyRound size={16} aria-hidden="true" />
+                      ) : !t.user ? (
+                    <button type="button" onClick={() => setCreateLoginId(t.id)} className="p-1.5 hover:bg-amber-50 rounded text-gray-400 hover:text-amber-600" aria-label="Create login account">
+                      <KeyRound size={16} aria-hidden="true" />
                         </button>
-                      )}
+                  ) : null}
                       {t.isActive ? (
                         <button onClick={() => handleDeactivate(t.id, t.name)} className="p-1.5 hover:bg-red-50 rounded text-gray-400 hover:text-red-600" title="Deactivate">
                           <UserX size={14} />

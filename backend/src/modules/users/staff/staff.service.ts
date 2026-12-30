@@ -1,7 +1,5 @@
-import bcrypt from "bcryptjs";
 import { ConflictError } from "../../../errors/ConflictError";
 import { NotFoundError } from "../../../errors/NotFoundError";
-import { afterAdminPasswordReset } from "../../auth/passwordReset";
 import { prepareStaffPassword, resendStaffSetup, sendInitialStaffEmail } from "../../auth/staffEmailActions";
 import * as staff from "./staff.repository";
 import type { CreateStaff } from "./staff.validation";
@@ -29,14 +27,6 @@ async function requireStaff(schoolId: string, id: string) {
 export async function toggle(schoolId: string, id: string) {
   const user = await requireStaff(schoolId, id);
   return staff.setActive(schoolId, id, !user.isActive);
-}
-
-export async function resetPassword(schoolId: string, id: string, password: string) {
-  const user = await requireStaff(schoolId, id);
-  if (user.staffPasswordSetupPending) throw new ConflictError("Resend the setup email so this staff member can choose a password.");
-  const passwordHash = await bcrypt.hash(password, 10);
-  await staff.updatePassword(schoolId, id, passwordHash);
-  await afterAdminPasswordReset(user.id, user.email);
 }
 
 export async function resendSetupEmail(schoolId: string, id: string) {

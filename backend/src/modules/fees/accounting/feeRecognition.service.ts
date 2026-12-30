@@ -16,11 +16,12 @@ export interface FeeRecognitionPeriod {
   month: string;
 }
 
+export type RecognitionOptions = { today?: string; notBefore?: string; postingDate?: string; receiptNumber?: string; automatic?: boolean };
 const zero = new Prisma.Decimal(0);
 const digest = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 const recognitionKey = (fingerprint: string) => `fee-recognition:${fingerprint}`;
 
-export async function previewFeeRecognition(tx: Prisma.TransactionClient, period: FeeRecognitionPeriod) {
+export async function previewFeeRecognition(tx: Prisma.TransactionClient, period: FeeRecognitionPeriod, options: RecognitionOptions = {}) {
   const { schoolId, academicYearId, month } = period;
   const year = await repository.findYear(tx, schoolId, academicYearId);
   if (!year) throw new NotFoundError("Academic year not found");
@@ -30,7 +31,7 @@ export async function previewFeeRecognition(tx: Prisma.TransactionClient, period
     : `${year.yearBS}/${String(monthNumber + 1).padStart(2, "0")}/01`;
   assertPostingDate(firstOfNext);
   const periodEnd = addDaysBS(firstOfNext, -1);
-  const today = todayInNepalBS();
+  const today = options.today ?? todayInNepalBS();
   const closed = periodEnd < today;
   const payments = await repository.listRecognitionPayments(tx, academicYearId, month);
   const clearing = await repository.findClearingLedger(tx, schoolId);
@@ -38,6 +39,7 @@ export async function previewFeeRecognition(tx: Prisma.TransactionClient, period
   const receiptNumbers = [...new Set(pending.flatMap(payment => payment.receiptNumber ? [payment.receiptNumber] : []))];
   const receipts = clearing && receiptNumbers.length ? await repository.findReceiptDates(tx, schoolId, receiptNumbers, clearing.id) : [];
   const dates = new Map(receipts.map(receipt => [receipt.feeReceiptNumber, receipt.postingDate]));
+  const postingDates = new Set<string>();
   const categories = new Map<string, { feeCategoryId: string; name: string; amount: Prisma.Decimal }>();
   const selected: { id: string; receiptNumber: string; amount: string; feeCategoryId: string }[] = [];
   let postingDate = periodEnd;
@@ -45,6 +47,7 @@ export async function previewFeeRecognition(tx: Prisma.TransactionClient, period
   let futureReceiptTotal = zero;
   let total = zero;
   for (const payment of pending) {
+    if(options.receiptNumber && payment.receiptNumber !== options.receiptNumber) continue;
     const amount = new Prisma.Decimal(payment.amount).toDecimalPlaces(2);
     const receiptDate = dates.get(payment.receiptNumber);
     if (!receiptDate) {
@@ -55,7 +58,12 @@ export async function previewFeeRecognition(tx: Prisma.TransactionClient, period
       futureReceiptTotal = futureReceiptTotal.plus(amount);
       continue;
     }
-    if (receiptDate > postingDate) postingDate = receiptDate;
+    // A late receipt is recognized no earlier than its recording date.
+    const eligibleDate = receiptDate > periodEnd ? receiptDate : periodEnd;
+    if(options.notBefore && eligibleDate < options.notBefore) continue;
+    if(options.postingDate && eligibleDate !== options.postingDate) continue;
+    postingDates.add(eligibleDate);
+    if (eligibleDate > postingDate) postingDate = eligibleDate;
     const category = categories.get(payment.feeCategoryId) ?? {
       feeCategoryId: payment.feeCategoryId, name: payment.feeCategory.name, amount: zero,
     };
@@ -94,7 +102,7 @@ export async function previewFeeRecognition(tx: Prisma.TransactionClient, period
     vouchers: [...vouchers.values()].sort((a, b) => b.number - a.number)
       .map(voucher => ({ ...voucher, receipts: [...voucher.receipts] })),
   };
-  return { data, selected, clearingId: clearing?.id };
+  return { data, selected, clearingId: clearing?.id, postingDates: [...postingDates].sort() };
 }
 
 async function incomeLedger(tx: Prisma.TransactionClient, schoolId: string, feeCategoryId: string, name: string) {
@@ -111,14 +119,14 @@ async function incomeLedger(tx: Prisma.TransactionClient, schoolId: string, feeC
 
 /** Caller holds the school's books lock so receipts, corrections and recognition post in order. */
 export async function recognizeFeeMonth(
-  tx: Prisma.TransactionClient, period: FeeRecognitionPeriod, fingerprint: string, createdById: string,
+  tx: Prisma.TransactionClient, period: FeeRecognitionPeriod, fingerprint: string, createdById: string, options: RecognitionOptions = {},
 ) {
   const { schoolId } = period;
   const requestKey = recognitionKey(fingerprint);
   const prior = await repository.findRecognitionRequest(tx, schoolId, requestKey);
   if (prior) return { journal: prior, created: false };
 
-  const { data, selected, clearingId } = await previewFeeRecognition(tx, period);
+  const { data, selected, clearingId } = await previewFeeRecognition(tx, period, options);
   if (!data.closed) throw new ConflictError("Recognize fees after the selected month ends.");
   if (data.fingerprint !== fingerprint) throw new ConflictError("The fee receipts changed. Refresh the preview before posting.");
   if (!selected.length || !clearingId) throw new ConflictError("There are no linked receipts ready to recognize for this month.");
@@ -129,15 +137,20 @@ export async function recognizeFeeMonth(
   if ((balance._sum.credit ?? zero).minus(balance._sum.debit ?? zero).lessThan(total)) {
     throw new ConflictError("The clearing balance does not cover this batch. Review existing clearing entries before posting.");
   }
+  if(options.automatic) {
+    const minimum=await repository.minimumLaterClearingBalance(tx,schoolId,clearingId,data.postingDate);
+    if(minimum!==null && minimum.lessThan(total)) throw new ConflictError("Automatic recognition would overdraw the clearing account on a later date. Review its entries.");
+  }
   const lines = [{ ledgerId: clearingId, debit: total, credit: zero }];
   for (const category of data.categories) {
     const ledgerId = await incomeLedger(tx, schoolId, category.feeCategoryId, category.name);
     lines.push({ ledgerId, debit: zero, credit: new Prisma.Decimal(category.amount) });
   }
   const journal = await createJournal(tx, {
-    schoolId, kind: "JOURNAL", postingDate: data.postingDate, narration: `Recognize school fees · ${data.month} ${data.year}`,
+    schoolId, kind: "JOURNAL", postingDate: data.postingDate, narration: `${options.automatic ? "Automatically recognize school fees" : "Recognize school fees"} · ${data.month} ${data.year}`,
     createdById, requestKey, requestHash: fingerprint, lines,
   });
   await repository.linkRecognizedPayments(tx, selected.map(payment => payment.id), journal.id);
+  if(options.automatic) await tx.auditLog.create({data:{userId:createdById,action:"FEE_INCOME_AUTO_RECOGNIZED",entity:"AccountingJournal",entityId:journal.id,detail:{systemGenerated:true,academicYearId:period.academicYearId,month:period.month,postingDate:data.postingDate,amount:data.total,linkedPayments:selected.length}}});
   return { journal, created: true };
 }

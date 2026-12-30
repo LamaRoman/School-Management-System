@@ -69,7 +69,7 @@ it("lets new teachers and accountants set their passwords and verify email with 
   await verify(firstLink).expect(400);
   await reset(firstLink).expect(400);
   await request(app).post(`/teachers/${teacher.id}/reset-password`).set("Authorization", auth)
-    .send({ newPassword }).expect(409);
+    .send({ newPassword }).expect(404);
   const resendTeacher = (authorization: string) => request(app).post(`/teachers/${teacher.id}/setup-email`)
     .set("Authorization", authorization).send({});
   await resendTeacher(otherAuth).expect(404);

@@ -27,6 +27,6 @@ export function update(schoolId: string, id: string, input: UpdateAcademicYear) 
   });
 }
 
-export async function remove(schoolId: string, id: string) {
-  await years.remove(schoolId, id);
+export async function remove(schoolId: string, id: string, confirmation: string) {
+  await years.remove(schoolId, id, confirmation);
 }

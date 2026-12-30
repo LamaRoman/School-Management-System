@@ -6,7 +6,7 @@ import { uploadSchoolLogo } from "./schoolLogo.middleware";
 import * as controller from "./superAdmin.controller";
 import * as subscription from "../subscriptions/subscription.controller";
 import { history as subscriptionReminderHistory } from "../subscriptions/subscriptionReminders.history";
-import { addAdminSchema, createSchoolSchema, deleteSchoolSchema, resetAdminPasswordSchema, updateSchoolAccessSchema, updateSchoolSchema } from "./superAdmin.validation";
+import { addAdminSchema, createSchoolSchema, deleteSchoolSchema, cancelSchoolDeletionSchema, deleteSchoolNowSchema, resetAdminPasswordSchema, updateSchoolAccessSchema, updateSchoolSchema } from "./superAdmin.validation";
 
 const router = Router();
 router.use(authenticate, authorize("SUPER_ADMIN"));
@@ -24,6 +24,8 @@ router.patch("/schools/:id/access", validateBody(updateSchoolAccessSchema), cont
 router.post("/schools/:id/logo", uploadSchoolLogo, controller.uploadLogo);
 router.delete("/schools/:id/logo", controller.removeLogo);
 router.delete("/schools/:id", validateBody(deleteSchoolSchema), controller.deleteSchool);
+router.post("/schools/:id/deletion/cancel", validateBody(cancelSchoolDeletionSchema), controller.cancelDeletion);
+router.delete("/schools/:id/deletion/now", validateBody(deleteSchoolNowSchema), controller.deleteImmediately);
 router.get("/schools/:id/admins", controller.listAdmins);
 router.post("/schools/:id/admins", validateBody(addAdminSchema), controller.addAdmin);
 router.put("/schools/:id/admins/:userId/reset-password", passwordLimiter, validateBody(resetAdminPasswordSchema), controller.resetAdminPassword);

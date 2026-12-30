@@ -18,17 +18,10 @@ export const updateTeacherSchema = z.object({
   isActive: z.boolean().optional(),
 });
 
-export const resetTeacherPasswordSchema = z.object({
-  newPassword: z.string().min(6).max(72),
-  // Used only when provisioning a missing login.
-  email: emailField().optional(),
-});
-
 export const permanentDeleteTeacherSchema = z.object({ confirm: z.unknown() }).catch({});
 export const teacherSetupEmailSchema = z.object({ email: emailField().optional() });
 
 export type CreateTeacher = z.infer<typeof createTeacherSchema>;
 export type UpdateTeacher = z.infer<typeof updateTeacherSchema>;
-export type ResetTeacherPassword = z.infer<typeof resetTeacherPasswordSchema>;
 export type PermanentDeleteTeacher = z.infer<typeof permanentDeleteTeacherSchema>;
 export type TeacherSetupEmail = z.infer<typeof teacherSetupEmailSchema>;

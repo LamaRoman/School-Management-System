@@ -107,7 +107,7 @@ export function StructureTab({ activeYear, categories, grades, examTypes, readOn
         </div>
       )}
       {selectedGrade && entries.length === 0 && <div className="card p-6 mb-4 text-center text-gray-400 text-sm">No entries. Add below.</div>}
-      {selectedGrade && !readOnly && (<div className="flex gap-2"><button onClick={handleAddRow} className="btn-ghost text-xs"><Plus size={14} /> Add Per-Exam Row</button><button onClick={handleSave} disabled={saving || !structure} className="btn-primary text-sm"><Save size={16} /> {saving ? "Saving..." : "Save"}</button><button onClick={handleCopyToAll} disabled={saving || !structure || validEntries.length === 0} className="btn-outline text-xs">Copy to All</button></div>)}
+      {selectedGrade && !readOnly && (<div className="flex gap-2"><button onClick={handleAddRow} className="btn-ghost text-xs"><Plus size={14} /> Add</button><button onClick={handleSave} disabled={saving || !structure} className="btn-primary text-sm"><Save size={16} /> {saving ? "Saving..." : "Save"}</button><button onClick={handleCopyToAll} disabled={saving || !structure || validEntries.length === 0} className="btn-outline text-xs">Copy to All</button></div>)}
       {!selectedGrade && <div className="card p-8 text-center text-gray-400">Select a grade.</div>}
     </div>
   );

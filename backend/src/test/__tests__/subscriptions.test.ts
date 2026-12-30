@@ -1,12 +1,13 @@
 import request from 'supertest';
 import { app, fixturePrisma as db, cleanDatabase, disconnectDatabase, createTestSchool, createTestUser, loginAs, authHeader } from '../helpers';
-import { getEntitlements, checkSubscriptionAccess, DAY_MS } from '../../modules/subscriptions/subscription.policy';
+import { getEntitlements, checkSubscriptionAccess, DAY_MS, PLAN_FEATURES } from '../../modules/subscriptions/subscription.policy';
 import type { SchoolSubscription } from '@prisma/client';
 const d=(offset:number)=>new Date(Date.now()+offset*DAY_MS);
 const row=(overrides:Partial<SchoolSubscription>={}):SchoolSubscription=>({schoolId:'synthetic',legacyAccess:false,paidPlan:'BASIC',periodStart:d(-2),periodEnd:d(2),graceDays:7,trialPlan:null,trialStart:null,trialEnd:null,nextPlan:null,nextPeriodStart:null,nextPeriodEnd:null,galleryQuotaMb:null,galleryImageMaxMb:null,staffAttendanceAddon:false,staffAttendanceSeats:0,maxPlanEver:'BASIC',createdAt:d(-2),updatedAt:d(-2),...overrides});
 
 describe('subscription policy',()=>{
-  it('legacy preserves every module and default gallery quota',()=>{const x=getEntitlements(null);expect(x.status).toBe('LEGACY');expect(x.features).toContain('WEBSITE');expect(x.galleryQuotaMb).toBe(500)});
+  it('missing plan is unassigned, read-only, and never grants paid features',()=>{const x=getEntitlements(null);expect(x.status).toBe('UNASSIGNED');expect(x.features).toEqual([]);expect(x.readableFeatures).toEqual(PLAN_FEATURES.BASIC);expect(checkSubscriptionAccess(x,'POST','/fees/categories','ADMIN')).not.toBeNull();expect(checkSubscriptionAccess(x,'GET','/inventory/catalog','ADMIN')).not.toBeNull();expect(x.galleryQuotaMb).toBe(500)});
+  it('retired database flag cannot grant full access or override a paid plan',()=>{const x=getEntitlements(row({legacyAccess:true}));expect(x.status).toBe('ACTIVE');expect(x.plan).toBe('BASIC');expect(x.features).not.toContain('WEBSITE');const unassigned=getEntitlements(row({legacyAccess:true,paidPlan:null,periodStart:null,periodEnd:null}));expect(unassigned.status).toBe('UNASSIGNED');expect(unassigned.readOnly).toBe(true)});
   it('basic has observations and fees but not dedicated accountant or full finance',()=>{const x=getEntitlements(row());expect(x.features).toEqual(['CORE','OBSERVATIONS','BASIC_FEES']);expect(checkSubscriptionAccess(x,'POST','/fees/payments/bulk','ADMIN')).toBeNull();expect(checkSubscriptionAccess(x,'POST','/accounting/journals','ACCOUNTANT')).not.toBeNull();expect(checkSubscriptionAccess(x,'POST','/ACCOUNTING/journals','ADMIN')).not.toBeNull();expect(checkSubscriptionAccess(x,'POST','/observations','TEACHER')).toBeNull()});
   it('trial exact boundary reverts to paid Basic, historical Pro can read but not write',()=>{const end=d(1),x=row({trialPlan:'PRO',trialStart:d(-1),trialEnd:end});expect(getEntitlements(x,new Date(end.getTime()-1)).plan).toBe('PRO');const after=getEntitlements(x,end);expect(after.plan).toBe('BASIC');expect(after.readableFeatures).toContain('ACCOUNTING');expect(checkSubscriptionAccess(after,'GET','/accounting/ledgers','ACCOUNTANT')).toBeNull();expect(checkSubscriptionAccess(after,'POST','/accounting/journals','ACCOUNTANT')).not.toBeNull()});
   it('Standard with 25 days remaining falls back after a 7-day Pro trial with 18 days paid remaining',()=>{const now=new Date('2027-01-01T00:00:00Z');const end=new Date(now.getTime()+25*DAY_MS);const trialEnd=new Date(now.getTime()+7*DAY_MS);const x=row({paidPlan:'STANDARD',periodStart:now,periodEnd:end,trialPlan:'PRO',trialStart:now,trialEnd});expect(getEntitlements(x,now).plan).toBe('PRO');const fallback=getEntitlements(x,trialEnd);expect(fallback.plan).toBe('STANDARD');expect(fallback.periodEnd?.getTime()).toBe(end.getTime());expect((fallback.periodEnd!.getTime()-trialEnd.getTime())/DAY_MS).toBe(18)});
@@ -29,10 +30,10 @@ describe('subscription policy',()=>{
 describe('subscription API and tenant boundaries',()=>{
  let sa:string,admin:string,otherAdmin:string,acc:string,teacher:string,schoolId:string,otherId:string;
  const update=(data:object)=>request(app).put(`/super-admin/schools/${schoolId}/subscription`).set('Authorization',sa).send({reason:'Synthetic QA',...data});
- beforeAll(async()=>{await cleanDatabase();const superAdmin=await createTestUser(null,'SUPER_ADMIN');sa=authHeader((await loginAs(superAdmin.email)).token);const school=await createTestSchool({code:'SUBQ'});schoolId=school.id;const other=await createTestSchool({code:'SUBX'});otherId=other.id;const u=await createTestUser(schoolId,'ADMIN');const o=await createTestUser(otherId,'ADMIN');const c=await createTestUser(schoolId,'ACCOUNTANT');admin=authHeader((await loginAs(u.email)).token);otherAdmin=authHeader((await loginAs(o.email)).token);acc=authHeader((await loginAs(c.email)).token);const t=await createTestUser(schoolId,'TEACHER');teacher=authHeader((await loginAs(t.email)).token);});
+ beforeAll(async()=>{await cleanDatabase();const superAdmin=await createTestUser(null,'SUPER_ADMIN');sa=authHeader((await loginAs(superAdmin.email)).token);const school=await createTestSchool({code:'SUBQ',withoutSubscription:true});schoolId=school.id;const other=await createTestSchool({code:'SUBX',withoutSubscription:true});otherId=other.id;const u=await createTestUser(schoolId,'ADMIN');const o=await createTestUser(otherId,'ADMIN');const c=await createTestUser(schoolId,'ACCOUNTANT');admin=authHeader((await loginAs(u.email)).token);otherAdmin=authHeader((await loginAs(o.email)).token);acc=authHeader((await loginAs(c.email)).token);const t=await createTestUser(schoolId,'TEACHER');teacher=authHeader((await loginAs(t.email)).token);});
  afterAll(async()=>{await cleanDatabase();await disconnectDatabase()});
- it('legacy school status and Super Admin only plan configuration',async()=>{
-  const x=await request(app).get('/school/subscription').set('Authorization',admin).expect(200);expect(x.body.data.status).toBe('LEGACY');
+ it('unassigned school status and Super Admin only plan configuration',async()=>{
+  const x=await request(app).get('/school/subscription').set('Authorization',admin).expect(200);expect(x.body.data.status).toBe('UNASSIGNED');
   await request(app).get('/super-admin/subscriptions/config').set('Authorization',admin).expect(403);const configs=await request(app).get('/super-admin/subscriptions/config').set('Authorization',sa).expect(200);expect(configs.body.data.find((x:any)=>x.plan==='PRO').galleryQuotaMb).toBe(500);
   await request(app).get(`/super-admin/schools/${otherId}/subscription`).set('Authorization',admin).expect(403);
  });
@@ -43,7 +44,10 @@ describe('subscription API and tenant boundaries',()=>{
   await request(app).post('/fees/categories').set('Authorization',acc).send({name:'Blocked Accountant'}).expect(403);
   await request(app).post('/accounting/ledgers/starter').set('Authorization',acc).send({}).expect(403);
   await request(app).post('/inventory/groups').set('Authorization',acc).send({name:'Blocked Stock'}).expect(403);
-  const foreign=await request(app).get('/school/subscription').set('Authorization',otherAdmin).expect(200);expect(foreign.body.data.status).toBe('LEGACY');
+  const foreign=await request(app).get('/school/subscription').set('Authorization',otherAdmin).expect(200);expect(foreign.body.data.status).toBe('UNASSIGNED');
+  const trial=await request(app).put(`/super-admin/schools/${otherId}/subscription`).set('Authorization',sa).send({action:'grant_trial',plan:'STANDARD',durationDays:3,reason:'Synthetic missing-row trial'}).expect(200);
+  expect(trial.body.data.entitlements.status).toBe('TRIAL');
+  expect(trial.body.data.entitlements.features).toEqual(PLAN_FEATURES.STANDARD);
  });
  it('grant trial, adjust duration, end trial and audit changes',async()=>{
   const r=await update({action:'grant_trial',plan:'PRO',durationDays:10}).expect(200);expect(r.body.data.entitlements.status).toBe('TRIAL');const end=new Date(r.body.data.subscription.trialEnd);

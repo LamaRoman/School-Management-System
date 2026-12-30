@@ -1,10 +1,10 @@
 export const PLANS = ["BASIC", "STANDARD", "PRO"] as const;
 export type PaidPlan = typeof PLANS[number];
 export type Feature = "CORE" | "OBSERVATIONS" | "BASIC_FEES" | "EXAM_SEATING" | "CERTIFICATES" | "ACCOUNTANT" | "ADVANCED_FEES" | "ANALYTICS" | "ACCOUNTING" | "INVENTORY" | "WEBSITE" | "PARENT_PORTAL";
-export type SubscriptionStatus = "LEGACY" | "ACTIVE" | "TRIAL" | "GRACE" | "EXPIRED" | "UNASSIGNED";
+export type SubscriptionStatus = "ACTIVE" | "TRIAL" | "GRACE" | "EXPIRED" | "UNASSIGNED";
 
 export interface Entitlements {
-  plan: PaidPlan | "LEGACY" | null;
+  plan: PaidPlan | null;
   status: SubscriptionStatus;
   readOnly: boolean;
   features: string[];
@@ -39,8 +39,8 @@ export interface PlanConfig {
   galleryQuotaMb: number;
 }
 
-export const PLAN_LABELS: Record<PaidPlan | "LEGACY", string> = { BASIC: "Basic", STANDARD: "Standard", PRO: "Pro", LEGACY: "Legacy access" };
-export const STATUS_LABELS: Record<SubscriptionStatus, string> = { LEGACY: "Existing access", ACTIVE: "Active", TRIAL: "Trial", GRACE: "Grace period", EXPIRED: "Expired", UNASSIGNED: "No plan assigned" };
+export const PLAN_LABELS: Record<PaidPlan, string> = { BASIC: "Basic", STANDARD: "Standard", PRO: "Pro" };
+export const STATUS_LABELS: Record<SubscriptionStatus, string> = { ACTIVE: "Active", TRIAL: "Trial", GRACE: "Grace period", EXPIRED: "Expired", UNASSIGNED: "No plan assigned" };
 
 export const FEATURES: { key: Feature; label: string; plan: PaidPlan }[] = [
   { key: "CORE", label: "School, admissions, staff, attendance, exams, results, promotion & calendar", plan: "BASIC" },
@@ -133,7 +133,7 @@ export function paidTermAnchor(sub: Entitlements, plan: PaidPlan, action: string
 export type SubscriptionAlert = { kind:"payment"|"trial"|"grace"|"expired"|"unassigned"; tone:"amber"|"red"; date?:string; plan?:PaidPlan|null };
 /** Admin dashboard notices only. Exact instants; an advance renewal is not overdue. */
 export function subscriptionAlert(sub: Entitlements | undefined, now = Date.now()): SubscriptionAlert | null {
-  if (!sub || sub.status === "LEGACY") return null;
+  if (!sub) return null;
   if (sub.status === "UNASSIGNED") return {kind:"unassigned",tone:"red"};
   if (sub.readOnly || sub.status === "EXPIRED") return {kind:"expired",tone:"red",date:sub.graceEnd??sub.periodEnd??sub.trialEnd??undefined,plan:sub.paidPlan??sub.trialPlan};
   const time = (s?:string|null) => s ? Date.parse(s) : NaN;

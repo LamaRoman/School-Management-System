@@ -106,6 +106,10 @@ export function findInvoiceSchool(schoolId: string) {
   return prisma.school.findFirst({ where: { id: schoolId } });
 }
 
+export function findNoticePrintHeader(schoolId: string) {
+  return prisma.school.findUnique({ where: { id: schoolId }, select: { name: true, nameNp: true, address: true, phone: true } });
+}
+
 export function listInvoiceStudents(sectionId: string) {
   return prisma.student.findMany({
     where: { sectionId, isActive: true, status: "ACTIVE" },

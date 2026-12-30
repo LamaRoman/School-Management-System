@@ -16,7 +16,7 @@ type Event = { id: string; action: string; reason?: string; amount?: number | nu
 type Detail = { studentCount?: number; subscription: Record<string, unknown> | null; entitlements: Entitlements; events: Event[] };
 
 const actions: { id: Action; title: string }[] = [
-  { id: "set_plan", title: "Assign or change paid plan" }, { id: "renew", title: "Record payment & renew" },
+  { id: "set_plan", title: "Assign" }, { id: "renew", title: "Record payment & renew" },
   { id: "schedule_plan", title: "Schedule next paid plan" }, { id: "cancel_scheduled", title: "Cancel scheduled plan" },
   { id: "grant_trial", title: "Grant Standard / Pro trial" }, { id: "extend_trial", title: "Extend trial" },
   { id: "shorten_trial", title: "Shorten trial" },
@@ -55,7 +55,6 @@ export default function SchoolSubscriptionPanel({ schoolId, schoolName, disabled
           <div><dt className="text-xs text-slate-600">Compressed image max</dt><dd className="font-medium">{sub.galleryImageMaxMb ?? 2} MiB</dd></div>
           <div><dt className="text-xs text-slate-600">Attend Xpress add-on</dt><dd className="font-medium">{sub.staffAttendanceAddon ? `Assigned · ${sub.staffAttendanceSeats ?? 25} seats (provisioning separate)` : data?.subscription?.staffAttendanceAddon ? "Assigned · inactive until renewal" : "Not assigned"}</dd></div>
         </dl>
-        {sub.status === "LEGACY" && <p className="mt-3 text-xs text-slate-600">Existing full access remains until you explicitly assign a subscription.</p>}
         <p className="mt-2 text-xs text-slate-500">All times in Nepal time. Subscription expiry never deletes school data.</p>
         <details className="mt-3 border-t border-slate-100 pt-2 text-xs">
           <summary className="cursor-pointer font-semibold text-slate-700"><ShieldCheck className="mr-1 inline" size={14}/> Feature access</summary>
@@ -63,7 +62,7 @@ export default function SchoolSubscriptionPanel({ schoolId, schoolName, disabled
         </details>
       </div>
       {!disabled && <div className="mt-3">
-        <label className="block text-sm font-medium text-slate-700">Manage subscription<select className="input mt-1" value={action} onChange={event => setAction(event.target.value as Action | "")}><option value="">Select an action</option>{actions.filter(item => sub.status !== "LEGACY" || item.id === "set_plan").filter(item => item.id !== "schedule_plan" || !!sub.periodEnd && Date.parse(sub.periodEnd) > Date.now()).filter(item => item.id !== "renew" || !!sub.paidPlan).filter(item => !["extend_trial","shorten_trial","end_trial"].includes(item.id) || !!sub.trialPlan && !!sub.trialEnd && Date.parse(sub.trialEnd) > Date.now()).filter(item => item.id !== "cancel_scheduled" || !!sub.nextPlan).map(item => <option key={item.id} value={item.id}>{item.title}</option>)}</select></label>
+        <label className="block text-sm font-medium text-slate-700">Manage subscription<select className="input mt-1" value={action} onChange={event => setAction(event.target.value as Action | "")}><option value="">Select an action</option>{actions.filter(item => item.id !== "schedule_plan" || !!sub.periodEnd && Date.parse(sub.periodEnd) > Date.now()).filter(item => item.id !== "renew" || !!sub.paidPlan).filter(item => !["extend_trial","shorten_trial","end_trial"].includes(item.id) || !!sub.trialPlan && !!sub.trialEnd && Date.parse(sub.trialEnd) > Date.now()).filter(item => item.id !== "cancel_scheduled" || !!sub.nextPlan).map(item => <option key={item.id} value={item.id}>{item.title}</option>)}</select></label>
         {selected && <ActionForm key={`${schoolId}:${selected.id}`} schoolName={schoolName} action={selected.id} title={selected.title} path={path} sub={sub} configs={configs} configuredAddon={data?.subscription?.staffAttendanceAddon === true} studentCount={data?.studentCount} graceDays={typeof data?.subscription?.graceDays === "number" ? data.subscription.graceDays : 7} onSaved={() => { setAction(""); void mutate(); }} onCancel={() => setAction("")} />}
       </div>}
       <details className="mt-4">
@@ -124,7 +123,7 @@ function ActionForm({ action, title, path, schoolName, sub, configs, configuredA
       body.staffAttendanceAddon = addonEnabled;
       if (addonEnabled) body.staffAttendanceSeats = addonSeats;
     }
-    if (!(await confirm({ title: `${title} for ${schoolName}?`, message: paid
+    if (!(await confirm({ title: action === "set_plan" ? `Assign plan to ${schoolName}?` : `${title} for ${schoolName}?`, message: paid
       ? "This changes the paid access dates and records any entered payment. Confirm payment has actually been received if recording a payment. It does not charge the school."
       : action === "end_trial" || action === "shorten_trial" || action === "cancel_scheduled"
         ? "This may immediately reduce access. Previously recorded data will be retained."

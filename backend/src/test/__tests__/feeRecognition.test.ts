@@ -58,6 +58,12 @@ it("recognizes a Jestha advance for Kartik in Mangsir, and for Mangsir in Poush,
   expect(journalList.journals).toContainEqual(expect.objectContaining({
     feeReceiptNumber: receiptNumber, feeTiming: "ADVANCE", receiptParties,
   }));
+  const combined=await get("/accounting/day-book/register",{from:receiptDate,to:receiptDate,kind:"RECEIPT",search:receiptNumber});
+  expect(combined.vouchers).toContainEqual(expect.objectContaining({
+    feeReceiptNumber:receiptNumber,feeTiming:"ADVANCE",receiptParties,amount:"2300.50",
+    lines:expect.any(Array),
+  }));
+
   expect(originalCashBook).toMatchObject({ grandTotal: 2300.50, totalReceipts: 1 });
   expect(originalClearing).toMatchObject({
     total: "2300.50", otherEntries: "0.00", pages: 1, rows: [

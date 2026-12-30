@@ -1,5 +1,5 @@
 import { withPrivateLogo } from "../../upload/upload.service";
-import { buildInvoice,type InvoiceResult } from "../notices/feeNotice.service";
+import { buildInvoice } from "../notices/feeNotice.service";
 import { rowsAtMonth } from "./feeTimeline.service";
 import { startMonthFor,buildExamMonthMap,nepaliMonths,feeObligations,summarizeObligations,createFeePaymentAllocator,sumFeeAmounts } from "./feeObligations.service";
 import { feeReceiptTiming } from "../payments/feeReceiptDate.service";
@@ -8,7 +8,6 @@ import { BusinessRuleError } from "../../../errors/BusinessRuleError";
 import { NotFoundError } from "../../../errors/NotFoundError";
 import { verifyAcademicYear,verifySection,verifyStudent } from "../../schools/schoolScope";
 import { inSchoolTransaction } from "../../schools/schoolTransaction";
-import logger from "../../../utils/logger";
 import { receiptStudentDetails } from "../payments/feeReceiptSnapshot.service";
 import { sanitizeSchool } from "../../schools/sanitizeSchool";
 import * as validation from "../fee.validation";
@@ -202,6 +201,7 @@ export async function invoice(schoolId: string, params: { studentId: string }, q
   await verifyAcademicYear(academicYearId, schoolId);
 
   const invoice = await buildInvoice(params.studentId, academicYearId, month);
+  if (query.headerOnly) return { school: await repository.findNoticePrintHeader(schoolId) ?? {}, ...invoice };
   const school = await repository.findInvoiceSchool(schoolId);
 
   return { school: school ? await withPrivateLogo(sanitizeSchool(school), schoolId) : {}, ...invoice };
@@ -216,16 +216,8 @@ export async function bulkInvoices(schoolId: string, query: ReturnType<typeof va
 
   const students = await repository.listInvoiceStudents(sectionId);
 
-  const results = await Promise.allSettled(
-    students.map(student => buildInvoice(student.id, academicYearId, month))
-  );
-
-  const invoices = results
-    .filter((r): r is PromiseFulfilledResult<InvoiceResult> => r.status === "fulfilled")
-    .map(r => r.value).filter(invoice => !invoice.beforeFeeStart);
-
-  const failed = results.filter(r => r.status === "rejected").length;
-  if (failed > 0) logger.warn({ failed }, "Invoice(s) failed to generate");
-
-  return invoices;
+  // Do not silently print a partial class if calculation of any notice fails.
+  const results = await Promise.all(students.map(student => buildInvoice(student.id, academicYearId, month)));
+  const school = await repository.findNoticePrintHeader(schoolId);
+  return results.filter(invoice => !invoice.beforeFeeStart).map(invoice => ({ ...invoice, school: school ?? {} }));
 }

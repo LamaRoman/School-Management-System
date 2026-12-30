@@ -1,5 +1,6 @@
 "use client";
 import useSWR from "swr";
+import { ACTIVE_YEAR_KEY } from "@/features/academics/academicYearCache";
 
 export interface Section {
   id: string;
@@ -41,7 +42,7 @@ const REFERENCE = { dedupingInterval: 5 * 60_000 };
 
 export function useActiveYear() {
   const { data, isLoading, mutate, error } = useSWR<AcademicYear | null>(
-    "/academic-years/active",
+    ACTIVE_YEAR_KEY,
     REFERENCE
   );
   return { activeYear: data ?? null, loading: isLoading, mutate, error };
@@ -92,14 +93,16 @@ export function useMyAssignments(enabled = true) {
 }
 
 export function useExamTypes() {
-  const { activeYear, loading: yearLoading } = useActiveYear();
-  const { data, isLoading, mutate } = useSWR<ExamType[]>(
+  const { activeYear, loading: yearLoading, error: yearError, mutate: reloadYear } = useActiveYear();
+  const { data, isLoading, mutate, error } = useSWR<ExamType[]>(
     activeYear ? `/exam-types?academicYearId=${activeYear.id}` : null,
     REFERENCE
   );
   return {
     activeYear,
     examTypes: data ?? [],
+    error: yearError || error,
+    retry: () => { if (yearError) void reloadYear(); if (error) void mutate(); },
     loading: yearLoading || (!!activeYear && isLoading),
     mutate,
   };

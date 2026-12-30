@@ -12,7 +12,7 @@ export type Navigation =
 const sections = [
   { label: "Overview", entry: "overview", pages: [{ view: "overview", label: "Overview" }] },
   { label: "Books", entry: "journals", pages: [
-    { view: "journals", label: "Posted Journals" },
+    { view: "journals", label: "Day Book" },
     { view: "voucher", label: "New Voucher" },
     { view: "chart", label: "Chart of Accounts" },
   ] },
@@ -22,7 +22,7 @@ const sections = [
     { view: "sales", label: "Sales" },
   ] },
   { label: "Month-end", entry: "feeRecognition", pages: [
-    { view: "feeRecognition", label: "Recognize Fees" },
+    { view: "feeRecognition", label: "Fee Recognition" },
     { view: "reconciliation", label: "Bank Reconciliation" },
   ] },
   { label: "Reports", entry: "reports", pages: [

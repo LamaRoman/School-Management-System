@@ -25,6 +25,6 @@ export async function update(req: Request<{ id: string }, unknown, UpdateAcademi
 }
 
 export async function remove(req: Request, res: Response) {
-  await years.remove(getSchoolId(req), req.params.id);
+  await years.remove(getSchoolId(req), req.params.id, req.body.confirm);
   sendSuccess(res, { message: "Academic year deleted" });
 }

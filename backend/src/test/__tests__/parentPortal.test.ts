@@ -6,13 +6,15 @@ import { purge } from "../../modules/schools/schoolDeletion.repository";
 import { optimizeProof } from "../../modules/parentPortal/parentPortal.routes";
 
 describe("verified parent portal",()=>{
- let schoolId:string,otherId:string,studentId:string,siblingId:string,otherChildId:string,gradeId:string,sectionId:string,yearId:string,examId:string,statusId:string,feeCategoryId:string,acc:string,admin:string,parent:string,parentId:string,sa:string,image:string;
+ let schoolId:string,otherId:string,studentId:string,siblingId:string,otherChildId:string,gradeId:string,sectionId:string,yearId:string,examId:string,statusId:string,feeCategoryId:string,acc:string,otherAcc:string,admin:string,parent:string,parentId:string,sa:string,image:string;
  const currentYear=todayInNepalBS().slice(0,4);
+ const pendingPath="/parent-portal/management/payment-proof-summary";
  const r=(path:string,method:"get"|"post"|"put",token:string,body?:object)=>{const req=request(app)[method](path).set("Authorization",token);return body?req.send(body):req;};
  beforeAll(async()=>{
   await cleanDatabase();
   const school=await createTestSchool({code:"PQA"}),other=await createTestSchool({code:"PQX"});schoolId=school.id;otherId=other.id;
   const a=await createTestUser(schoolId,"ACCOUNTANT");acc=authHeader((await loginAs(a.email)).token);
+  const otherAccountant=await createTestUser(otherId,"ACCOUNTANT");otherAcc=authHeader((await loginAs(otherAccountant.email)).token);
   const ad=await createTestUser(schoolId,"ADMIN");admin=authHeader((await loginAs(ad.email)).token);
   const su=await createTestUser(null,"SUPER_ADMIN");sa=authHeader((await loginAs(su.email)).token);
   const year=await createTestAcademicYear(schoolId,{yearBS:currentYear}),gr=await createTestGrade(year.id),section=await createTestSection(gr.id);yearId=year.id;gradeId=gr.id;sectionId=section.id;
@@ -67,7 +69,13 @@ describe("verified parent portal",()=>{
   await r("/parent-portal/report-admin/publication/"+statusId,"put",admin,{publish:true,reason:"Synthetic verified marks"}).expect(200);
   await r("/parent-portal/family/"+studentId+"/reports/"+examId,"get",parent).expect(403);
   await r("/parent-portal/family/"+studentId+"/reports/"+examId+"/card","get",parent).expect(403);
+  expect((await r(pendingPath,"get",acc).expect(200)).body.data).toEqual({pendingCount:0,pendingAmount:"0"});
+  const beforeCash=(await r("/accountant-reports/dashboard-collections","get",acc).expect(200)).body.data.current;
   const proof=await r("/parent-portal/family/"+studentId+"/proofs","post",parent,{reference:"QA-001",amount:100,image}).expect(200);
+  expect((await r(pendingPath,"get",acc).expect(200)).body.data).toEqual({pendingCount:1,pendingAmount:"100"});
+  expect((await r(pendingPath,"get",otherAcc).expect(200)).body.data).toEqual({pendingCount:0,pendingAmount:"0"});
+  await r(pendingPath,"get",admin).expect(403);await r(pendingPath,"get",parent).expect(403);
+  expect((await r("/accountant-reports/dashboard-collections","get",acc).expect(200)).body.data.current).toEqual(beforeCash);
   const id=proof.body.data.id;
   expect((await db.feePayment.count({where:{studentId}}))).toBe(0);
   await r("/fees/payments/bulk","post",acc,{studentId,academicYearId:yearId,paymentDate:todayInNepalBS(),paymentMethod:"BANK",externalReceipt:" qa-001 ",items:[{feeCategoryId,amount:100}]}).expect(409);
@@ -78,6 +86,8 @@ describe("verified parent portal",()=>{
   const results=await Promise.all([r("/parent-portal/management/proofs/"+id+"/review","post",acc,body),r("/parent-portal/management/proofs/"+id+"/review","post",acc,body)]);
   expect(results.map(x=>x.status).sort()).toEqual([200,409]);
   expect(await db.feePayment.count({where:{studentId}})).toBe(1);
+  expect((await r(pendingPath,"get",acc).expect(200)).body.data).toEqual({pendingCount:0,pendingAmount:"0"});
+  expect((await r("/accountant-reports/dashboard-collections","get",acc).expect(200)).body.data.current.amount).toBe(beforeCash.amount+100);
   expect(await db.accountingJournal.count({where:{schoolId,feeReceiptNumber:{not:null}}})).toBe(1);
   await r("/parent-portal/family/"+studentId+"/reports/"+examId,"get",parent).expect(200);
   const rendered=await r("/parent-portal/family/"+studentId+"/reports/"+examId+"/card","get",parent).expect(200);expect(rendered.body.data.html).toContain("Parent QA child");
@@ -93,7 +103,13 @@ describe("verified parent portal",()=>{
  });
  it("rejects without posting, revoked child link blocks immediate access; school purge removes private proof and records",async()=>{
   const proof=await r("/parent-portal/family/"+studentId+"/proofs","post",parent,{reference:"QA-002",amount:100,image}).expect(200);
+  expect((await r(pendingPath,"get",acc).expect(200)).body.data).toEqual({pendingCount:1,pendingAmount:"100"});
+  // A backlog must not disappear behind the 200-row recent history limit.
+  await db.parentPaymentProof.createMany({data:Array.from({length:201},(_,i)=>({schoolId,parentId,studentId,academicYearId:yearId,reference:"Synthetic reviewed "+i,referenceKey:"synthetic-reviewed-"+i,amount:1,image,status:"REJECTED",createdAt:new Date(Date.now()+i+1000)}))});
+  const queue=(await r("/parent-portal/management","get",acc).expect(200)).body.data.proofs;
+  expect(queue).toHaveLength(200);expect(queue[0].id).toBe(proof.body.data.id);
   await r("/parent-portal/management/proofs/"+proof.body.data.id+"/review","post",acc,{decision:"REJECT",reason:"Synthetic unmatched bank statement"}).expect(200);
+  expect((await r(pendingPath,"get",acc).expect(200)).body.data).toEqual({pendingCount:0,pendingAmount:"0"});
   expect(await db.feePayment.count({where:{studentId}})).toBe(1);
   await r("/parent-portal/management/accounts/"+parentId+"/children","put",acc,{studentIds:[siblingId],relationship:"GUARDIAN"}).expect(200);
   await r("/parent-portal/family/"+studentId,"get",parent).expect(404);

@@ -22,7 +22,7 @@ describe("fresh nonlegacy school subscription feature matrix",()=>{
  beforeAll(async()=>{
   jest.replaceProperty(process,"env",{...process.env,AWS_S3_BUCKET:"disposable-matrix-qa",AWS_S3_REGION:"ap-south-1",AWS_ACCESS_KEY_ID:"synthetic-only-key",AWS_SECRET_ACCESS_KEY:"synthetic-only-secret",PUBLIC_MEDIA_BASE_URL:"https://media-stage.example.test"});
   jest.spyOn(S3Client.prototype,"send").mockImplementation(async()=>({}));
-  await cleanDatabase();ctx=await seedSchoolContext({schoolCode:"MATRIXQA",yearBS:date.slice(0,4),studentName:"Synthetic Student"});
+  await cleanDatabase();ctx=await seedSchoolContext({schoolCode:"MATRIXQA",withoutSubscription:true,yearBS:date.slice(0,4),studentName:"Synthetic Student"});
   // Same row defaults as a newly created school; no legacy high-water entitlements.
   await db.schoolSubscription.create({data:{schoolId:ctx.school.id}});
   await db.school.update({where:{id:ctx.school.id},data:{websiteUrl:"https://matrix.example.test"}});

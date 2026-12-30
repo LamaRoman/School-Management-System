@@ -111,6 +111,14 @@ export async function yearBackup(schoolId: string, academicYearId: string) {
       tab("Payments and receipts","NPR; deletedAt/correctionDate indicate reversed entries; one row per receipt allocation.",["id","studentId","feeCategoryId","amount","paidMonth","receiptNumber","paymentDate","paymentMethod","deletedAt","correctionDate","noticeId"],payments),
       tab("Fee notices","Fee notice identifiers; no proof attachments.",["id","studentId","month","reference","dueDate","issuedAt","cancelledAt","version"],notices),
     ];
+    if (features.includes("PARENT_PORTAL")) {
+      const sent = await tx.$queryRaw<object[]>`SELECT id, student_id AS "studentId", parent_id AS "parentId", recipient, sender,
+        created_at AS "sentAt", snapshot->'student'->>'name' AS "student", snapshot->'student'->>'className' AS "class",
+        snapshot->'student'->>'section' AS "section", snapshot->>'month' AS month, snapshot->>'dueDate' AS "dueDate",
+        snapshot->>'amount' AS amount, (snapshot->'items')::text AS items
+        FROM parent_fee_notice_deliveries WHERE school_id=${schoolId} AND academic_year_id=${academicYearId} ORDER BY created_at,id`;
+      sheets.push(tab("Sent fee notices","Private parent-app fee notices; amount at time of sending, not ledger total.",["id","studentId","parentId","recipient","sender","sentAt","student","class","section","month","dueDate","amount","items"],sent));
+    }
     // Accounting documents have posting dates, not academicYearId. Use the school's configured BS range (or BS year).
     const dateRange = { gte: year.startDate?.replace(/-/g,"/") || `${year.yearBS}/01/01`, lte: year.endDate?.replace(/-/g,"/") || `${year.yearBS}/12/32` };
     const journalWhere = { schoolId, postingDate:dateRange };

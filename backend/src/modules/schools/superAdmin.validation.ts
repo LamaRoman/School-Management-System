@@ -52,6 +52,8 @@ export const addAdminSchema = z.object({
 
 export const resetAdminPasswordSchema = z.object({ password: adminPasswordField });
 export const deleteSchoolSchema = z.object({ confirm: z.literal("delete school") });
+export const cancelSchoolDeletionSchema = z.object({ confirm: z.literal("cancel deletion") }).strict();
+export const deleteSchoolNowSchema = z.object({ confirm: z.literal("delete now") }).strict();
 export const updateSchoolAccessSchema = z.object({ isActive: z.boolean() });
 
 export type CreateSchool = z.infer<typeof createSchoolSchema>;

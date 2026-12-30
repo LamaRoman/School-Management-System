@@ -166,7 +166,7 @@ it("only toggles accountants in the caller's school and preserves the response s
   await toggle(schoolA.admin.id, schoolA.adminAuth).expect(404, { error: "Staff member not found" });
   await toggle(accountant.id, accountantAuth).expect(403);
   await request(app).put("/staff/" + accountant.id + "/reset-password").set("Authorization", schoolB.adminAuth)
-    .send({ password: "Changed@123" }).expect(404, { error: "Staff member not found" });
+    .send({ password: "Changed@123" }).expect(404);
 
   const staff = { id: accountant.id, email: accountant.email, role: "ACCOUNTANT" };
   await toggle(accountant.id, schoolA.adminAuth).expect(200, { data: { ...staff, isActive: false } });

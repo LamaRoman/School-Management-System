@@ -1,5 +1,6 @@
 "use client";
 import Image from "next/image";
+import { useRouter } from "next/navigation";
 import { useState } from "react";
 import useSWR, { useSWRConfig } from "swr";
 import toast from "react-hot-toast";
@@ -33,10 +34,11 @@ interface Admin {
 export default function SchoolDetailPage({ id }: { id: string }) {
   const schoolPath = `/super-admin/schools/${id}`;
   const confirm = useConfirm();
+  const router = useRouter();
   const { mutate } = useSWRConfig();
   const { data: school, error: schoolError, isLoading: loading, mutate: refreshSchool } = useSWR<SchoolDetail>(schoolPath);
   const { data: admins, error: adminsError, mutate: refreshAdmins } = useSWR<Admin[]>(`${schoolPath}/admins`);
-  const [accessAction, setAccessAction] = useState<"access" | "delete" | null>(null);
+  const [accessAction, setAccessAction] = useState<"access" | "delete" | "cancel-delete" | "delete-now" | null>(null);
   const [showAddAdmin, setShowAddAdmin] = useState(false);
   const [adminForm, setAdminForm] = useState({ email: "", password: "" });
   const [saving, setSaving] = useState(false);
@@ -136,7 +138,7 @@ export default function SchoolDetailPage({ id }: { id: string }) {
     if (!school || school.deleteAfter || accessAction) return;
     const accepted = await confirm({
       title: `Delete ${school.name}?`,
-      message: "School access will end immediately. The school and all its data will be permanently deleted after 14 days. This action cannot be undone.",
+      message: "School access will end immediately. The school and all its data will be permanently deleted after 14 days. You can withdraw the scheduled deletion before that deadline.",
       confirmLabel: "Schedule deletion",
       typeToConfirm: "delete school",
     });
@@ -157,6 +159,44 @@ export default function SchoolDetailPage({ id }: { id: string }) {
     } finally {
       setAccessAction(null);
     }
+  };
+
+  const handleCancelDeletion = async () => {
+    if (!school?.deleteAfter || Date.parse(school.deleteAfter) <= Date.now() || accessAction) return;
+    if (!await confirm({
+      title: `Withdraw deletion for ${school.name}?`,
+      message: "The school and its records will be retained. School access stays suspended until you reactivate it explicitly. Individual account statuses are not changed. For schools scheduled previously, review disabled staff accounts before restoring access.",
+      confirmLabel: "Withdraw deletion", variant: "info",
+    })) return;
+    setAccessAction("cancel-delete");
+    try {
+      const access = await api.post<SchoolAccess>(`${schoolPath}/deletion/cancel`, { confirm: "cancel deletion" });
+      refreshAccess(access);
+      toast.success("Deletion withdrawn. School access remains suspended.");
+    } catch (err) {
+      toast.error(getErrorMessage(err, "Could not withdraw school deletion"));
+      void refreshSchool();
+    } finally { setAccessAction(null); }
+  };
+
+  const handleDeleteNow = async () => {
+    if (!school?.deleteAfter || accessAction) return;
+    if (!await confirm({
+      title: `Permanently delete ${school.name} now?`,
+      message: "This immediately and permanently removes this school, its records, and stored school uploads. There is no remaining withdrawal period. This cannot be undone.",
+      confirmLabel: "Delete now", variant: "danger", typeToConfirm: "delete now",
+    })) return;
+    setAccessAction("delete-now");
+    try {
+      await api.delete(`${schoolPath}/deletion/now`, { confirm: "delete now" });
+      void mutate("/super-admin/schools");
+      toast.success("School permanently deleted");
+      router.replace("/super-admin/schools");
+    } catch (err) {
+      toast.error(getErrorMessage(err, "Could not complete school deletion"));
+      void refreshSchool();
+      void mutate("/super-admin/schools");
+    } finally { setAccessAction(null); }
   };
 
   const handleSaveEdit = async () => {
@@ -314,12 +354,23 @@ export default function SchoolDetailPage({ id }: { id: string }) {
         <section className="mt-4 border-t border-gray-100 pt-4">
           <h3 className="font-semibold text-gray-800">Permanent deletion</h3>
           {school.deleteAfter ? (
+            <>
             <p className="mt-1 text-sm text-red-700">
               Permanent deletion is scheduled for{" "}
               <time dateTime={school.deleteAfter}>{new Intl.DateTimeFormat("en-NP", {
                 dateStyle: "long", timeStyle: "short", timeZone: "Asia/Kathmandu",
               }).format(new Date(school.deleteAfter))}</time> Nepal time.
             </p>
+            <div className="mt-3 flex flex-wrap gap-2">
+              {Date.parse(school.deleteAfter) > Date.now() && <button type="button" onClick={handleCancelDeletion} disabled={accessAction !== null} className="rounded-lg border border-teal-200 px-4 py-2 text-sm font-semibold text-teal-800 hover:bg-teal-50 disabled:opacity-50">
+                {accessAction === "cancel-delete" ? "Withdrawing…" : "Withdraw deletion"}
+              </button>}
+              <button type="button" onClick={handleDeleteNow} disabled={accessAction !== null} className="rounded-lg bg-red-600 px-4 py-2 text-sm font-semibold text-white hover:bg-red-700 disabled:opacity-50">
+                {accessAction === "delete-now" ? "Deleting…" : "Delete now"}
+              </button>
+            </div>
+            {Date.parse(school.deleteAfter) > Date.now() && <p className="mt-2 text-xs text-slate-600">Withdraw within {Math.ceil((Date.parse(school.deleteAfter) - Date.now()) / 86_400_000)} days. Deleting now is irreversible.</p>}
+            </>
           ) : (
             <>
               <p className="mt-1 text-sm text-gray-600">End school access immediately and permanently remove its records after 14 days.</p>
