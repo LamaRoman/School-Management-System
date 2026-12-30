@@ -121,7 +121,7 @@ function PrintCopy({ receipt }: { receipt: ReceiptDetail }) {
       </header>
       <ReceiptContents receipt={receipt} />
       <footer className="mt-10 flex justify-between text-xs"><span className="border-t pt-1">Received By</span><span className="border-t pt-1">Accountant</span></footer>
-      <div className="mt-4 border-t pt-2 text-center text-[10px]">Powered by <strong className="font-serif">Zentara <span lang="ne" style={{color:"#c8102e"}}>शिक्षा</span></strong><br/>{(receipt.brand?.website??"https://school.zentaralabs.com").replace("https://","")}{(receipt.brand?receipt.brand.phone:"+977 9761154213")&&" · "+(receipt.brand?receipt.brand.phone:"+977 9761154213")}</div>
+      <div className="mt-4 border-t pt-2 text-center text-[10px]">Powered by <strong className="font-serif">Zentara <span lang="ne" style={{color:"#c8102e"}}>शिक्षा</span></strong><br/>{(receipt.brand?.website??"https://www.zentaralabs.com").replace("https://","")}{(receipt.brand?receipt.brand.phone:"+977 9761154213")&&" · "+(receipt.brand?receipt.brand.phone:"+977 9761154213")}</div>
     </div>,
     document.body,
   );

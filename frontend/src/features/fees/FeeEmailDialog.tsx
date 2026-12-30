@@ -70,7 +70,7 @@ export function FeeEmailDialog({target,label="Email receipt"}:{target:Target;lab
           <div className="mt-4 rounded-xl border border-slate-200 p-4">
             <p className="font-bold text-primary">{preview.document.school.name}</p>
             <p className="mt-1 text-sm font-semibold">{preview.document.title} · {preview.document.reference}</p>
-            <p className="text-sm text-slate-600">{preview.document.student.name} · {preview.document.student.className} {preview.document.student.section}</p>
+            {target.kind==="NOTICE"?<div className="mt-2 rounded-lg border-l-4 border-teal-700 bg-teal-50 p-3"><div className="text-xs font-medium uppercase tracking-wide text-slate-600">Student</div><p className="text-lg font-bold text-primary break-words">{preview.document.student.name}</p><p className="text-sm text-slate-600">{preview.document.student.className} · Section {preview.document.student.section}</p></div>:<p className="text-sm text-slate-600">{preview.document.student.name} · {preview.document.student.className} {preview.document.student.section}</p>}
             {preview.document.dueDate&&<p className="text-xs">Due: {preview.document.dueDate}</p>}
             <dl className="my-3 divide-y border-y text-sm">{preview.document.lines.map((l,i)=><div key={i} className="flex justify-between gap-3 py-2"><dt>{l.category}{l.month&&" · "+l.month}{l.correction&&" (reversed)"}</dt><dd className="whitespace-nowrap">{money(l.amount)}</dd></div>)}</dl>
             <p className="text-right font-bold">{preview.document.totalLabel}: {money(preview.document.total)}</p>

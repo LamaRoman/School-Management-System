@@ -72,6 +72,10 @@ it("sends exactly once on manual confirmation, tracks accepted, and preserves ac
 it("uses current outstanding notice, and only sends to the currently linked guardian",async()=>{
  const p=(await get(acc,notice()).expect(200)).body.data;
  expect(p.document.total).toBe(600);
+ const html=renderFeeDocumentEmail(p.document).html;
+ expect(html).toContain("Fee period");expect(html).toContain("Notice issued (BS)");
+ expect(html).toContain("Section "+a.section.name);expect(html).toContain("www.zentaralabs.com");
+ expect(html).not.toContain('>Reference</td>');
  const rejected=deliver.mockResolvedValueOnce({status:"REJECTED"});
  await post(acc,payload(notice(),p)).expect(200).expect(r=>expect(r.body.data.status).toBe("REJECTED"));
  expect(rejected).toHaveBeenCalledTimes(1);
@@ -113,5 +117,5 @@ it("escapes document markup and omits internal correction reasons and actor",asy
  const p=(await get(admin,receipt()).expect(200)).body.data.document;
  const rendered=renderFeeDocumentEmail({...p,school:{name:"<script>bad</script>"},student:{...p.student,name:"<img src=x>"}});
  expect(rendered.html).not.toContain("<script>");expect(rendered.html).not.toContain("<img src");expect(rendered.html).toContain("&lt;script&gt;");
- expect(rendered.html).toContain("school.zentaralabs.com");expect(rendered.html).toContain("+977 9761154213");expect(rendered.html).not.toContain("mock-provider-id");
+ expect(rendered.html).toContain("www.zentaralabs.com");expect(rendered.html).not.toContain("school.zentaralabs.com");expect(rendered.html).toContain("+977 9761154213");expect(rendered.html).not.toContain("mock-provider-id");
 });

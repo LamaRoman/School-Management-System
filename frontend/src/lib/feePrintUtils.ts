@@ -70,7 +70,7 @@ export interface PrintableReceipt extends Header {
   corrections?: { category: string; paidMonth: string | null; amount: number; date: string | null }[];
 }
 function brandFooter(brand?: Header["brand"]) {
-  return `<div style="text-align:center;font-size:8px;margin-top:5px;color:#555">Powered by <strong style="font-family:Georgia,serif;font-size:10px;color:#193a5b">Zentara <span lang="ne" style="color:#c8102e">शिक्षा</span></strong><br>${escapePrintText((brand?.website??"https://school.zentaralabs.com").replace("https://",""))}${(brand ? brand.phone : "+977 9761154213")?" · "+escapePrintText(brand ? brand.phone : "+977 9761154213"):""}</div>`;
+  return `<div style="text-align:center;font-size:8px;margin-top:5px;color:#555">Powered by <strong style="font-family:Georgia,serif;font-size:10px;color:#193a5b">Zentara <span lang="ne" style="color:#c8102e">शिक्षा</span></strong><br>${escapePrintText((brand?.website??"https://www.zentaralabs.com").replace("https://",""))}${(brand ? brand.phone : "+977 9761154213")?" · "+escapePrintText(brand ? brand.phone : "+977 9761154213"):""}</div>`;
 }
 function buildInvoiceSlipHtml(inv: PrintableNotice): string {
   const items = [
@@ -105,11 +105,12 @@ function buildInvoiceSlipHtml(inv: PrintableNotice): string {
     <div class="cell-title">Monthly Fee Notice — ${escapePrintText(inv.month)} ${escapePrintText(inv.yearBS)}</div>
     ${inv.archive ? `<strong>${escapePrintText(inv.archive)} · For records only</strong>` : ""}
     <div class="cell-info">
-      ${inv.dueDate ? `<div>Due date (BS) <b>${escapePrintText(inv.dueDate)}</b></div>` : ""}
-      ${inv.reference ? `<div>Ref. No. <b>${escapePrintText(inv.reference)}</b> · v${escapePrintText(inv.version || 1)} · ${escapePrintText(inv.noticeDate)}</div>` : inv.paymentNotice ? `<div>Notice date (BS) <b>${escapePrintText(inv.noticeDate)}</b></div>` : "<b>Preview only</b>"}
-      <div>Student: <b>${escapePrintText(student.name || "—")}</b></div>
-      <div>Class: <b>${escapePrintText(student.className)} — Section ${escapePrintText(student.section)}</b></div>
-      <div>Roll: <b>${student.rollNo || "—"}</b></div>
+      <div class="notice-student"><span>STUDENT</span><b>${escapePrintText(student.name || "—")}</b><div>${escapePrintText(student.className)} · Section ${escapePrintText(student.section)}${student.rollNo == null ? "" : " · Roll " + escapePrintText(student.rollNo)}</div></div>
+      <div class="notice-meta">
+        ${inv.reference ? `<span>Ref. ${escapePrintText(inv.reference)} · v${escapePrintText(inv.version || 1)}</span>` : ""}
+        ${inv.paymentNotice || inv.reference ? `<span>Issued (BS): <b>${escapePrintText(inv.noticeDate)}</b></span>` : "<b>Preview only</b>"}
+        ${inv.dueDate ? `<span>Due (BS): <b>${escapePrintText(inv.dueDate)}</b></span>` : ""}
+      </div>
     </div>
     ${tableHtml}
     <div class="cell-spacer"></div>
@@ -127,6 +128,11 @@ const invoiceSlipStyles = `
   .cell-title { text-align: center; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.5px; margin: 4px 0 8px; }
   .cell-info { font-size: 10px; margin-bottom: 8px; line-height: 1.5; }
   .cell-info b { color: #222; }
+  .notice-student { border: 1px solid #b9d4d0; border-left: 3px solid #0f766e; border-radius: 4px; padding: 5px 7px; background: #edf5f3; }
+  .notice-student span { display: block; color: #526479; letter-spacing: .5px; font-size: 8px; font-weight: 600; }
+  .notice-student b { display: block; font-size: 13px; color: #193a5b; overflow-wrap: anywhere; }
+  .notice-student div { color: #334155; font-size: 9px; overflow-wrap: anywhere; }
+  .notice-meta { display: flex; flex-wrap: wrap; gap: 2px 8px; color: #475569; font-size: 9px; margin-top: 4px; }
   th { font-size: 10px; padding: 3px 5px; }
   td { padding: 3px 5px; font-size: 10px; }
   .cell-spacer { flex: 1; }
