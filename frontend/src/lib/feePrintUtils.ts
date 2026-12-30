@@ -54,6 +54,7 @@ const baseStyles = `
 
 interface PrintLine { category: string; amount: number; paidMonth?: string | null; carriedFromMonth?: string }
 interface Header {
+  brand?: { website: string; phone: string | null };
   school?: { phone?: string; address?: string; name?: string; nameNp?: string };
   student?: { name?: string; rollNo?: number | null; className?: string; section?: string };
 }
@@ -67,6 +68,9 @@ export interface PrintableReceipt extends Header {
   paymentDate: string; paymentMethod: string; feeTiming?: string; advanceMonths?: string[];
   items: PrintLine[]; totalAmount: number;
   corrections?: { category: string; paidMonth: string | null; amount: number; date: string | null }[];
+}
+function brandFooter(brand?: Header["brand"]) {
+  return `<div style="text-align:center;font-size:8px;margin-top:5px;color:#555">Powered by <strong style="font-family:Georgia,serif;font-size:10px;color:#193a5b">Zentara <span lang="ne" style="color:#c8102e">शिक्षा</span></strong><br>${escapePrintText((brand?.website??"https://school.zentaralabs.com").replace("https://",""))}${(brand ? brand.phone : "+977 9761154213")?" · "+escapePrintText(brand ? brand.phone : "+977 9761154213"):""}</div>`;
 }
 function buildInvoiceSlipHtml(inv: PrintableNotice): string {
   const items = [
@@ -111,6 +115,7 @@ function buildInvoiceSlipHtml(inv: PrintableNotice): string {
     <div class="cell-spacer"></div>
     ${totalAmount > 0 ? `<div class="cell-total">Total Due: Rs ${formatFeeAmount(totalAmount)}</div>` : ""}
     <div class="cell-note">For payment information only. This is not a tax invoice or proof of payment.</div>
+    ${brandFooter(inv.brand)}
   `;
 }
 
@@ -186,16 +191,17 @@ export function printReceipt(receipt: PrintableReceipt) {
   <table>
     <colgroup><col style="width:60%"><col style="width:20%"><col style="width:20%"></colgroup>
     <thead><tr><th>Description</th><th>Month</th><th class="text-right">Amount</th></tr></thead>
-    <tbody>${receipt.items.map((item: PrintLine) => `<tr><td>${escapePrintText(item.category)}</td><td class="muted">${escapePrintText(item.paidMonth || "—")}${item.paidMonth && receipt.advanceMonths?.includes(item.paidMonth) ? "<br>Advance" : ""}</td><td class="text-right">Rs ${item.amount.toLocaleString()}</td></tr>`).join("")}</tbody>
-    <tfoot><tr class="total-row"><td colspan="2" class="text-right">Total</td><td class="text-right">Rs ${receipt.totalAmount.toLocaleString()}</td></tr></tfoot>
+    <tbody>${receipt.items.map((item: PrintLine) => `<tr><td>${escapePrintText(item.category)}</td><td class="muted">${escapePrintText(item.paidMonth || "—")}${item.paidMonth && receipt.advanceMonths?.includes(item.paidMonth) ? "<br>Advance" : ""}</td><td class="text-right">Rs ${formatFeeAmount(item.amount)}</td></tr>`).join("")}</tbody>
+    <tfoot><tr class="total-row"><td colspan="2" class="text-right">Total</td><td class="text-right">Rs ${formatFeeAmount(receipt.totalAmount)}</td></tr></tfoot>
   </table>
   ${corrections.length ? `<p><strong>${corrections.length === receipt.items.length ? "Voided receipt" : "Partially corrected receipt"}</strong></p>
-  <ul>${corrections.map(entry => `<li>${escapePrintText(entry.category)}${entry.paidMonth ? ` (${escapePrintText(entry.paidMonth)})` : ""} · Rs ${entry.amount.toLocaleString()} reversed${entry.date ? ` on ${escapePrintText(entry.date)}` : ""}</li>`).join("")}</ul>` : ""}
+  <ul>${corrections.map(entry => `<li>${escapePrintText(entry.category)}${entry.paidMonth ? ` (${escapePrintText(entry.paidMonth)})` : ""} · Rs ${formatFeeAmount(entry.amount)} reversed${entry.date ? ` on ${escapePrintText(entry.date)}` : ""}</li>`).join("")}</ul><p class="text-right bold">Net recorded: Rs ${formatFeeAmount((Math.round(receipt.totalAmount*100)-corrections.reduce((sum,entry)=>sum+Math.round(entry.amount*100),0))/100)}</p>` : ""}
   <div class="signatures">
     <div class="sig"><div class="sig-line"></div>Received By</div>
     <div class="sig"><div class="sig-line"></div>Accountant</div>
   </div>
   <div class="footer">Computer generated receipt</div>
+  ${brandFooter(receipt.brand)}
 </div>
 </body></html>`;
 

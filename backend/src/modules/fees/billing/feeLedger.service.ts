@@ -1,4 +1,5 @@
 import { creditDetails } from "../../inventory/studentCredit.service";
+import { feeDocumentBrand } from "../email/feeDocumentEmail.template";
 import { withPrivateLogo } from "../../upload/upload.service";
 import { buildInvoice } from "../notices/feeNotice.service";
 import { rowsAtMonth } from "./feeTimeline.service";
@@ -211,6 +212,7 @@ export async function getReceipt(schoolId: string, params: { receiptNumber: stri
   ) : [];
   const totalAmount = payments.reduce((sum, p) => sum.plus(p.amount), new Prisma.Decimal(0)).toNumber();
   return {
+      brand: feeDocumentBrand(),
       printAllowed: !first.externalReceipt && process.env.FEE_RECEIPT_PRINTING !== "disabled",
       externalReceipt: first.externalReceipt,
       receiptNumber: params.receiptNumber, school: school ?? {}, student: receiptStudentDetails(first),
@@ -230,10 +232,10 @@ export async function invoice(schoolId: string, params: { studentId: string }, q
   await verifyAcademicYear(academicYearId, schoolId);
 
   const invoice = await buildInvoice(params.studentId, academicYearId, month);
-  if (query.headerOnly) return { school: await repository.findNoticePrintHeader(schoolId) ?? {}, ...invoice };
+  if (query.headerOnly) return { school: await repository.findNoticePrintHeader(schoolId) ?? {}, brand: feeDocumentBrand(), ...invoice };
   const school = await repository.findInvoiceSchool(schoolId);
 
-  return { school: school ? await withPrivateLogo(sanitizeSchool(school), schoolId) : {}, ...invoice };
+  return { school: school ? await withPrivateLogo(sanitizeSchool(school), schoolId) : {}, brand: feeDocumentBrand(), ...invoice };
 }
 
 export async function bulkInvoices(schoolId: string, query: ReturnType<typeof validation.bulkInvoicesQuery>) {
@@ -248,5 +250,5 @@ export async function bulkInvoices(schoolId: string, query: ReturnType<typeof va
   // Do not silently print a partial class if calculation of any notice fails.
   const results = await Promise.all(students.map(student => buildInvoice(student.id, academicYearId, month)));
   const school = await repository.findNoticePrintHeader(schoolId);
-  return results.filter(invoice => !invoice.beforeFeeStart).map(invoice => ({ ...invoice, school: school ?? {} }));
+  return results.filter(invoice => !invoice.beforeFeeStart).map(invoice => ({ ...invoice, school: school ?? {}, brand: feeDocumentBrand() }));
 }

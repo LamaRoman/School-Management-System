@@ -11,6 +11,7 @@ import { api, getErrorMessage } from "@/lib/api";
 import { CalendarDays, ChevronDown, ChevronLeft, ChevronRight, Printer, Search } from "lucide-react";
 import BSDatePicker from "@/components/ui/BSDatePicker";
 import { formatBSDateLong, getTodayBS } from "@/lib/bsDate";
+import { FeeEmailDialog } from "../FeeEmailDialog";
 import { groupReceipts, type Payment } from "./accountantReceipts";
 
 interface CorrectionOption { paymentId: string; category: string; paidMonth: string | null; amount: number }
@@ -20,6 +21,7 @@ interface ReceiptDetail {
   printAllowed?: boolean;
   externalReceipt?: string | null;
   receiptNumber: string;
+  brand?: {website:string;phone:string|null};
   school: { name?: string; nameNp?: string; address?: string; phone?: string };
   student: { name: string; className: string; section: string; rollNo: number | null };
   paymentDate: string;
@@ -119,6 +121,7 @@ function PrintCopy({ receipt }: { receipt: ReceiptDetail }) {
       </header>
       <ReceiptContents receipt={receipt} />
       <footer className="mt-10 flex justify-between text-xs"><span className="border-t pt-1">Received By</span><span className="border-t pt-1">Accountant</span></footer>
+      <div className="mt-4 border-t pt-2 text-center text-[10px]">Powered by <strong className="font-serif">Zentara <span lang="ne" style={{color:"#c8102e"}}>शिक्षा</span></strong><br/>{(receipt.brand?.website??"https://school.zentaralabs.com").replace("https://","")}{(receipt.brand?receipt.brand.phone:"+977 9761154213")&&" · "+(receipt.brand?receipt.brand.phone:"+977 9761154213")}</div>
     </div>,
     document.body,
   );
@@ -179,6 +182,7 @@ function ReceiptPreview({ number, onClose }: { number: string; onClose: () => vo
         <h2 id="receipt-preview" className="text-lg font-bold text-primary">Receipt {number}</h2>
         <div className="flex flex-wrap gap-2">
           {data && data.printAllowed !== false && <button type="button" className="btn-primary text-sm" onClick={() => window.print()}><Printer size={16} /> Print Receipt</button>}
+          {data && <FeeEmailDialog key={number} target={{kind:"RECEIPT",receiptNumber:number}} label="Email receipt" />}
           <button type="button" className="btn-outline text-sm" onClick={onClose}>Close Preview</button>
         </div>
       </div>
