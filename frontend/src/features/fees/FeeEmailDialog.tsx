@@ -72,8 +72,19 @@ export function FeeEmailDialog({target,label="Email receipt"}:{target:Target;lab
             <p className="mt-1 text-sm font-semibold">{preview.document.title} · {preview.document.reference}</p>
             {target.kind==="NOTICE"?<div className="mt-2 rounded-lg border-l-4 border-teal-700 bg-teal-50 p-3"><div className="text-xs font-medium uppercase tracking-wide text-slate-600">Student</div><p className="text-lg font-bold text-primary break-words">{preview.document.student.name}</p><p className="text-sm text-slate-600">{preview.document.student.className} · Section {preview.document.student.section}</p></div>:<p className="text-sm text-slate-600">{preview.document.student.name} · {preview.document.student.className} {preview.document.student.section}</p>}
             {preview.document.dueDate&&<p className="text-xs">Due: {preview.document.dueDate}</p>}
-            <dl className="my-3 divide-y border-y text-sm">{preview.document.lines.map((l,i)=><div key={i} className="flex justify-between gap-3 py-2"><dt>{l.category}{l.month&&" · "+l.month}{l.correction&&" (reversed)"}</dt><dd className="whitespace-nowrap">{money(l.amount)}</dd></div>)}</dl>
-            <p className="text-right font-bold">{preview.document.totalLabel}: {money(preview.document.total)}</p>
+            <div className="my-3 overflow-x-auto rounded-lg border border-slate-200">
+              <table className="w-full table-fixed text-left text-xs sm:text-sm" aria-label="Fee particulars">
+                <thead className="bg-slate-100 text-xs font-semibold text-slate-700">
+                  <tr><th scope="col" className="w-[56%] px-2 py-2.5 sm:w-[46%] sm:px-3">Particulars</th><th scope="col" className="hidden w-[24%] px-2 py-2.5 sm:table-cell">Fee month</th><th scope="col" className="w-[44%] px-2 py-2.5 text-right sm:w-[30%] sm:px-3">Amount</th></tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {preview.document.lines.map((l,i)=><tr key={i}><td className="px-2 py-2.5 font-medium break-words sm:px-3">{l.category}{l.month&&<span className="block text-xs font-normal text-slate-600 sm:hidden">{l.month}</span>}{l.correction&&<span className="block text-xs font-normal text-amber-800">Reversed</span>}</td><td className="hidden px-2 py-2.5 text-slate-600 break-words sm:table-cell">{l.month||"—"}</td><td className="px-2 py-2.5 text-right tabular-nums whitespace-nowrap sm:px-3">{money(l.amount)}</td></tr>)}
+                </tbody>
+                <tfoot className="border-t border-teal-100 bg-teal-50 font-bold text-primary">
+                  <tr><th scope="row" className="px-2 py-3 sm:hidden">{preview.document.totalLabel}</th><th scope="row" colSpan={2} className="hidden px-3 py-3 sm:table-cell">{preview.document.totalLabel}</th><td className="px-2 py-3 text-right tabular-nums whitespace-nowrap sm:px-3">{money(preview.document.total)}</td></tr>
+                </tfoot>
+              </table>
+            </div>
             <p className="mt-2 text-xs text-slate-600">{preview.document.note}</p>
             <div className="mt-3 border-t pt-3 text-center text-xs text-slate-600">Powered by <span className="font-serif text-base font-bold text-primary">Zentara <span lang="ne" className="text-red-700">शिक्षा</span></span><br/>{preview.document.brand.website.replace("https://","")}{preview.document.brand.phone&&" · "+preview.document.brand.phone}</div>
           </div>
