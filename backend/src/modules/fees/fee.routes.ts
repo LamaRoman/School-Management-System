@@ -38,7 +38,7 @@ router.get("/notices", authenticate, authorize("ADMIN", "ACCOUNTANT"), controlle
 router.put("/student-ledger/:studentId/fee-start", authenticate, financeWrite, requireSchoolContext,
   validateBody(validation.correctFeeStartSchema), controller.correctFeeStart);
 router.post("/payments/bulk", authenticate, financeWrite, validateBody(validation.collectPaymentsSchema), controller.collectPayments);
-router.delete("/payments/:id", authenticate, financeWrite, controller.correctPayment);
+router.delete("/payments/:id", authenticate, financeWrite, validateBody(validation.correctPaymentSchema), controller.correctPayment);
 router.get("/section-overview", authenticate, authorize("ADMIN", "ACCOUNTANT"), controller.sectionOverview);
 router.get("/student-ledger/:studentId", authenticate, authorize("ADMIN", "ACCOUNTANT"), controller.studentLedger);
 router.get("/receipt/:receiptNumber", authenticate, authorize("ADMIN", "ACCOUNTANT"), controller.getReceipt);

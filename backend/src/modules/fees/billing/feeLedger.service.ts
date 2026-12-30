@@ -170,7 +170,7 @@ export async function studentLedger(schoolId: string, params: { studentId: strin
     };
 }
 
-export async function getReceipt(schoolId: string, params: { receiptNumber: string }) {
+export async function getReceipt(schoolId: string, params: { receiptNumber: string; canCorrect?: boolean }) {
   const payments = await repository.findReceiptPayments(schoolId, params.receiptNumber);
   if (!payments.length) throw new NotFoundError("Receipt not found");
 
@@ -180,13 +180,30 @@ export async function getReceipt(schoolId: string, params: { receiptNumber: stri
   const corrections = payments.flatMap((payment, index) => payment.deletedAt ? [{
     ...items[index], date: payment.correctionDate,
   }] : []);
+  const correctedPayments = payments.filter(p => p.deletedAt);
+  const audits = correctedPayments.length ? await repository.findReceiptCorrectionAudits(schoolId, correctedPayments.map(p => p.id)) : [];
+  const auditByPayment = new Map(audits.map(audit => [audit.entityId, audit]));
+  const correctionHistory = correctedPayments.map(p => {
+    const audit = auditByPayment.get(p.id);
+    const detail = audit?.detail;
+    const info = detail && typeof detail === "object" && !Array.isArray(detail) ? detail : null;
+    return {
+      category: p.receiptCategoryName ?? p.feeCategory.name, amount: p.amount, paidMonth: p.paidMonth,
+      date: p.correctionDate, correctedAt: p.deletedAt,
+      correctedBy: typeof info?.correctedByEmail === "string" ? info.correctedByEmail : audit?.user.email ?? null,
+      reason: typeof info?.reason === "string" ? info.reason : null,
+    };
+  });
+  const correctionOptions = params.canCorrect ? payments.flatMap((p, index) =>
+    !p.deletedAt ? [{ paymentId: p.id, ...items[index] }] : [],
+  ) : [];
   const totalAmount = payments.reduce((sum, p) => sum.plus(p.amount), new Prisma.Decimal(0)).toNumber();
   return {
       printAllowed: !first.externalReceipt && process.env.FEE_RECEIPT_PRINTING !== "disabled",
       externalReceipt: first.externalReceipt,
       receiptNumber: params.receiptNumber, school: school ?? {}, student: receiptStudentDetails(first),
       paymentDate: first.paymentDate, paymentMethod: first.paymentMethod, remarks: first.remarks, receivedFrom: first.receivedFrom,
-      items, totalAmount, corrections, ...feeReceiptTiming(payments),
+      items, totalAmount, corrections, correctionHistory, correctionOptions, ...feeReceiptTiming(payments),
     };
 }
 

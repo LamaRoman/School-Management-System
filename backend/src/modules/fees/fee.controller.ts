@@ -1,6 +1,7 @@
 import type { Request, Response } from "express";
 import { sendSuccess } from "../../shared/http/response";
 import { getSchoolId } from "../auth/auth";
+import { checkSubscriptionAccess } from "../subscriptions/subscription.policy";
 import * as feeConfig from "./configuration/feeConfig.service";
 import * as feeNoticeRegister from "./notices/feeNoticeRegister.service";
 import * as feePayment from "./payments/feePayment.service";
@@ -106,7 +107,7 @@ export async function collectPayments(req: Request, res: Response) {
 }
 
 export async function correctPayment(req: Request, res: Response) {
-  sendSuccess(res, await feePayment.correctPayment(getSchoolId(req), req.ip, req.user!, { id: req.params.id }));
+  sendSuccess(res, await feePayment.correctPayment(getSchoolId(req), req.ip, req.user!, { id: req.params.id, reason: req.body.reason }));
 }
 
 export async function sectionOverview(req: Request, res: Response) {
@@ -118,7 +119,14 @@ export async function studentLedger(req: Request, res: Response) {
 }
 
 export async function getReceipt(req: Request, res: Response) {
-  sendSuccess(res, await feeLedger.getReceipt(getSchoolId(req), { receiptNumber: req.params.receiptNumber }));
+  const user = req.user!;
+  const access = user.subscriptionAccess;
+  // Mirror the existing finance-write role and subscription check. No writable
+  // allocation IDs are provided to read-only users; the DELETE remains guarded.
+  const canCorrect = !!access && (user.role === "ACCOUNTANT" || (user.role === "ADMIN" && access.plan === "BASIC"))
+    && !checkSubscriptionAccess(access, "DELETE", "/fees/payments/id", user.role);
+  res.set("Cache-Control", "private, no-store");
+  sendSuccess(res, await feeLedger.getReceipt(getSchoolId(req), { receiptNumber: req.params.receiptNumber, canCorrect }));
 }
 
 export async function months(_req: Request, res: Response) {

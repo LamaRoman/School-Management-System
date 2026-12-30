@@ -96,6 +96,7 @@ const navGroups: NavGroup[] = [
     collapsible: true,
     items: [
       { href: "/accountant/fees", label: "Fee Overview", icon: Receipt },
+      { href: "/accountant/receipts", label: "Receipts", icon: Receipt },
       { href: "/accountant/accounting", label: "Accounting Overview", icon: BookOpen },
       { href: "/admin/notices", label: "Notice Board", icon: Megaphone },
     ],
