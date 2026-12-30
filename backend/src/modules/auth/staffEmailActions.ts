@@ -7,6 +7,7 @@ import { NotFoundError } from "../../errors/NotFoundError";
 import logger from "../../utils/logger";
 import prisma from "../../utils/prisma";
 import { sendStaffAccountEmail, staffEmailDeliveryConfigured } from "./staffEmailDelivery";
+import { renderStaffAccountHtml } from "./staffAccount.email";
 
 const staffRoles: UserRole[] = ["TEACHER", "ACCOUNTANT"];
 const resendIntervalMs = 60 * 1000;
@@ -15,6 +16,7 @@ const emailActions = {
     path: "/activate-staff-email",
     subject: "Activate your Zentara Shikshya staff email",
     message: "Activate your staff email to unlock your dashboard.",
+    actionLabel: "Activate your email",
     expiresIn: "10 minutes",
     lifetimeMs: 10 * 60 * 1000,
   },
@@ -22,6 +24,7 @@ const emailActions = {
     path: "/reset-password",
     subject: "Reset your Zentara Shikshya password",
     message: "Use this link to set a new staff password.",
+    actionLabel: "Reset your password",
     expiresIn: "10 minutes",
     lifetimeMs: 10 * 60 * 1000,
   },
@@ -29,11 +32,12 @@ const emailActions = {
     path: "/set-up-staff-account",
     subject: "Set up your Zentara Shikshya staff account",
     message: "Set your password and verify your email to start using your staff account.",
+    actionLabel: "Set up your staff account",
     expiresIn: "48 hours",
     lifetimeMs: 48 * 60 * 60 * 1000,
   },
 } satisfies Record<StaffEmailActionKind, {
-  path: string; subject: string; message: string; expiresIn: string; lifetimeMs: number;
+  path: string; subject: string; message: string; actionLabel: string; expiresIn: string; lifetimeMs: number;
 }>;
 const activeStaff: Prisma.UserWhereInput = {
   role: { in: staffRoles }, isActive: true, school: { isActive: true, deleteAfter: null },
@@ -103,6 +107,7 @@ async function sendLink(userId: string, kind: StaffEmailActionKind, schoolId?: s
         `This link can be used once and expires in ${details.expiresIn}.`,
         "If you weren't expecting this email, you can ignore it.",
       ].join("\n\n"),
+      renderStaffAccountHtml({ ...details, link }),
     );
   } catch {
     await prisma.staffEmailAction.deleteMany({ where: { tokenHash } });
