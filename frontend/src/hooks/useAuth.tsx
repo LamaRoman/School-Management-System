@@ -51,7 +51,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     // Server sets the HttpOnly cookie via Set-Cookie header.
     // We ignore the token in the response body (it's there for mobile apps).
     await api.post<{ token: string; user: User }>("/auth/login", { email, password });
-    setUser(await fetchCurrentUser());
+    // Keep the same server-side cookie/profile verification before entering
+    // any protected workspace. A failed check must not report a successful login.
+    const currentUser = await fetchCurrentUser();
+    setUser(currentUser);
+    if (!currentUser) throw new Error("Sign-in could not be verified. Please try again.");
   };
 
   const logout = async () => {
