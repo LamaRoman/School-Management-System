@@ -42,6 +42,12 @@ const baseStyles = `
   th, td { text-align: left; padding: 4px 6px; font-size: 11px; }
   th { border-bottom: 1.5px solid #333; color: #555; font-weight: 600; }
   td { border-bottom: 1px solid #ddd; }
+  .billing-table { border-collapse: collapse; border: 1px solid #738496; table-layout: fixed; }
+  .billing-table th, .billing-table td { border: 1px solid #9aa9b7; vertical-align: top; overflow-wrap: anywhere; }
+  .billing-table td:last-child { font-variant-numeric: tabular-nums; }
+  .billing-table thead { background: #eaf1f5; color: #193a5b; }
+  .billing-table tfoot { background: #e4f3f0; color: #193a5b; font-weight: 700; }
+  .billing-table tfoot th, .billing-table tfoot td { border-top: 2px solid #0f766e; }
   .text-right { text-align: right; }
   .text-center { text-align: center; }
   .bold { font-weight: 700; }
@@ -81,22 +87,13 @@ function buildInvoiceSlipHtml(inv: PrintableNotice): string {
   const student = inv.student || {};
   const phoneLine = school.phone ? ` • ${escapePrintText(school.phone)}` : "";
 
-  // If no items (fully paid), show a "No dues" message
-  const tableHtml =
-    items.length > 0
-      ? `<table>
-          <colgroup><col style="width:70%"><col style="width:30%"></colgroup>
-          <thead><tr><th>Description</th><th class="text-right">Amount</th></tr></thead>
-          <tbody>${items.map((item: PrintLine) => `<tr><td>${escapePrintText(item.category)}${item.carriedFromMonth
-            ? `<br><span class="muted">Carried forward from ${escapePrintText(item.carriedFromMonth)}</span>`
-            : ""}</td><td class="text-right">Rs ${formatFeeAmount(item.amount)}</td></tr>`).join("")}</tbody>
-        </table>`
-      : `<div style="text-align:center;color:#15803d;font-weight:600;font-size:11px;padding:8px 0;">All dues cleared for this month.</div>`;
-
-  const totalAmount = items.length > 0
-    ? sumFeeAmounts(items, (item: { amount: number }) => item.amount || 0)
-    : 0;
-
+  const totalAmount = sumFeeAmounts(items, (item: { amount: number }) => item.amount || 0);
+  const tableHtml = `<table class="billing-table" aria-label="Fee billing table">
+    <colgroup><col style="width:9%"><col style="width:38%"><col style="width:22%"><col style="width:31%"></colgroup>
+    <thead><tr><th class="text-center">S.N.</th><th>Particulars</th><th>Fee month</th><th class="text-right">Amount (Rs)</th></tr></thead>
+    <tbody>${items.length ? items.map((item: PrintLine,i:number) => `<tr><td class="text-center">${i+1}</td><td>${escapePrintText(item.category)}${item.carriedFromMonth ? '<br><span class="muted">Carried forward</span>' : ""}</td><td>${escapePrintText(item.paidMonth || item.carriedFromMonth || "—")}</td><td class="text-right">${formatFeeAmount(item.amount)}</td></tr>`).join("") : '<tr><td colspan="4" class="text-center">All dues cleared for this month.</td></tr>'}</tbody>
+    <tfoot><tr><th scope="row" colspan="3" class="text-right">Total Due</th><td class="text-right">Rs ${formatFeeAmount(totalAmount)}</td></tr></tfoot>
+    </table>`;
   return `
     <div class="cell-header">
       <b>${escapePrintText(school.name || school.nameNp || "School")}</b>
@@ -114,7 +111,6 @@ function buildInvoiceSlipHtml(inv: PrintableNotice): string {
     </div>
     ${tableHtml}
     <div class="cell-spacer"></div>
-    ${totalAmount > 0 ? `<div class="cell-total">Total Due: Rs ${formatFeeAmount(totalAmount)}</div>` : ""}
     <div class="cell-note">For payment information only. This is not a tax invoice or proof of payment.</div>
     ${brandFooter(inv.brand)}
   `;
@@ -194,11 +190,11 @@ export function printReceipt(receipt: PrintableReceipt) {
     <div><span class="label">Method:</span> <b>${escapePrintText(receipt.paymentMethod==="STUDENT_CREDIT"?"Refund credit applied (noncash)":receipt.paymentMethod || "Cash")}</b></div>
     ${receipt.receivedFrom ? `<div><span class="label">Received from:</span> <b>${escapePrintText(receipt.receivedFrom)}</b></div>` : ""}
   </div>
-  <table>
-    <colgroup><col style="width:60%"><col style="width:20%"><col style="width:20%"></colgroup>
-    <thead><tr><th>Description</th><th>Month</th><th class="text-right">Amount</th></tr></thead>
-    <tbody>${receipt.items.map((item: PrintLine) => `<tr><td>${escapePrintText(item.category)}</td><td class="muted">${escapePrintText(item.paidMonth || "—")}${item.paidMonth && receipt.advanceMonths?.includes(item.paidMonth) ? "<br>Advance" : ""}</td><td class="text-right">Rs ${formatFeeAmount(item.amount)}</td></tr>`).join("")}</tbody>
-    <tfoot><tr class="total-row"><td colspan="2" class="text-right">Total</td><td class="text-right">Rs ${formatFeeAmount(receipt.totalAmount)}</td></tr></tfoot>
+  <table class="billing-table" aria-label="Fee billing table">
+    <colgroup><col style="width:9%"><col style="width:38%"><col style="width:22%"><col style="width:31%"></colgroup>
+    <thead><tr><th class="text-center">S.N.</th><th>Particulars</th><th>Fee month</th><th class="text-right">Amount (Rs)</th></tr></thead>
+    <tbody>${receipt.items.map((item: PrintLine,i:number) => `<tr><td class="text-center">${i+1}</td><td>${escapePrintText(item.category)}</td><td>${escapePrintText(item.paidMonth || "—")}${item.paidMonth && receipt.advanceMonths?.includes(item.paidMonth) ? "<br>Advance" : ""}</td><td class="text-right">${formatFeeAmount(item.amount)}</td></tr>`).join("")}</tbody>
+    <tfoot><tr><th scope="row" colspan="3" class="text-right">Total received</th><td class="text-right">Rs ${formatFeeAmount(receipt.totalAmount)}</td></tr></tfoot>
   </table>
   ${corrections.length ? `<p><strong>${corrections.length === receipt.items.length ? "Voided receipt" : "Partially corrected receipt"}</strong></p>
   <ul>${corrections.map(entry => `<li>${escapePrintText(entry.category)}${entry.paidMonth ? ` (${escapePrintText(entry.paidMonth)})` : ""} · Rs ${formatFeeAmount(entry.amount)} reversed${entry.date ? ` on ${escapePrintText(entry.date)}` : ""}</li>`).join("")}</ul><p class="text-right bold">Net recorded: Rs ${formatFeeAmount((Math.round(receipt.totalAmount*100)-corrections.reduce((sum,entry)=>sum+Math.round(entry.amount*100),0))/100)}</p>` : ""}

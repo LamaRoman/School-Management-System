@@ -61,7 +61,7 @@ it("sends exactly once on manual confirmation, tracks accepted, and preserves ac
  const [x,y]=await Promise.all([post(acc,body),post(acc,body)]);
  expect([x.status,y.status]).toEqual([200,200]);expect(deliver).toHaveBeenCalledTimes(1);
  expect(deliver.mock.calls[0][0]).toBe(email);
- expect(deliver.mock.calls[0][1].html).toContain("Zentara");expect(deliver.mock.calls[0][1].text).toContain("400.00");
+ expect(deliver.mock.calls[0][1].html).toContain("Zentara");expect(deliver.mock.calls[0][1].html).toContain('aria-label="Fee billing table"');expect(deliver.mock.calls[0][1].html).toContain("<tfoot>");expect(deliver.mock.calls[0][1].text).toContain("400.00");
  const again=await post(acc,payload(receipt(),p)).expect(200);expect(again.body.data.replayed).toBe(true);
  expect(deliver).toHaveBeenCalledTimes(1);
  const view=(await get(admin,receipt()).expect(200)).body.data;
@@ -73,7 +73,7 @@ it("uses current outstanding notice, and only sends to the currently linked guar
  const p=(await get(acc,notice()).expect(200)).body.data;
  expect(p.document.total).toBe(600);
  const html=renderFeeDocumentEmail(p.document).html;
- expect(html).toContain("Fee period");expect(html).toContain("Notice issued (BS)");
+ expect(html).toContain("Fee period");expect(html).toContain("Amount (Rs)");expect(html).toContain("S.N.");expect(html).toContain("Total due");expect(html).toContain("Notice issued (BS)");
  expect(html).toContain("Section "+a.section.name);expect(html).toContain("www.zentaralabs.com");
  expect(html).not.toContain('>Reference</td>');
  const rejected=deliver.mockResolvedValueOnce({status:"REJECTED"});

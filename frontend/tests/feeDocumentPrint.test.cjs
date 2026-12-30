@@ -15,7 +15,7 @@ test("notice student card retains exact details, due amount, dates, brand and pr
  const {api,html}=setup();api.printInvoice(invoice);
  const doc=html();
  for(const val of ["notice-student","Aarav &lt;Rai&gt;","Grade V · Section A · Roll 3","2083/09/16","2083/09/30","FN-TEST-1","3,500.00","www.zentaralabs.com","+977 9761154213"])assert.ok(doc.includes(val),val);
- assert.ok(!doc.includes("school.zentaralabs.com"));
+ assert.ok(!doc.includes("school.zentaralabs.com"));assert.match(doc,/<table class="billing-table"/);assert.match(doc,/<tfoot>/);assert.match(doc,/Amount \(Rs\)/);
  assert.ok(!doc.includes("<Rai>"));
 });
 test("bulk compact slips retain the card and company footer for all notices",()=>{
@@ -25,6 +25,6 @@ test("bulk compact slips retain the card and company footer for all notices",()=
 });
 test("receipt preserves original layout and uses the exact company footer",()=>{
  const {api,html}=setup();api.printReceipt({school,student,receiptNumber:"RCP-TEST",paymentDate:"2083/09/16",paymentMethod:"CASH",items:[{category:"Tuition",amount:1000,paidMonth:"Poush"}],totalAmount:1000});
- assert.ok(html().includes('class="info-grid"'));assert.ok(!html().includes('class="notice-student"'));
+ assert.ok(html().includes('class="info-grid"'));assert.match(html(),/class="billing-table"/);assert.match(html(),/<tfoot>/);assert.ok(!html().includes('class="notice-student"'));
  assert.ok(html().includes("www.zentaralabs.com"));assert.ok(html().includes("1,000.00"));assert.ok(!html().includes("school.zentaralabs.com"));
 });
