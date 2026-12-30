@@ -42,7 +42,7 @@ export default function LoginPage() {
       <div className="w-full max-w-md">
         {/* Header */}
         <div className="text-center mb-8">
-          <h1 className="font-display text-3xl font-bold text-primary">Zentara <span className="text-accent">शिक्षा</span></h1>
+          <h1 className="font-display text-4xl font-bold text-primary">Zentara <span className="text-accent">शिक्षा</span></h1>
           <p className="text-gray-600 text-base font-medium mt-2">A complete digital solution for modern schools</p>
         </div>
         {/* Form */}
