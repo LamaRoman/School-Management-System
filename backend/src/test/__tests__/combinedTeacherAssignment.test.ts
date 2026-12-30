@@ -118,3 +118,56 @@ it("applies the same temporary expiry to every explicit grant and excludes expir
  expect(mine.classTeacherSections.map((x:any)=>x.sectionId)).not.toContain(section.id);
  expect(mine.subjectAssignments.map((x:any)=>x.sectionId)).not.toContain(section.id);
 });
+
+const subjectEndpoint = "/teacher-assignments/subjects";
+const subjectBody = (sectionId:string, extras:Record<string,unknown>={}) => ({teacherId,sectionId,isClassTeacher:false,subjectIds:[english,math],...extras});
+const subjectPost = (sectionId:string, extras:Record<string,unknown>={}, token=admin) => request(app).post(subjectEndpoint).set("Authorization",token).send(subjectBody(sectionId,extras));
+
+it("subject bulk creates only explicit subject roles, never class attendance or unassigned marks access",async()=>{
+  const section=await newSection();const student=await createTestStudent(section.id);
+  const response=await subjectPost(section.id).expect(201);
+  expect(response.body.data).toHaveLength(2);
+  const saved=await rows(section.id);
+  expect(saved).toHaveLength(2);expect(saved.every(x=>!x.isClassTeacher)).toBe(true);
+  expect(saved.map(x=>x.subjectId).sort()).toEqual([english,math].sort());
+  const mine=(await request(app).get("/teacher-assignments/my").set("Authorization",teacherAuth).expect(200)).body.data;
+  expect(mine.classTeacherSections.map((x:any)=>x.sectionId)).not.toContain(section.id);
+  expect(mine.subjectAssignments.filter((x:any)=>x.sectionId===section.id).map((x:any)=>x.subjectId).sort()).toEqual([english,math].sort());
+  await request(app).post("/daily-attendance/bulk").set("Authorization",teacherAuth).send({sectionId:section.id,date:"2083/08/24",academicYearId:ctx.year.id,records:[{studentId:student.id,status:"PRESENT"}]}).expect(403);
+  const marks=(subjectId:string,studentId=student.id)=>request(app).post("/marks/bulk").set("Authorization",teacherAuth).send({subjectId,examTypeId,academicYearId:ctx.year.id,marks:[{studentId,theoryMarks:80}]});
+  await marks(english).expect(200);await marks(math).expect(200);await marks(science).expect(403);await marks(english,ctx.student.id).expect(403);
+});
+it("subject bulk rejects anonymous, teacher, accountant, and foreign tenants",async()=>{
+ const section=await newSection();
+ await request(app).post(subjectEndpoint).send(subjectBody(section.id)).expect(401);
+ await subjectPost(section.id,{},teacherAuth).expect(403);await subjectPost(section.id,{},accountantAuth).expect(403);
+ await subjectPost(section.id,{teacherId:foreignTeacher}).expect(404);
+ await subjectPost(foreign.section.id,{subjectIds:[foreignSubject]}).expect(404);
+ expect(await rows(section.id)).toEqual([]);expect(await rows(foreign.section.id)).toEqual([]);
+});
+it("subject bulk refuses class escalation, unselected subjects, ambiguous or duplicate selections",async()=>{
+ const section=await newSection();
+ for (const invalid of [{isClassTeacher:true},{isClassTeacher:null},{subjectIds:[]},{subjectIds:[english,english]},{subjectId:science},{classTeacher:true}]) await subjectPost(section.id,invalid).expect(400);
+ await subjectPost(section.id,{subjectIds:[english,otherGradeSubject]}).expect(404);
+ await subjectPost(section.id,{subjectIds:[english,foreignSubject]}).expect(404);
+ expect(await rows(section.id)).toEqual([]);
+});
+it("subject bulk is atomic for pre-existing or concurrent grants",async()=>{
+ const section=await newSection();
+ await subjectPost(section.id,{subjectIds:[english]}).expect(201);
+ await subjectPost(section.id).expect(400);
+ expect(await rows(section.id)).toMatchObject([{subjectId:english,isClassTeacher:false}]);
+ const another=await newSection();
+ const results=await Promise.all([subjectPost(another.id),subjectPost(another.id,{subjectIds:[math,science]})]);
+ expect(results.map(r=>r.status).sort()).toEqual([201,400]);
+ const saved=await rows(another.id);expect(saved).toHaveLength(2);expect(saved.every(x=>!x.isClassTeacher)).toBe(true);
+ expect(saved.map(x=>x.subjectId).sort()).toEqual((results[0].status===201?[english,math]:[math,science]).sort());
+});
+it("subject bulk uses one expiry and expired grants confer no subject access",async()=>{
+ const section=await newSection(); const expiresAt=new Date(Date.now()+60_000);
+ await subjectPost(section.id,{isTemporary:true,expiresAt:expiresAt.toISOString()}).expect(201);
+ const saved=await rows(section.id);expect(saved).toHaveLength(2);expect(saved.every(x=>!x.isClassTeacher&&x.isTemporary&&x.expiresAt?.getTime()===expiresAt.getTime())).toBe(true);
+ await fixturePrisma.teacherAssignment.updateMany({where:{sectionId:section.id},data:{expiresAt:new Date(Date.now()-1000)}});
+ const mine=(await request(app).get("/teacher-assignments/my").set("Authorization",teacherAuth).expect(200)).body.data;
+ expect(mine.subjectAssignments.map((x:any)=>x.sectionId)).not.toContain(section.id);
+});

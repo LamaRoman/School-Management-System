@@ -21,6 +21,18 @@ export const createClassWithSubjectsSchema = createTeacherAssignmentSchema.super
   }
 });
 
+// Explicit subject-only bulk endpoint; it cannot grant class teacher access.
+export const createSubjectAssignmentsSchema = z.object({
+  teacherId: z.string().min(1),
+  sectionId: z.string().min(1),
+  subjectId: z.null().optional(),
+  subjectIds: z.array(z.string().min(1)).min(1).max(50).refine(ids => new Set(ids).size === ids.length, "Select each subject only once"),
+  isClassTeacher: z.literal(false),
+  isTemporary: z.boolean().default(false),
+  expiresAt: z.string().nullable().optional(),
+}).strict();
+export type CreateSubjectAssignments = z.infer<typeof createSubjectAssignmentsSchema>;
+
 const optionalQueryValue = z.preprocess(value => value ? String(value) : undefined, z.string().optional());
 
 export const teacherAssignmentQuerySchema = z.object({

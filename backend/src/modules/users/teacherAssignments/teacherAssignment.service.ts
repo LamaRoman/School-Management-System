@@ -3,7 +3,7 @@ import { ForbiddenError } from "../../../errors/ForbiddenError";
 import { NotFoundError } from "../../../errors/NotFoundError";
 import { verifySection, verifySubjectInSection, verifySubjectsInGrade, verifyTeacher } from "../../schools/schoolScope";
 import * as assignmentsRepository from "./teacherAssignment.repository";
-import type { CreateTeacherAssignment, TeacherAssignmentQuery } from "./teacherAssignment.validation";
+import type { CreateTeacherAssignment, CreateSubjectAssignments, TeacherAssignmentQuery } from "./teacherAssignment.validation";
 
 const classTeacherTaken = "This section already has a class teacher. Remove the existing one first.";
 
@@ -106,6 +106,25 @@ export async function create(schoolId: string, input: CreateTeacherAssignment) {
     if (isClassTeacher && assignmentsRepository.isUniqueConstraintError(error)) {
       throw new BusinessRuleError(subjectIds.length ? "A class or selected subject assignment already exists. No assignments were saved." : classTeacherTaken);
     }
+    throw error;
+  }
+}
+
+export async function createSubjects(schoolId: string, input: CreateSubjectAssignments) {
+  const { teacherId, sectionId, subjectIds, isTemporary, expiresAt } = input;
+  await verifyTeacher(teacherId, schoolId);
+  const section = await verifySection(sectionId, schoolId);
+  await verifySubjectsInGrade(subjectIds, section.gradeId);
+  const duplicateMessage = "This teacher is already assigned to one of the selected subjects. No assignments were saved.";
+  if (await assignmentsRepository.findAnySubjectAssignment(teacherId, sectionId, subjectIds)) {
+    throw new BusinessRuleError(duplicateMessage);
+  }
+  try {
+    return await assignmentsRepository.createSubjects(schoolId, {
+      teacherId, sectionId, isTemporary, expiresAt: expiresAt ? new Date(expiresAt) : null,
+    }, subjectIds);
+  } catch (error) {
+    if (assignmentsRepository.isUniqueConstraintError(error)) throw new BusinessRuleError(duplicateMessage);
     throw error;
   }
 }
