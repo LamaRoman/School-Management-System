@@ -28,6 +28,10 @@ describe("additional report-card designs", () => {
       expect(html).not.toContain("Work &amp; review");
       expect(html).not.toContain(">Comments<");
     });
+    it.each([[2.5, "2.50"], [3.7, "3.70"], [3.4, "3.40"], [4, "4.00"], [0, "0.00"], [3.14, "3.14"], [null, "—"], ["", "—"]])("displays overall GPA %s as %s, preserving missing GPA", (overallGpa, display) => {
+      const html = buildReportCardHtml({ ...sample, overallGpa }, "color", cols);
+      expect(html).toContain(`<span>Grade Points Average</span><strong>${display}</strong>`);
+    });
     it("honors hidden columns, attendance, comments, promotion and school-name configuration", () => {
       const html = buildReportCardHtml({ ...sample, promoted: true, promotedTo: "VI" }, "bw", {
         ...cols, showTheoryPrac:false, showGrade:false, showGpa:false, showAttendance:false, showPromotion:false, showNepaliName:true,
