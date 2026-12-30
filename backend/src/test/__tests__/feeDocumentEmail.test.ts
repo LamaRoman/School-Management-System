@@ -61,7 +61,7 @@ it("sends exactly once on manual confirmation, tracks accepted, and preserves ac
  const [x,y]=await Promise.all([post(acc,body),post(acc,body)]);
  expect([x.status,y.status]).toEqual([200,200]);expect(deliver).toHaveBeenCalledTimes(1);
  expect(deliver.mock.calls[0][0]).toBe(email);
- expect(deliver.mock.calls[0][1].html).toContain("Zentara");expect(deliver.mock.calls[0][1].html).toContain('aria-label="Fee billing table"');expect(deliver.mock.calls[0][1].html).toContain("<tfoot>");expect(deliver.mock.calls[0][1].text).toContain("400.00");
+ expect(deliver.mock.calls[0][1].html).toContain("Zentara");expect(deliver.mock.calls[0][1].html).toContain('aria-label="Fee billing table"');expect(deliver.mock.calls[0][1].html).toContain("<tfoot>");expect(deliver.mock.calls[0][1].html).toContain("Receipt no.");expect(deliver.mock.calls[0][1].html).toContain("Payment date (BS)");expect(deliver.mock.calls[0][1].html).not.toContain(">Reference</td>");expect(deliver.mock.calls[0][1].text).toContain("400.00");
  const again=await post(acc,payload(receipt(),p)).expect(200);expect(again.body.data.replayed).toBe(true);
  expect(deliver).toHaveBeenCalledTimes(1);
  const view=(await get(admin,receipt()).expect(200)).body.data;
