@@ -87,7 +87,7 @@ export default function LoginPage() {
               </div>
             </div>
             <button type="submit" disabled={busy || Boolean(user)} className="btn-primary w-full py-3">
-              {loading ? "Checking session…" : workspace ? "Opening workspace…" : submitting ? "Signing in..." : "Sign In"}
+              {submitting ? "Signing in..." : "Sign In"}
             </button>
             {user && !workspace && !loading && (
               <div role="alert" className="text-center text-sm">

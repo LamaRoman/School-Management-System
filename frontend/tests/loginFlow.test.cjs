@@ -16,6 +16,8 @@ test("login renders the form during session verification and prevents submit unt
   const src = read("features/auth/LoginPage.tsx");
   assert.match(src, /if \(loading \|\| submitting \|\| user\) return;/);
   assert.match(src, /type="submit" disabled=\{busy \|\| Boolean\(user\)\}/);
+  assert.doesNotMatch(src, /Checking session|Opening workspace/);
+  assert.match(src, /submitting \? "Signing in\.\.\." : "Sign In"/);
   assert.match(src, /if \(!loading && workspace\) router\.replace\(workspace\)/);
   assert.doesNotMatch(src, /router\.(?:push|replace)\("\/"\)/);
   assert.match(read("features/auth/HomePage.tsx"), /export \{ default \} from "\.\/LoginPage"/);
