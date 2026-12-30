@@ -63,7 +63,7 @@ const server = app.listen(env.PORT, () => {
   void runSchoolDeletion();
   if (subscriptionRemindersEnabled()) void runSubscriptionReminderSchedule();
   if(autoRecognitionConfig().enabled)void runFeeRecognitionSchedule();
-  else if(process.env.AUTO_FEE_RECOGNITION_ENABLED==="true")logger.warn("Automatic fee recognition requires a valid AUTO_FEE_RECOGNITION_START_BS cutoff; disabled.");
+
 });
 
 // ─── Graceful shutdown ────────────────────────────────────

@@ -8,7 +8,7 @@ import { feeReceiptParties } from "../fees/payments/feeReceiptSnapshot.service";
 import { feeReceiptTiming,todayInNepalBS } from "../fees/payments/feeReceiptDate.service";
 import { financialStatements as buildFinancialStatements } from "./financialReports/financialStatements.service";
 import { autoRecognitionConfig } from "../fees/accounting/autoFeeRecognition.config";
-import { previewFeeRecognition,recognizeFeeMonth } from "../fees/accounting/feeRecognition.service";
+import { previewFeeRecognition } from "../fees/accounting/feeRecognition.service";
 import { groupByKey } from "../fees/billing/feeObligations.service";
 import { feeClearingDetails } from "../fees/accounting/feeClearing.service";
 import { billBalances,billPartyActivity } from "./bills/bills.service";
@@ -66,17 +66,7 @@ export async function previewRecognition(schoolId: string, query: z.infer<typeof
   const { data } = await repository.inTransaction(tx => previewFeeRecognition(tx, { schoolId, academicYearId, month }),
     { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
   const automatic=autoRecognitionConfig();
-  return {...data,automaticEnabled:automatic.enabled,automaticFrom:automatic.from};
-}
-
-export async function postRecognition(schoolId: string, actor: AuthPayload, body: z.infer<typeof validation.postRecognitionSchema>) {
-  const { academicYearId, month, fingerprint } = body;
-
-  const result = await repository.inTransaction(async tx => {
-    await lockBooks(tx, schoolId);
-    return recognizeFeeMonth(tx, { schoolId, academicYearId, month }, fingerprint, actor.userId);
-  }, { timeout: 15000 });
-  return result;
+  return {...data,automaticEnabled:automatic.enabled};
 }
 
 export async function listLedgers(schoolId: string, query: z.infer<typeof validation.listLedgersSchema>) {

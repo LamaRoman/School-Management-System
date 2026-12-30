@@ -40,7 +40,7 @@ export default function AccountingWorkspace() {
         ? <InventoryWorkspace key={view} view={view} readOnly={readOnly} ledgers={ledgers.data ?? []} />
         : view === "journals" ? <DayBook />
         : view === "reconciliation" ? <BankReconciliation readOnly={readOnly} />
-        : view === "feeRecognition" ? <FeeRecognition readOnly={readOnly} />
+        : view === "feeRecognition" ? <FeeRecognition />
         : view === "bills" ? <Bills />
         : view === "reports" ? <AccountingReports ledgers={ledgers.data ?? []} ledgerId={statementLedger} onLedgerChange={setStatementLedger}
           initialReport={navigation.view === "reports" ? navigation.report : undefined} />
