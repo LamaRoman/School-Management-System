@@ -37,6 +37,39 @@ export async function listPlacements(schoolId: string, mode: Mode, search: strin
   return rows.map(row => ({ ...row, ...(mode === "returning" ? returningOptions(row.section.grade, year.grades) : {}) }));
 }
 
+/** Name search deliberately returns all relevant same-school matches rather than
+ * guessing whether two people with the same name are the same student. */
+export async function findAdmissionMatches(schoolId: string, search: string) {
+  const year = await prisma.academicYear.findFirst({ where: { schoolId, isActive: true }, select: { id: true, yearBS: true, grades: { select: { id: true, name: true, displayOrder: true } } } });
+  const [students, applications] = await Promise.all([
+    prisma.student.findMany({ where: { ...scope(schoolId), name: { contains: search, mode: "insensitive" } },
+      select: { ...selection, dateOfBirth: true, guardianName: true, fatherName: true, motherName: true },
+      orderBy: [{ name: "asc" }, { id: "asc" }], take: 51 }),
+    year ? prisma.admission.findMany({ where: { academicYearId: year.id, academicYear: { schoolId }, applyingForGrade: { academicYearId: year.id, academicYear: { schoolId } },
+      status: { in: ["PENDING", "APPROVED"] }, studentName: { contains: search, mode: "insensitive" } },
+      select: { id: true, studentName: true, status: true, dateOfBirth: true, guardianName: true, fatherName: true, motherName: true, applyingForGrade: { select: { name: true } } },
+      orderBy: [{ studentName: "asc" }, { id: "asc" }], take: 51 }) : Promise.resolve([]),
+  ]);
+  const yearIds = [...new Set(students.map(row => row.section.grade.academicYear.id))];
+  const maxOrders = await prisma.grade.groupBy({ by: ["academicYearId"], where: { academicYearId: { in: yearIds }, academicYear: { schoolId } }, _max: { displayOrder: true } });
+  const maxByYear = new Map(maxOrders.map(row => [row.academicYearId, row._max.displayOrder]));
+  const currentMax = year?.grades.length ? Math.max(...year.grades.map(g => g.displayOrder)) : null;
+  const matches = students.slice(0, 50).map(row => {
+    const { guardianName, fatherName, motherName, ...record } = row;
+    const source = row.section.grade;
+    const options = year ? returningOptions(source, year.grades) : { nextGrade: null, sameGrade: null };
+    const older = !!year && !source.academicYear.isActive && /^\d{4}$/.test(source.academicYear.yearBS) && /^\d{4}$/.test(year.yearBS) && Number(source.academicYear.yearBS) < Number(year.yearBS);
+    const graduated = older && !options.nextGrade && !!options.sameGrade && maxByYear.get(source.academicYear.id) === source.displayOrder && currentMax === options.sameGrade.displayOrder;
+    const classification = row.status === "GRADUATED" ? "GRADUATED" : !row.isActive || row.status !== "ACTIVE" ? "INACTIVE" :
+      source.academicYear.id === year?.id ? "ENROLLED" : graduated ? "COMPLETED_HIGHEST_GRADE" : older ? "RETURNING" : "UNAVAILABLE";
+    // Completed highest grade is derived from the configured progression, not a
+    // mass update. A still-active historical record can be re-enrolled to repeat.
+    const canReenroll = (classification === "RETURNING" || classification === "COMPLETED_HIGHEST_GRADE") && !!(options.sameGrade || options.nextGrade);
+    return { ...record, guardianName: guardianName || fatherName || motherName || null, classification, canReenroll, ...(canReenroll ? options : {nextGrade:null,sameGrade:null}) };
+  });
+  return { students: matches, applications: applications.slice(0,50).map(({ guardianName, fatherName, motherName, ...record }) => ({ ...record, guardianName: guardianName || fatherName || motherName || null })), hasMore: students.length > 50 || applications.length > 50 };
+}
+
 async function verifyMove(tx: Client, schoolId: string, studentId: string, sectionId: string, mode: Mode) {
   const student = await tx.student.findFirst({ where: { id: studentId, ...scope(schoolId), ...active }, select: selection });
   if (!student) throw new NotFoundError("Student not found or access denied");

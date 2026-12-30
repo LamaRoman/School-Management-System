@@ -96,3 +96,41 @@ it("rejects new-year fee collection before re-admission without changing old rec
  expect(response.body.error).toContain("Re-enroll the returning student");
  expect(await fixturePrisma.feePayment.count({where:{studentId:student.id}})).toBe(0);
 });
+
+const findMatches=(authorization:string, search:string)=>request(app).get("/admissions/search-students").set("Authorization",authorization).query({search});
+it("unified search distinguishes same-name returning, enrolled and pending records without leaking another school or photos",async()=>{
+ const a=await fixturePrisma.student.create({data:{name:"Matching Name",sectionId:oldSection,rollNo:41,dateOfBirth:"2072/01/01",guardianName:"Guardian A",guardianPhone:"9999999999",photo:"private-photo"}});
+ const b=await fixturePrisma.student.create({data:{name:"Matching Name",sectionId:nextSection,rollNo:42,dateOfBirth:"2073/02/02",fatherName:"Guardian B"}});
+ const c=await fixturePrisma.student.create({data:{name:"Matching Name",sectionId:foreignSection,rollNo:43,dateOfBirth:"2074/03/03",guardianName:"Foreign"}});
+ await fixturePrisma.student.createMany({data:[{name:"Matching Name",sectionId:oldSection,rollNo:44,dateOfBirth:"2071/04/04",guardianName:"Guardian D"},{name:"Matching Name",sectionId:nextSectionB,rollNo:45,dateOfBirth:"2072/05/05",guardianName:"Guardian E"},{name:"Matching Name",sectionId:oldSection,rollNo:46,dateOfBirth:"2073/06/06",guardianName:"Guardian F",isActive:false}]});
+ const draft=await fixturePrisma.admission.create({data:{studentName:"Matching Name",dateOfBirth:"2075/04/04",guardianName:"Guardian C",academicYearId:newYear,applyingForGradeId:(await fixturePrisma.section.findUniqueOrThrow({where:{id:nextSection}})).gradeId,appliedDate:"2084/01/01",status:"PENDING"}});
+ const body=(await findMatches(accountant,"Matching Name").expect(200)).body.data;
+ expect(body.students).toHaveLength(5);
+ for(const query of ["matching", "MATCHING NAME", "name"]) {const partial=(await findMatches(accountant,query).expect(200)).body.data;expect(partial.students.map(row=>row.id).sort()).toEqual(body.students.map(row=>row.id).sort());}expect(body.students).toEqual(expect.arrayContaining([expect.objectContaining({id:a.id,classification:"RETURNING",dateOfBirth:"2072/01/01",guardianName:"Guardian A",nextGrade:expect.objectContaining({name:"Grade VI"}),canReenroll:true}),expect.objectContaining({id:b.id,classification:"ENROLLED",dateOfBirth:"2073/02/02",guardianName:"Guardian B",canReenroll:false})]));
+ expect(body.applications).toEqual([expect.objectContaining({id:draft.id,status:"PENDING",guardianName:"Guardian C"})]);
+ expect(body.students.every(row=>!("guardianPhone" in row)&&!("photo" in row))).toBe(true);
+ expect(body.students.some(row=>row.id===c.id)).toBe(false);
+ expect((await findMatches(foreignAccountant,"Matching Name").expect(200)).body.data.students.map(row=>row.id)).toEqual([c.id]);
+ await findMatches(admin,"Matching Name").expect(200);await findMatches(teacher,"Matching Name").expect(403);
+ await request(app).get("/admissions/search-students").query({search:"Matching"}).expect(401);await findMatches(accountant," ").expect(400);
+ expect((await findMatches(accountant,"No such person 984321").expect(200)).body.data).toEqual({students:[],applications:[],hasMore:false});
+ await enroll(accountant,a.id,nextSectionB,41).expect(200);
+ expect((await findMatches(accountant,"Matching Name").expect(200)).body.data.students).toContainEqual(expect.objectContaining({id:a.id,classification:"ENROLLED",canReenroll:false}));
+});
+it.each([8,10])("derives completion for a school ending at Grade %i and keeps repeat available with no record mutation",async(max)=>{
+ const school=await createTestSchool(); const old=await createTestAcademicYear(school.id,{yearBS:"2083",isActive:false}); const active=await createTestAcademicYear(school.id,{yearBS:"2084"});
+ const sourceGrade=await createTestGrade(old.id,{name:`Grade ${max}`,displayOrder:max});const sameGrade=await createTestGrade(active.id,{name:`Grade ${max}`,displayOrder:max});
+ const source=await createTestSection(sourceGrade.id);const destination=await createTestSection(sameGrade.id);
+ const student=await createTestStudent(source.id,{name:`Highest grade ${max}`,rollNo:1});const auth=await actor(school.id,"ACCOUNTANT");
+ const result=(await findMatches(auth,student.name).expect(200)).body.data.students[0];
+ expect(result).toMatchObject({id:student.id,classification:"COMPLETED_HIGHEST_GRADE",nextGrade:null,sameGrade:{id:sameGrade.id},canReenroll:true});
+ expect(await fixturePrisma.student.findUnique({where:{id:student.id}})).toMatchObject({status:"ACTIVE",sectionId:source.id});
+ await enroll(auth,student.id,destination.id,1).expect(200);expect((await findMatches(auth,student.name).expect(200)).body.data.students[0]).toMatchObject({classification:"ENROLLED",canReenroll:false});
+});
+it("does not call incomplete year setup graduation or expose inactive students as eligible",async()=>{
+ const school=await createTestSchool(); const old=await createTestAcademicYear(school.id,{yearBS:"2083",isActive:false});const active=await createTestAcademicYear(school.id,{yearBS:"2084"});
+ const v=await createTestGrade(old.id,{name:"Grade V",displayOrder:5});await createTestGrade(old.id,{name:"Grade VI",displayOrder:6});const source=await createTestSection(v.id);
+ await createTestGrade(active.id,{name:"Grade V",displayOrder:5});const a=await createTestStudent(source.id,{name:"Setup not complete",rollNo:5});const b=await createTestStudent(source.id,{name:"Setup not complete",rollNo:6});await fixturePrisma.student.update({where:{id:b.id},data:{isActive:false}});
+ const auth=await actor(school.id,"ACCOUNTANT");const matches=(await findMatches(auth,"Setup not complete").expect(200)).body.data.students;
+ expect(matches).toEqual(expect.arrayContaining([expect.objectContaining({id:a.id,classification:"RETURNING",nextGrade:null}),expect.objectContaining({id:b.id,classification:"INACTIVE",canReenroll:false})]));
+});

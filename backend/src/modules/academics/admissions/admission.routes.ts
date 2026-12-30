@@ -10,6 +10,7 @@ import {
 const router = Router();
 const admissionsAccess = authorize("ADMIN", "ACCOUNTANT");
 
+router.get("/search-students", authenticate, admissionsAccess, placement.search);
 router.get("/placements", authenticate, admissionsAccess, placement.authorizePlacement, placement.list);
 router.get("/placements/rolls", authenticate, admissionsAccess, placement.authorizePlacement, placement.rolls);
 router.post("/placements/transfer", authenticate, admissionsAccess, placement.authorizePlacement, validateBody(placement.transferPlacementSchema), placement.transferStudent);

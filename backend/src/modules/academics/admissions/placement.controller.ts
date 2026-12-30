@@ -18,6 +18,10 @@ const transfer = ids.extend({ rollNo: z.number().int().positive().max(2147483647
 const enrollment = transfer.extend({ rollNo: z.number().int().positive().max(2147483647), feeStartMonth: z.string().refine(v => nepaliMonths.includes(v)) }).strict();
 export const transferPlacementSchema = transfer;
 export const returningPlacementSchema = enrollment;
+export async function search(req: Request, res: Response) {
+  const q = z.object({ search: z.string().trim().min(2).max(200) }).parse(req.query);
+  sendSuccess(res, await placements.findAdmissionMatches(getSchoolId(req), q.search));
+}
 export async function list(req: Request, res: Response) {
   const q = z.object({ mode, search: z.string().max(200).default("") }).parse(req.query);
   sendSuccess(res, await placements.listPlacements(getSchoolId(req), q.mode, q.search.trim()));
