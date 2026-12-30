@@ -22,11 +22,12 @@ export default function AdmissionFinder({grades,activeYear,canPlace,disabled,onN
   return <div className="mb-5 space-y-4">
     <section className="card p-5">
       <div className="flex justify-between items-center gap-2"><h2 className="text-lg font-semibold text-primary">Find student</h2><button type="button" className="btn-ghost" disabled={busy} onClick={onClose}>Close</button></div>
-      <p className="text-sm text-slate-600 mt-1">Search the student's name before creating an admission. Check the matching records to see whether they are returning, already enrolled or new to the school.</p>
+      <p className="text-sm text-slate-600 mt-1">Search for an existing student or open application. If you know this is a new student, you can start a new application directly.</p>
       <form className="mt-4 flex flex-wrap gap-2" onSubmit={e=>{e.preventDefault();if(input.trim().length>=2&&!busy){setQuery(input.trim());}}}>
         <input className="input flex-1 min-w-[180px]" aria-label="Search student name" placeholder="Enter student name" value={input} disabled={busy} maxLength={200} onChange={e=>setInput(e.target.value)}/>
         <button className="btn-primary" disabled={busy||input.trim().length<2}><Search size={16}/> Search</button>
       </form>
+      {!ready && !selected && <div className="mt-3"><button type="button" className="btn-outline" disabled={busy || !activeYear} onClick={()=>onNew("")}><UserPlus size={16}/> New application</button></div>}
       {activeYear && <p className="mt-3 text-xs text-slate-500">Active academic year {activeYear.yearBS} B.S.</p>}
       {!activeYear && <p className="mt-3 text-sm text-amber-700">Activate an academic year before enrolling students.</p>}
     </section>

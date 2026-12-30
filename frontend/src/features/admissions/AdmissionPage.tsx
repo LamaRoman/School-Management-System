@@ -6,7 +6,7 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import useSWR, { useSWRConfig } from "swr";
 import { api, getErrorMessage } from "@/lib/api";
 import toast from "react-hot-toast";
-import { Plus, Check, X, UserPlus, Trash2 } from "lucide-react";
+import { Plus, Search, Check, X, UserPlus, Trash2 } from "lucide-react";
 import { useConfirm } from "@/components/ui/ConfirmDialog";
 import { useGrades } from "@/hooks/useReferenceData";
 import { useAuth } from "@/hooks/useAuth";
@@ -244,7 +244,8 @@ function Admissions() {
         </div>
         <div className="flex flex-wrap gap-2">
           {canPlace && <button className="btn-outline" type="button" disabled={submitting || processingPhoto || showForm || (showFinder && !placementMode)} onClick={()=>{setMode(placementMode ? "admit" : "transfer");setShowFinder(false);}}>{placementMode ? "Back to admissions" : "Section transfer"}</button>}
-          <button className="btn-primary" type="button" disabled={submitting || processingPhoto || showForm || (showFinder && !placementMode)} onClick={()=>{setMode("admit");setShowFinder(true);}}><Plus size={16}/> Admission</button>
+          <button className="btn-outline" type="button" disabled={submitting || processingPhoto || showForm || (showFinder && !placementMode)} onClick={()=>{setMode("admit");setShowFinder(true);}}><Search size={16}/> Find student</button>
+          <button className="btn-primary" type="button" disabled={submitting || processingPhoto || showForm || (showFinder && !placementMode) || !activeYear} onClick={()=>{setMode("admit");setShowFinder(false);resetForm();setShowForm(true);setFocusedApplication(null);}}><Plus size={16}/> New Application</button>
         </div>
       </div>
       {placementMode ? <StudentPlacementPanel mode="transfer" grades={grades} activeYear={activeYear}/> : <>
