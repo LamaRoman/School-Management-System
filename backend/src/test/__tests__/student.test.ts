@@ -438,7 +438,7 @@ it("cleans up an application photo when the pending application is deleted", asy
   expect(await fixturePrisma.admissionPhoto.findUnique({ where: { admissionId: body.data.id } })).toBeNull();
 });
 
-it("allows an admin to change a student's section within their school", async () => {
+it("requires the dedicated admissions transfer endpoint for section changes", async () => {
   const student = await createTestStudent(ctx.section.id, { name: "Moving student" });
   const target = await createTestSection(ctx.grade.id, { name: "Transfer destination" });
   const foreign = await createTestSchool({ code: "STF" });
@@ -448,10 +448,9 @@ it("allows an admin to change a student's section within their school", async ()
   const path = "/students/" + student.id;
   const auth = authHeader(adminToken);
 
-  const moved = await request(app).put(path).set("Authorization", auth).send({ sectionId: target.id }).expect(200);
-  expect(moved.body.data.sectionId).toBe(target.id);
+  await request(app).put(path).set("Authorization", auth).send({ sectionId: target.id }).expect(403);
   await request(app).put(path).set("Authorization", auth).send({ sectionId: foreignSection.id }).expect(404, {
     error: "Section not found or access denied",
   });
-  expect((await fixturePrisma.student.findUniqueOrThrow({ where: { id: student.id } })).sectionId).toBe(target.id);
+  expect((await fixturePrisma.student.findUniqueOrThrow({ where: { id: student.id } })).sectionId).toBe(ctx.section.id);
 });

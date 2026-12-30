@@ -3,12 +3,16 @@ import DataState from "@/components/ui/DataState";
 import { BS_MONTH_NAMES, getCurrentBSMonthName } from "@/lib/bsDate";
 import { Suspense, useState } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import useSWR from "swr";
+import useSWR, { useSWRConfig } from "swr";
 import { api, getErrorMessage } from "@/lib/api";
 import toast from "react-hot-toast";
 import { Plus, Check, X, UserPlus, Trash2 } from "lucide-react";
 import { useConfirm } from "@/components/ui/ConfirmDialog";
 import { useGrades } from "@/hooks/useReferenceData";
+import { useAuth } from "@/hooks/useAuth";
+import { useSchoolSubscription } from "@/hooks/useSchoolSubscription";
+import StudentPlacementPanel from "./StudentPlacementPanel";
+import AdmissionFinder from "./AdmissionFinder";
 import { AdmissionForm, newAdmissionForm } from "./AdmissionForm";
 
 interface Admission {
@@ -45,6 +49,13 @@ export default function AdmissionPage() {
 
 function Admissions() {
   const confirm = useConfirm();
+  const { user } = useAuth();
+  const { data: entitlement } = useSchoolSubscription(user?.role === "ADMIN");
+  const canPlace = user?.role === "ACCOUNTANT" || (user?.role === "ADMIN" && entitlement?.plan === "BASIC");
+  const [mode, setMode] = useState<"admit" | "transfer">("admit");
+  const [showFinder, setShowFinder] = useState(false);
+  const { mutate } = useSWRConfig();
+  const [focusedApplication, setFocusedApplication] = useState<string | null>(null);
   const { activeYear, grades, loading } = useGrades();
   const filter = useSearchParams().get("status") ?? "";
   const filterStatus = Object.hasOwn(statusColors, filter) ? filter : "";
@@ -54,7 +65,7 @@ function Admissions() {
     activeYear ? `/admissions?academicYearId=${activeYear.id}` : null
   );
   const allAdmissions = admissionsData ?? [];
-  const admissions = filterStatus ? allAdmissions.filter(admission => admission.status === filterStatus) : allAdmissions;
+  const admissions = allAdmissions.filter(admission => (!filterStatus || admission.status === filterStatus) && (!focusedApplication || admission.id === focusedApplication));
   const [photo, setPhoto] = useState("");
   const [processingPhoto, setProcessingPhoto] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -67,6 +78,7 @@ function Admissions() {
   const [form, setForm] = useState(newAdmissionForm);
 
   const handleFilterChange = (status: string) => {
+    setFocusedApplication(null);
     router.replace(status ? `${pathname}?status=${status}` : pathname, { scroll: false });
   };
 
@@ -105,6 +117,7 @@ function Admissions() {
       toast.success("Admission application created");
       resetForm();
       reloadAdmissions();
+      void mutate(key => typeof key === "string" && key.startsWith("/admissions/search-students?"));
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Could not submit the application.");
     } finally {
@@ -119,6 +132,7 @@ function Admissions() {
       });
       toast.success("Admission approved");
       reloadAdmissions();
+      void mutate(key => typeof key === "string" && key.startsWith("/admissions/search-students?"));
     } catch (err) { toast.error(getErrorMessage(err)); }
   };
 
@@ -139,6 +153,7 @@ function Admissions() {
       });
       toast.success("Admission rejected");
       reloadAdmissions();
+      void mutate(key => typeof key === "string" && key.startsWith("/admissions/search-students?"));
     } catch (err) { toast.error(getErrorMessage(err)); }
   };
 
@@ -163,6 +178,7 @@ function Admissions() {
       setEnrollingId(null);
       setEnrollSectionId("");
       reloadAdmissions();
+      void mutate(key => typeof key === "string" && key.startsWith("/admissions/search-students?"));
     } catch (err) { toast.error(getErrorMessage(err)); }
     finally { setSubmitting(false); }
   };
@@ -173,6 +189,7 @@ function Admissions() {
       await api.delete(`/admissions/${id}`);
       toast.success("Deleted");
       reloadAdmissions();
+      void mutate(key => typeof key === "string" && key.startsWith("/admissions/search-students?"));
     } catch (err) { toast.error(getErrorMessage(err)); }
   };
 
@@ -217,17 +234,21 @@ function Admissions() {
     <div className="card"><DataState kind="error" title="Could not load admissions" retry={() => void reloadAdmissions()}/></div>
   );
 
+  const placementMode = canPlace && mode === "transfer";
   return (
-    <div>
+    <div className="mx-auto max-w-7xl p-4 sm:p-6">
       <div className="flex flex-wrap items-end justify-between gap-3 mb-6">
         <div>
           <h1 className="text-2xl font-display font-bold text-primary">Admissions</h1>
-          <p className="text-sm text-gray-500 mt-1">Manage new student admission applications</p>
+          <p className="text-sm text-gray-500 mt-1">Manage new and returning student admissions</p>
         </div>
-        <button disabled={submitting || processingPhoto} onClick={() => setShowForm(!showForm)} className="btn-primary text-xs">
-          <Plus size={14} /> New Application
-        </button>
+        <div className="flex flex-wrap gap-2">
+          {canPlace && <button className="btn-outline" type="button" disabled={submitting || processingPhoto || showForm || (showFinder && !placementMode)} onClick={()=>{setMode(placementMode ? "admit" : "transfer");setShowFinder(false);}}>{placementMode ? "Back to admissions" : "Section transfer"}</button>}
+          <button className="btn-primary" type="button" disabled={submitting || processingPhoto || showForm || (showFinder && !placementMode)} onClick={()=>{setMode("admit");setShowFinder(true);}}><Plus size={16}/> Admission</button>
+        </div>
       </div>
+      {placementMode ? <StudentPlacementPanel mode="transfer" grades={grades} activeYear={activeYear}/> : <>
+      {showFinder && <AdmissionFinder grades={grades} activeYear={activeYear} canPlace={canPlace} disabled={submitting || processingPhoto || showForm} onClose={()=>setShowFinder(false)} onNew={name=>{setForm({...newAdmissionForm(),studentName:name});setShowForm(true); setFocusedApplication(null);}} onApplication={(id,status)=>{setShowForm(false);handleFilterChange(status);setFocusedApplication(id);setCurrentPage(1);}} onEnrollment={async()=>{await reloadAdmissions();}}/>}
 
       {/* Application Form */}
       {showForm && (
@@ -246,6 +267,7 @@ function Admissions() {
       )}
 
       {/* Status filter */}
+      {focusedApplication && <div className="mb-3 flex justify-between items-center"><span className="text-sm font-medium text-slate-700">Showing the selected application</span><button className="btn-outline" onClick={()=>{setFocusedApplication(null);setCurrentPage(1);}}>Show all applications</button></div>}
       <div className="card flex items-center gap-2 mb-4 p-3 flex-wrap">
         {[
           { key: "", label: `All (${counts.all})` },
@@ -259,7 +281,7 @@ function Admissions() {
             {f.label}
           </button>
         ))}
-        {filterStatus === "PENDING" && counts.pending > 0 && (
+        {filterStatus === "PENDING" && !focusedApplication && counts.pending > 0 && (
           <button onClick={handleApproveAll} className="ml-auto btn-primary text-xs">
             <Check size={14} /> Approve All ({counts.pending})
           </button>
@@ -455,6 +477,7 @@ function Admissions() {
           )}
         </>
       )}
+      </>}
     </div>
   );
 }

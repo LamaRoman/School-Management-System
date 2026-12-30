@@ -76,6 +76,7 @@ const navGroups: NavGroup[] = [
       { href: "/admin/subjects", label: "Subjects", icon: BookOpen },
       { href: "/admin/observations", label: "Observation Setup", icon: Eye },
       { href: "/admin/academic-years", label: "Academic Years", icon: CalendarDays },
+      { href: "/admin/promotion", label: "Year Setup", icon: GraduationCap },
       { href: "/admin/exam-types", label: "Exam Types", icon: ClipboardList },
       { href: "/admin/grading-policy", label: "Grading Policy", icon: Settings },
     ],
@@ -84,7 +85,6 @@ const navGroups: NavGroup[] = [
     label: "Results",
     collapsible: true,
     items: [
-      { href: "/admin/promotion", label: "Promotion", icon: GraduationCap },
       { href: "/admin/certificates", label: "Certificates", icon: Award },
       { href: "/admin/report-reprint", label: "Report Cards", icon: History },
       { href: "/admin/parent-results", label: "Parent Report Access", icon: Eye },

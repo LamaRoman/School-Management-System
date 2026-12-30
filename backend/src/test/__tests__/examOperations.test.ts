@@ -1,5 +1,5 @@
 import request from "supertest";
-import { app, authHeader, cleanDatabase, createTestAcademicYear, createTestGrade, createTestSection, disconnectDatabase, loginAs, fixturePrisma, seedSchoolContext } from "../helpers";
+import { app, authHeader, cleanDatabase, createTestAcademicYear, createTestGrade, createTestSection, createTestUser, disconnectDatabase, loginAs, fixturePrisma, seedSchoolContext } from "../helpers";
 
 beforeAll(cleanDatabase);
 afterAll(async () => {
@@ -64,16 +64,17 @@ it("preserves an exam seat's original grade, section and roll after transfer and
     .query({ examTypeId: exam.id, academicYearId: year.id }).expect(200)).body.data;
 
   const moved = await createTestSection(grade.id, { name: "Moved" });
-  await request(app).post("/promotion/transfer").set("Authorization", auth)
+  const accountant = await createTestUser(school.id,"ACCOUNTANT");
+  const accountantAuth = authHeader((await loginAs(accountant.email)).token);
+  await request(app).post("/admissions/placements/transfer").set("Authorization", accountantAuth)
     .send({ studentId: student.id, newSectionId: moved.id, rollNo: 12 }).expect(200);
   expect(await allocated()).toMatchObject([{ students: [original] }]);
   const nextYear = await createTestAcademicYear(school.id, { yearBS: "2084" });
   const nextGrade = await createTestGrade(nextYear.id, { name: "Next Grade", displayOrder: grade.displayOrder + 1 });
   const nextSection = await createTestSection(nextGrade.id);
-  await request(app).post("/promotion/promote").set("Authorization", auth).send({
-    sourceYearId: year.id, targetYearId: nextYear.id, sourceGradeId: grade.id,
-    promotions: [{ studentId: student.id, action: "PROMOTE", targetSectionId: nextSection.id }],
-  }).expect(200);
+
+  await fixturePrisma.academicYear.update({where:{id:year.id},data:{isActive:false}});
+  await request(app).post("/admissions/placements/returning").set("Authorization",accountantAuth).send({studentId:student.id,newSectionId:nextSection.id,rollNo:12,feeStartMonth:"Baisakh"}).expect(200);
   await request(app).delete(`/seating/rooms/${room.id}`).set("Authorization", auth).expect(200);
   expect(await allocated()).toMatchObject([{ room: { id: room.id }, students: [original] }]);
 });

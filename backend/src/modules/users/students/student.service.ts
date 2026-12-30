@@ -150,7 +150,10 @@ export async function update(schoolId: string, user: Actor, id: string, input: U
 
   const { photo, sectionId, ...fields } = input;
   const destination = user.role === "TEACHER" ? undefined : sectionId;
-  if (destination) await verifySection(destination, schoolId);
+  if (destination) {
+    await verifySection(destination, schoolId);
+    if (destination !== student.sectionId) throw new ForbiddenError("Use Admissions to transfer or re-enroll a student.");
+  }
 
   // Older clients may echo a stored URL or legacy image when editing other fields.
   let replacement: string | null | undefined;
@@ -162,7 +165,7 @@ export async function update(schoolId: string, user: Actor, id: string, input: U
       replacement = null;
     }
   }
-  const updated = await students.update(schoolId, id, { ...fields, sectionId: destination, photo: replacement });
+  const updated = await students.update(schoolId, id, { ...fields, photo: replacement });
   if (replacement !== undefined && student.photo && student.photo !== replacement) {
     await deleteStudentPhoto(student.photo, schoolId);
   }

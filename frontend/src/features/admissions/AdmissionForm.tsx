@@ -31,7 +31,7 @@ export function AdmissionForm({
     <div className="card p-5 mb-6">
       <div className="flex items-center justify-between mb-4">
         <h2 className="font-semibold text-primary">New Admission Application</h2>
-        <button disabled={submitting} onClick={resetForm} className="text-gray-400 hover:text-gray-600"><X size={16} /></button>
+        <button type="button" aria-label="Cancel admission application" disabled={submitting} onClick={resetForm} className="text-gray-400 hover:text-gray-600"><X size={16} /></button>
       </div>
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
         <div>
