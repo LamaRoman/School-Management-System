@@ -76,3 +76,18 @@ export function linkRecognizedPayments(tx: Prisma.TransactionClient, paymentIds:
     data: { recognitionJournalId: journalId },
   });
 }
+
+// Automatic backdated entries must leave the clearing account non-negative on
+// every subsequent posted day, including days with manual clearing adjustments.
+export async function minimumLaterClearingBalance(tx:Prisma.TransactionClient,schoolId:string,ledgerId:string,date:string) {
+  const rows=await tx.$queryRaw<{minimum:Prisma.Decimal|null}[]>`
+    WITH movements AS (
+      SELECT j.posting_date, SUM(l.credit-l.debit) AS movement
+      FROM accounting_lines l JOIN accounting_journals j ON j.id=l.journal_id AND j.school_id=l.school_id
+      WHERE l.school_id=${schoolId} AND l.ledger_id=${ledgerId} GROUP BY j.posting_date
+    ), running AS (
+      SELECT posting_date,SUM(movement) OVER(ORDER BY posting_date) AS balance FROM movements
+    ) SELECT MIN(balance) AS minimum FROM running WHERE posting_date>=${date}
+  `;
+  return rows[0]?.minimum??null;
+}

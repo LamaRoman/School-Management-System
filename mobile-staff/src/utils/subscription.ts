@@ -5,8 +5,8 @@ export const FEATURES = [
   'ACCOUNTANT', 'ADVANCED_FEES', 'ANALYTICS', 'PARENT_PORTAL', 'ACCOUNTING', 'INVENTORY', 'WEBSITE',
 ] as const;
 export type Feature = typeof FEATURES[number];
-export type Plan = 'LEGACY' | 'BASIC' | 'STANDARD' | 'PRO';
-export type SubscriptionStatus = 'LEGACY' | 'ACTIVE' | 'TRIAL' | 'GRACE' | 'EXPIRED' | 'UNASSIGNED';
+export type Plan = 'BASIC' | 'STANDARD' | 'PRO';
+export type SubscriptionStatus = 'ACTIVE' | 'TRIAL' | 'GRACE' | 'EXPIRED' | 'UNASSIGNED';
 export type StaffRole = 'ADMIN' | 'TEACHER' | 'ACCOUNTANT' | 'PARENT';
 export interface Entitlement {
   plan: Plan | null;
@@ -28,8 +28,8 @@ export interface Entitlement {
   planCatalog?: PlanConfig[];
 }
 
-const statuses: SubscriptionStatus[] = ['LEGACY', 'ACTIVE', 'TRIAL', 'GRACE', 'EXPIRED', 'UNASSIGNED'];
-const plans: Plan[] = ['LEGACY', 'BASIC', 'STANDARD', 'PRO'];
+const statuses: SubscriptionStatus[] = ['ACTIVE', 'TRIAL', 'GRACE', 'EXPIRED', 'UNASSIGNED'];
+const plans: Plan[] = ['BASIC', 'STANDARD', 'PRO'];
 function stringList(value: unknown): value is string[] {
   return Array.isArray(value) && value.every((item) => typeof item === 'string');
 }
@@ -89,7 +89,7 @@ export function entitlementEnd(s: Entitlement | null): string | null {
 }
 
 export interface PlanConfig {
-  plan: Exclude<Plan,'LEGACY'>; monthlyPrice:number; annualPrice:number;
+  plan: Plan; monthlyPrice:number; annualPrice:number;
   midMonthlyPrice:number; midAnnualPrice:number; largeMonthlyPrice:number;
   largeAnnualPrice:number; trialDays:number; galleryQuotaMb:number; galleryImageMaxMb:number;
 }
@@ -99,7 +99,7 @@ export const PLAN_COMPARISON = [
   {plan:'PRO', features:['Full accounting & financial statements','Inventory & stock tracking','Website integration, gallery & announcements']},
 ] as const;
 /** Comparison-copy only. Actual entitlement checks remain server-controlled. */
-export function planComparisonInheritance(plan: Exclude<Plan,'LEGACY'>): string | null {
+export function planComparisonInheritance(plan: Plan): string | null {
   return plan === 'STANDARD' ? 'Everything in Basic, plus:' : plan === 'PRO' ? 'Everything in Standard, plus:' : null;
 }
 export function canViewPlanDetails(role?: StaffRole): boolean { return role === 'ADMIN'; }
@@ -107,7 +107,7 @@ export function canViewPlanDetails(role?: StaffRole): boolean { return role === 
 export type SubscriptionAlert = { kind:"payment"|"trial"|"grace"|"expired"|"unassigned"; tone:"amber"|"red"; date?:string; plan?:Plan|null };
 /** Admin dashboard notices only. Exact instants; an advance renewal is not overdue. */
 export function subscriptionAlert(sub: Entitlement | null, now = Date.now()): SubscriptionAlert | null {
-  if (!sub || sub.status === "LEGACY") return null;
+  if (!sub) return null;
   if (sub.status === "UNASSIGNED") return {kind:"unassigned",tone:"red"};
   if (sub.readOnly || sub.status === "EXPIRED") return {kind:"expired",tone:"red",date:sub.graceEnd??sub.periodEnd??sub.trialEnd??undefined,plan:sub.paidPlan??sub.trialPlan};
   const time = (s?:string|null) => s ? Date.parse(s) : NaN;

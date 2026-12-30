@@ -7,6 +7,7 @@ import { assertLiquidFunds,assertPostingDate,createJournal,lockBooks } from "./a
 import { feeReceiptParties } from "../fees/payments/feeReceiptSnapshot.service";
 import { feeReceiptTiming,todayInNepalBS } from "../fees/payments/feeReceiptDate.service";
 import { financialStatements as buildFinancialStatements } from "./financialReports/financialStatements.service";
+import { autoRecognitionConfig } from "../fees/accounting/autoFeeRecognition.config";
 import { previewFeeRecognition,recognizeFeeMonth } from "../fees/accounting/feeRecognition.service";
 import { groupByKey } from "../fees/billing/feeObligations.service";
 import { feeClearingDetails } from "../fees/accounting/feeClearing.service";
@@ -64,7 +65,8 @@ export async function previewRecognition(schoolId: string, query: z.infer<typeof
 
   const { data } = await repository.inTransaction(tx => previewFeeRecognition(tx, { schoolId, academicYearId, month }),
     { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
-  return data;
+  const automatic=autoRecognitionConfig();
+  return {...data,automaticEnabled:automatic.enabled,automaticFrom:automatic.from};
 }
 
 export async function postRecognition(schoolId: string, actor: AuthPayload, body: z.infer<typeof validation.postRecognitionSchema>) {
@@ -154,14 +156,11 @@ export async function updateLedger(schoolId: string, ipAddress: string | undefin
   return ledger;
 }
 
-export async function listJournals(schoolId: string, query: z.infer<typeof validation.listJournalsSchema>) {
-  const limit = 30;
-  const journals = await repository.listJournals(schoolId, query.before, limit);
-  const page = journals.slice(0, limit);
+async function withReceiptDetails<T extends {feeReceiptNumber:string|null}>(schoolId:string,page:T[],tx?:Prisma.TransactionClient) {
   const receiptNumbers = page.flatMap(journal => journal.feeReceiptNumber ?? []);
-  const payments = receiptNumbers.length ? await repository.listJournalReceipts(schoolId, receiptNumbers) : [];
+  const payments = receiptNumbers.length ? await repository.listJournalReceipts(schoolId, receiptNumbers,tx) : [];
   const byReceipt = groupByKey(payments, payment => payment.receiptNumber);
-  const rows = page.map(journal => {
+  return page.map(journal => {
     const items = byReceipt.get(journal.feeReceiptNumber) ?? [];
     return {
       ...journal,
@@ -169,7 +168,40 @@ export async function listJournals(schoolId: string, query: z.infer<typeof valid
       receiptParties: items.length ? feeReceiptParties(items[0]) : null,
     };
   });
+}
+export async function listJournals(schoolId: string, query: z.infer<typeof validation.listJournalsSchema>) {
+  const limit = 30;
+  const journals = await repository.listJournals(schoolId, query.before, limit);
+  const page = journals.slice(0, limit);
+  const rows = await withReceiptDetails(schoolId,page);
   return { journals: rows, nextBefore: journals.length > limit ? page[limit - 1].number : null };
+}
+
+export async function dayBookRegister(schoolId:string,query:z.infer<typeof validation.dayBookRegisterSchema>) {
+  const range=statementRange(query);
+  const filters={...query,...range};
+  if(query.beforeDate) {
+    assertPostingDate(query.beforeDate);
+    if(query.beforeDate<query.from||query.beforeDate>query.to)throw new BusinessRuleError("Page cursor is outside the selected dates.");
+  }
+  return repository.inTransaction(async tx=>{
+  const limit=30,zero=new Prisma.Decimal(0);
+  const [entries,trade]=await Promise.all([repository.listDayBookRegister(schoolId,filters,limit,tx),repository.sumDayBookTrade(schoolId,filters,tx)]);
+  const page=entries.slice(0,limit);
+  const rows=await withReceiptDetails(schoolId,page.map(({stockDocuments,...journal})=>{
+    const document=stockDocuments[0];
+    return {...journal,amount:(document?.total??journal.lines.reduce((total,line)=>total.plus(line.debit),zero)).toFixed(2),
+      party:document?.partyName??document?.partyLedger.name??null,
+      items:document?.lines.map(({itemName,item,...line})=>({...line,item:{...item,name:itemName??item.name}}))??[]};
+  }),tx);
+  const amounts={PURCHASE:zero,SALE:zero,DEBIT_NOTE:zero,CREDIT_NOTE:zero};
+  for(const row of trade)amounts[row.kind]=row._sum.total??zero;
+  const last=page.at(-1);
+  return {vouchers:rows,next:entries.length>limit&&last?{beforeDate:last.postingDate,beforeNumber:last.number}:null,totals:{
+    purchases:amounts.PURCHASE.toFixed(2),purchaseReturns:amounts.DEBIT_NOTE.toFixed(2),netPurchases:amounts.PURCHASE.minus(amounts.DEBIT_NOTE).toFixed(2),
+    sales:amounts.SALE.toFixed(2),salesReturns:amounts.CREDIT_NOTE.toFixed(2),netSales:amounts.SALE.minus(amounts.CREDIT_NOTE).toFixed(2),
+  }};
+  },{isolationLevel:Prisma.TransactionIsolationLevel.RepeatableRead});
 }
 
 export async function dayBook(schoolId: string, query: z.infer<typeof validation.dayBookSchema>) {

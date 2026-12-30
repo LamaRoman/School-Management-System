@@ -83,9 +83,9 @@ export function ConfirmDialogMount() {
       confirmBtn: "bg-amber-600 hover:bg-amber-700 text-white",
     },
     info: {
-      icon: <AlertCircle size={20} className="text-blue-600" />,
-      iconBg: "bg-blue-50",
-      confirmBtn: "bg-primary hover:bg-primary-dark text-white",
+      icon: <AlertCircle size={20} className="text-teal-700" />,
+      iconBg: "bg-teal-50",
+      confirmBtn: "bg-teal-700 hover:bg-teal-800 text-white focus-visible:outline-teal-700",
     },
   }[variant];
 

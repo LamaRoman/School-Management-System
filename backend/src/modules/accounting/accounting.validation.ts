@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { LedgerGroup,Prisma } from "@prisma/client";
+import { LedgerGroup,Prisma,VoucherKind } from "@prisma/client";
 import { nepaliMonths } from "../fees/billing/feeObligations.service";
 
 export const ledgerInput = z.object({
@@ -54,6 +54,12 @@ export const updateLedgerSchema = ledgerInput.extend({ confirmReclassification: 
 export const listJournalsSchema = z.object({ before: z.coerce.number().int().positive().max(2_147_483_647).optional() });
 
 export const dayBookSchema = z.object({ date: reportingDate });
+export const dayBookRegisterSchema = statementRangeSchema.extend({
+  kind: z.nativeEnum(VoucherKind).optional(),
+  search: z.string().trim().max(120).optional(),
+  beforeDate: reportingDate.optional(),
+  beforeNumber: z.coerce.number().int().positive().max(2_147_483_647).optional(),
+}).refine(q => !!q.beforeDate === !!q.beforeNumber, "Provide both parts of the day-book page cursor.");
 
 export const feeClearingSchema = z.object({
   date: reportingDate, page: z.coerce.number().int().min(1).max(100_000).default(1),

@@ -67,6 +67,7 @@ async function verifyRuntimeGrants(prisma) {
       ('staff_email_actions', ARRAY['SELECT','INSERT','UPDATE','DELETE']),
       ('parent_portal_config', ARRAY['SELECT','INSERT','UPDATE']),
       ('parent_payment_proofs', ARRAY['SELECT','INSERT','UPDATE']),
+      ('parent_fee_notice_deliveries', ARRAY['SELECT','INSERT']),
       ('parent_report_overrides', ARRAY['SELECT','INSERT','UPDATE','DELETE'])
     )
     SELECT current_user::text = ${appRole} AND EXISTS (
@@ -85,6 +86,10 @@ async function verifyRuntimeGrants(prisma) {
       SELECT 1 FROM wanted CROSS JOIN LATERAL unnest(privileges) p(privilege)
       WHERE NOT has_table_privilege(current_user,'public.'||table_name,privilege)
     )
+    AND has_table_privilege(${purgeRole},'public.parent_fee_notice_deliveries','SELECT')
+    AND has_table_privilege(${purgeRole},'public.parent_fee_notice_deliveries','DELETE')
+    AND NOT has_table_privilege(current_user,'public.parent_fee_notice_deliveries','UPDATE,DELETE,TRUNCATE')
+    AND NOT has_table_privilege(${purgeRole},'public.parent_fee_notice_deliveries','INSERT,UPDATE,TRUNCATE')
     AND has_table_privilege(${purgeRole},'public.parent_payment_proofs','SELECT')
     AND has_table_privilege(${purgeRole},'public.parent_payment_proofs','DELETE')
     AND has_table_privilege(${purgeRole},'public.parent_report_overrides','SELECT')
@@ -95,7 +100,7 @@ async function verifyRuntimeGrants(prisma) {
     AND NOT has_table_privilege(${purgeRole},'public.parent_payment_proofs','INSERT,UPDATE,TRUNCATE')
     AND NOT has_table_privilege(${purgeRole},'public.subscription_events','SELECT,INSERT,UPDATE,DELETE,TRUNCATE')
     AND (SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
-      WHERE n.nspname='public' AND c.relname IN ('parent_payment_proofs','parent_report_overrides') AND relrowsecurity)=2
+      WHERE n.nspname='public' AND c.relname IN ('parent_payment_proofs','parent_report_overrides','parent_fee_notice_deliveries') AND relrowsecurity)=3
     AS valid
   `;
   if (!result?.valid) {

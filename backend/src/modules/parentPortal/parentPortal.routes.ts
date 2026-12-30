@@ -12,6 +12,7 @@ import { ForbiddenError } from "../../errors/ForbiddenError";
 import { ConflictError } from "../../errors/ConflictError";
 import { NotFoundError } from "../../errors/NotFoundError";
 import { studentLedger } from "../fees/billing/feeLedger.service";
+import { autoRecognizeReceipt } from "../fees/accounting/autoFeeRecognition.service";
 import { collectPayments } from "../fees/payments/feePayment.service";
 import { canonicalBankReference,findSchoolBankReference } from "../fees/payments/feePayment.repository";
 import { collectPaymentsSchema, ledgerQuery } from "../fees/fee.validation";
@@ -22,6 +23,8 @@ import { buildReportCardHtml } from "../reportCardPreview/reportCardHtml";
 import {getColumnSettings,getObservations} from "../reportCardPreview/reportCardPreview.service";
 import { buildFinalReportData, buildTermReportData, serializeReport } from "../exams/reportCards/reportCard.service";
 import { sendSuccess } from "../../shared/http/response";
+
+import { deliverySchema, sendParentFeeNotices, listSentFeeNotices, listChildFeeNotices } from "./parentFeeNotices.service";
 
 const router = Router();
 router.use(authenticate);
@@ -85,13 +88,24 @@ router.put("/config",authorize("SUPER_ADMIN"),async(req,res)=>{
   await prisma.$transaction(async tx=>{const prior=await tx.parentPortalConfig.findUnique({where:{id:1}});await tx.parentPortalConfig.upsert({where:{id:1},create:{id:1,receiptMaxKb},update:{receiptMaxKb}});await tx.auditLog.create({data:{userId:req.user!.userId,entity:"ParentPortalConfig",entityId:"1",action:"PARENT_RECEIPT_LIMIT_CHANGED",detail:{before:prior?.receiptMaxKb??20,after:receiptMaxKb}}});});
   sendSuccess(res,{receiptMaxKb});
 });
+// A small indexed aggregate, independent of the paid-fee ledger and images.
+router.get("/management/payment-proof-summary",authorize("ACCOUNTANT"),async(req,res)=>{
+  const schoolId=getSchoolId(req);
+  const result=await inSchoolTransaction(schoolId,tx=>tx.parentPaymentProof.aggregate({where:{schoolId,status:"PENDING"},_count:{_all:true},_sum:{amount:true}}));
+  sendSuccess(res,{pendingCount:result._count._all,pendingAmount:result._sum.amount?.toString()??"0"});
+});
 router.get("/management",authorize("ACCOUNTANT"),async(req,res)=>{
   const schoolId=getSchoolId(req);
   const [parents,students,school,proofs,receiptMaxKb]=await Promise.all([
     prisma.user.findMany({where:{schoolId,role:"PARENT",parentPortalEnabled:true},select:{id:true,email:true,isActive:true,parentLinks:{where:{student:schoolStudent(schoolId)},select:{studentId:true,relationship:true,student:{select:{name:true}}}}},orderBy:{email:"asc"}}),
     prisma.student.findMany({where:schoolStudent(schoolId),select:childSelect,orderBy:{name:"asc"}}),
     prisma.school.findUniqueOrThrow({where:{id:schoolId},select:{parentBankQr:true,parentBankLabel:true}}),
-    inSchoolTransaction(schoolId,tx=>tx.parentPaymentProof.findMany({where:{schoolId},select:proofSelect,orderBy:{createdAt:"desc"},take:200})),
+    inSchoolTransaction(schoolId,async tx=>{
+      // Oldest pending proofs are always visible first, even if newer reviewed rows exceed the display limit.
+      const pending=await tx.parentPaymentProof.findMany({where:{schoolId,status:"PENDING"},select:proofSelect,orderBy:[{createdAt:"asc"},{id:"asc"}],take:200});
+      const reviewed=pending.length<200?await tx.parentPaymentProof.findMany({where:{schoolId,status:{not:"PENDING"}},select:proofSelect,orderBy:[{createdAt:"desc"},{id:"desc"}],take:200-pending.length}):[];
+      return [...pending,...reviewed];
+    }),
     config(),
   ]);
   sendSuccess(res,{parents,students,school,proofs,receiptMaxKb});
@@ -145,6 +159,13 @@ router.put("/report-admin/bank-qr",authorize("ADMIN"),async(req,res)=>{
     await tx.auditLog.create({data:{userId:req.user!.userId,entity:"School",entityId:schoolId,action:"PARENT_BANK_QR_CHANGED",detail:{label}}});
   });sendSuccess(res,{updated:true});
 });
+router.post("/management/fee-notices",authorize("ACCOUNTANT"),async(req,res)=>{
+  sendSuccess(res,await sendParentFeeNotices(getSchoolId(req),req.user!.userId,deliverySchema.parse(req.body)));
+});
+router.get("/management/fee-notices",authorize("ADMIN","ACCOUNTANT"),async(req,res)=>{
+  const {academicYearId,before}=z.object({academicYearId:id,before:id.optional()}).parse(req.query);
+  sendSuccess(res,await listSentFeeNotices(getSchoolId(req),academicYearId,before));
+});
 router.get("/family",authorize("PARENT"),async(req,res)=>{
   const schoolId=getSchoolId(req);
   const [children,school,receiptMaxKb]=await Promise.all([
@@ -156,16 +177,17 @@ router.get("/family",authorize("PARENT"),async(req,res)=>{
 router.get("/family/:childId",authorize("PARENT"),async(req,res)=>{
   const schoolId=getSchoolId(req),parentId=req.user!.userId,student=await child(schoolId,parentId,req.params.childId);
   const yearId=student.section.grade.academicYearId,today=todayInNepalBS();
-  const [attendance,homework,notices,reports,ledger,proofs]=await Promise.all([
+  const [attendance,homework,notices,reports,ledger,proofs,feeNotices]=await Promise.all([
     prisma.dailyAttendance.findMany({where:{studentId:student.id,academicYearId:yearId},select:{date:true,status:true},orderBy:{date:"desc"},take:90}),
     prisma.homework.findMany({where:{sectionId:student.sectionId,academicYearId:yearId,isActive:true},select:{id:true,title:true,description:true,assignedDate:true,dueDate:true,subject:{select:{name:true}}},orderBy:{assignedDate:"desc"},take:50}),
     prisma.notice.findMany({where:{createdBy:{schoolId},targetAudience:"ALL",isPublished:true,publishDate:{lte:today},AND:[{OR:[{expiryDate:null},{expiryDate:{gte:today}}]},{OR:[{gradeId:null},{gradeId:student.section.grade.id}]}]},select:{id:true,title:true,content:true,publishDate:true},orderBy:{publishDate:"desc"},take:50}),
     prisma.examResultStatus.findMany({where:{sectionId:student.sectionId,status:"PUBLISHED",examType:{academicYearId:yearId,academicYear:{schoolId}}},select:{examType:{select:{id:true,name:true,isFinal:true}}}}),
     studentLedger(schoolId,{studentId:student.id},ledgerQuery({academicYearId:yearId})),
     inSchoolTransaction(schoolId,tx=>tx.parentPaymentProof.findMany({where:{schoolId,parentId,studentId:student.id},select:proofSelect,orderBy:{createdAt:"desc"},take:50})),
+    listChildFeeNotices(schoolId,parentId,student.id),
   ]);
   const eligibleReports=await Promise.all(reports.map(async x=>({...x.examType,available:await reportAllowed(schoolId,student.id,x.examType.id,yearId,student.section.grade.academicYear.yearBS,ledger)})));
-  sendSuccess(res,{student,attendance,homework,notices,reports:eligibleReports,ledger,proofs});
+  sendSuccess(res,{student,attendance,homework,notices,reports:eligibleReports,ledger,proofs,feeNotices});
 });
 router.get(["/family/:childId/reports/:examId","/family/:childId/reports/:examId/card"],authorize("PARENT"),async(req,res)=>{
   const schoolId=getSchoolId(req),student=await child(schoolId,req.user!.userId,req.params.childId);
@@ -234,7 +256,9 @@ router.post("/management/proofs/:id/review",authorize("ACCOUNTANT"),async(req,re
     const updated=await tx.parentPaymentProof.update({where:{id:proof.id},data:{status:data.decision==="ACCEPT"?"ACCEPTED":"REJECTED",reviewedById:actor.userId,reviewedAt:new Date(),reason:data.reason,receiptNumber},select:proofSelect});
     await tx.auditLog.create({data:{userId:actor.userId,entity:"ParentPaymentProof",entityId:proof.id,action:"PARENT_PAYMENT_"+updated.status,detail:{reason:data.reason,receiptNumber}}});
     return updated;
-  },{timeout:20000});sendSuccess(res,result);
+  },{timeout:20000});
+  if(result.status==="ACCEPTED"&&result.receiptNumber&&data.items?.some(item=>item.paidMonth))await autoRecognizeReceipt(schoolId,result.receiptNumber);
+  sendSuccess(res,result);
 });
 router.get("/report-admin",authorize("ADMIN"),async(req,res)=>{
   const schoolId=getSchoolId(req);

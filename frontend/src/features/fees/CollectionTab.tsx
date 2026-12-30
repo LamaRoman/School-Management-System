@@ -5,7 +5,7 @@ import { useState, useRef } from "react";
 import useSWR, { useSWRConfig } from "swr";
 import { api, ApiResponseError } from "@/lib/api";
 import toast from "react-hot-toast";
-import { Printer, X, Receipt, ArrowLeft, ChevronRight, FileText, Check } from "lucide-react";
+import { Printer, X, Receipt, ArrowLeft, ChevronRight, FileText, Check, Send } from "lucide-react";
 import { BS_MONTH_NAMES, getCurrentBSMonthName, getTodayBS } from "@/lib/bsDate";
 import BSDatePicker from "@/components/ui/BSDatePicker";
 import { useConfirm } from "@/components/ui/ConfirmDialog";
@@ -21,12 +21,10 @@ function ScholarshipReduction({ fee }: { fee: FeeLedgerLine }) {
   </span>;
 }
 
-export function CollectionTab({ activeYear, grades, initialStudentId, readOnly, canIssueNotices }: { activeYear: { id: string }; grades: Grade[]; initialStudentId: string | null; readOnly: boolean; canIssueNotices: boolean }) {
+export function CollectionTab({ activeYear, grades, initialStudentId, readOnly, canIssueNotices, canSendNotices }: { activeYear: { id: string }; grades: Grade[]; initialStudentId: string | null; readOnly: boolean; canIssueNotices: boolean; canSendNotices: boolean }) {
   const [selectedGrade, setSelectedGrade] = useState("");
   const [selectedSection, setSelectedSection] = useState("");
   const [dueDate, setDueDate] = useState("");
-  const [noticeQuery, setNoticeQuery] = useState("");
-  const [selectedNotice, setSelectedNotice] = useState("");
   const [externalReceipt, setExternalReceipt] = useState("");
   const [partial, setPartial] = useState("");
   const [currentMonth, setCurrentMonth] = useState(getCurrentBSMonthName);
@@ -48,31 +46,25 @@ export function CollectionTab({ activeYear, grades, initialStudentId, readOnly, 
   );
   const [openStudentId, setOpenStudentId] = useState(initialStudentId);
 
-  const { data: notices, mutate: reloadNotices, error: noticeError } = useSWR<Array<{
-    reference: string; month: string; remaining: number; status: string; snapshot: { grandTotal: number; noticeDate: string };
-  }>>(openStudentId ? `/fees/notices?studentId=${openStudentId}&academicYearId=${activeYear.id}` : null);
-
   const [printing, setPrinting] = useState(false);
+  const [sending, setSending] = useState(false);
+  const noticePending = useRef(false);
+  const noticeRequest = useRef<{signature: string; key: string} | null>(null);
   async function printNotices(mode: "single" | "compact" | "individual") {
     if (printing || (mode === "single" ? !openStudentId : !selectedSection)) return;
     setPrinting(true);
     try {
       const print = await import("@/lib/feePrintUtils");
-      const period = { academicYearId: activeYear.id, month: currentMonth };
-      const query = new URLSearchParams(period);
+      const query = new URLSearchParams({academicYearId: activeYear.id, month: currentMonth, headerOnly: "1"});
+      const decorate = (invoice: PrintableNotice) => ({ ...invoice, paymentNotice: canIssueNotices, dueDate: canIssueNotices ? dueDate || null : null, noticeDate: getTodayBS() });
       if (mode === "single") {
-        const snapshot = !canIssueNotices
-          ? await api.get<PrintableNotice>(`/fees/invoice/${openStudentId}?${query}`)
-          : await api.post<PrintableNotice>("/fees/notices", { ...period, dueDate: dueDate || undefined, studentId: openStudentId });
-        void reloadNotices();
-        print.printInvoice(snapshot);
+        const invoice = await api.get<PrintableNotice>(`/fees/invoice/${openStudentId}?${query}`);
+        print.printInvoice(decorate(invoice));
       } else {
         query.set("sectionId", selectedSection);
-        const snapshots = !canIssueNotices
-          ? await api.get<PrintableNotice[]>(`/fees/invoices-bulk?${query}`)
-          : await api.post<PrintableNotice[]>("/fees/notices", { ...period, dueDate: dueDate || undefined, sectionId: selectedSection });
-        if (!snapshots.length) return toast.error("No fee notices");
-        print.printBulkInvoices(snapshots, mode);
+        const invoices = await api.get<PrintableNotice[]>(`/fees/invoices-bulk?${query}`);
+        if (!invoices.length) return toast.error("No fee notices");
+        print.printBulkInvoices(invoices.map(decorate), mode);
       }
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Unable to prepare notices.");
@@ -81,20 +73,24 @@ export function CollectionTab({ activeYear, grades, initialStudentId, readOnly, 
     }
   }
 
-  async function findNotice() {
+  async function sendNotices(single: boolean) {
+    if (!canSendNotices || noticePending.current || (single ? !openStudentId : !selectedSection)) return;
+    const target = single ? { studentId: openStudentId! } : {sectionId: selectedSection};
+    const payload = { ...target, academicYearId: activeYear.id, month: currentMonth, dueDate: dueDate || undefined };
+    noticePending.current = true;
     try {
-      const matches = await api.get<{ reference: string; month: string; studentId: string }[]>(
-        `/fees/notices?academicYearId=${activeYear.id}&reference=${encodeURIComponent(noticeQuery.trim())}`
-      );
-      if (!matches.length) return toast.error("No matching fee notice this academic year.");
-      const notice = matches[0];
-      setSelectedGrade(""); setSelectedSection("");
-      setCurrentMonth(notice.month);
-      setSelectedNotice(notice.reference);
-      openLedger(notice.studentId);
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Could not load notice.");
-    }
+      const confirmed = await confirm({title: single ? "Send fee notice to linked parent(s)?" : "Send fee notices to this class section?", message: "Uses current balances for " + currentMonth + ". Students without linked active parents or outstanding fees are skipped. No fee will be charged.", confirmLabel: "Send"});
+      if (!confirmed) return;
+      setSending(true);
+      const signature=JSON.stringify(payload);
+      if (noticeRequest.current?.signature!==signature) noticeRequest.current={signature,key:crypto.randomUUID()};
+      const result=await api.post<{sent:number;unlinked:number;settled:number;replayed:boolean}>("/parent-portal/management/fee-notices",{...payload,requestKey:noticeRequest.current.key});
+      noticeRequest.current=null;
+      const message=result.replayed ? "Already sent: "+result.sent+" deliveries." : result.sent+" sent · "+result.unlinked+" without linked parents · "+result.settled+" with no fees due";
+      if (result.sent) toast.success(message); else toast(message);
+      await mutate(k=>typeof k==="string"&&k.includes("/parent-portal/management/fee-notices"));
+    } catch(err) { toast.error(err instanceof Error ? err.message : "Could not send fee notices."); }
+    finally {noticePending.current=false;setSending(false);}
   }
 
   // Sections come from the grade list already in hand — no fetch needed.
@@ -138,11 +134,10 @@ export function CollectionTab({ activeYear, grades, initialStudentId, readOnly, 
 
   const handleOpenLedger = (studentId: string) => {
     setReceipt(null);
-    setSelectedNotice("");
     openLedger(studentId);
   };
 
-  const handleCloseLedger = () => { setSelectedNotice(""); setOpenStudentId(null); setReceipt(null); };
+  const handleCloseLedger = () => { setOpenStudentId(null); setReceipt(null); };
 
   const togglePayMonth = (month: string) => {
     setPartial("");
@@ -182,7 +177,7 @@ export function CollectionTab({ activeYear, grades, initialStudentId, readOnly, 
     if (invalidAmount) return toast.error("Enter an amount within the selected balance, with up to two decimal places.");
     if (items.length === 0) { toast.error("Select months or fees to collect"); return; }
 
-    const payload = { studentId: ledger.student.id, academicYearId: activeYear.id, paymentDate, paymentMethod, receivedFrom: receivedFrom.trim(), noticeReference: selectedNotice || undefined, externalReceipt: externalReceipt.trim() || undefined, items };
+    const payload = { studentId: ledger.student.id, academicYearId: activeYear.id, paymentDate, paymentMethod, receivedFrom: receivedFrom.trim(), externalReceipt: externalReceipt.trim() || undefined, items };
     const signature = JSON.stringify(payload);
     if (paymentRequest.current?.signature !== signature) {
       paymentRequest.current = { signature, key: crypto.randomUUID() };
@@ -219,7 +214,7 @@ export function CollectionTab({ activeYear, grades, initialStudentId, readOnly, 
       paymentRequest.current = null;
       await Promise.allSettled([
         reloadLedger(),
-        reloadOverview(), reloadNotices(),
+        reloadOverview(),
         mutate(key => typeof key === "string" && (key.startsWith("/accounting/") || key.startsWith("/accountant-reports/"))),
       ]);
     } catch (e: unknown) {
@@ -236,9 +231,9 @@ export function CollectionTab({ activeYear, grades, initialStudentId, readOnly, 
 
   return (
     <div>
-      {canIssueNotices && !receipt && <div className="card mb-3 flex flex-wrap items-center gap-4 p-3">
-        <BSDatePicker label="Due date for new notices (BS)" value={dueDate} onChange={setDueDate} />
-        <p className="text-xs text-slate-600">Optional. Reprints keep their existing date. Use Fee Notices to make a revision.</p>
+      {canIssueNotices && !receipt && (!!selectedSection || !!openStudentId) && <div className="card mb-3 flex flex-wrap items-center gap-4 p-3">
+        <BSDatePicker label="Payment deadline (BS, optional)" value={dueDate} onChange={setDueDate} />
+        <p className="text-xs text-slate-600">Used only when you print or send a notice.</p>
       </div>}
       {/* Receipt notification */}
       {receipt && (
@@ -281,27 +276,9 @@ export function CollectionTab({ activeYear, grades, initialStudentId, readOnly, 
               <select aria-label="Notice month" className="rounded border px-2 text-sm" value={currentMonth} onChange={e => setCurrentMonth(e.target.value)}>
                 {BS_MONTH_NAMES.map((month, i) => <option disabled={i < BS_MONTH_NAMES.indexOf(ledger.feeStartMonth)} key={month}>{month}</option>)}
               </select>
-              <button disabled={printing || BS_MONTH_NAMES.indexOf(currentMonth) < BS_MONTH_NAMES.indexOf(ledger.feeStartMonth)} onClick={() => void printNotices("single")} className="btn-outline text-xs"><FileText size={14} /> {canIssueNotices ? "Issue / reprint Fee Notice" : "Preview fee statement"}</button></div>
+              <button disabled={printing || BS_MONTH_NAMES.indexOf(currentMonth) < BS_MONTH_NAMES.indexOf(ledger.feeStartMonth)} onClick={() => void printNotices("single")} className="btn-outline text-xs"><FileText size={14} /> {canIssueNotices ? "Print fee notice" : "Preview fee statement"}</button>{canSendNotices && <button disabled={sending} onClick={()=>void sendNotices(true)} className="btn-primary text-xs"><Send size={14}/> Send to parents</button>}</div>
           </div>
 
-          {noticeError && <p role="alert">Could not load notice history.</p>}
-          {!!notices?.length && <div className="card mb-4 p-4">
-            <label className="label">Fee notice history · original amounts
-              <select className="input mt-1" value={selectedNotice} onChange={event => {
-                setSelectedNotice(event.target.value);
-                const selected = notices.find(n => n.reference === event.target.value);
-                if (selected) setCurrentMonth(selected.month);
-              }}>
-                <option value="">Automatically match each fee to its latest notice</option>
-                {notices.map(n => <option key={n.reference} value={n.reference}>{n.reference} · {n.month} · Rs {formatFeeAmount(n.snapshot.grandTotal)} · {n.snapshot.noticeDate} · {n.status} · Rs {formatFeeAmount(n.remaining)} left</option>)}
-              </select>
-            </label>
-            {selectedNotice && <button className="btn-outline mt-2 text-xs" onClick={async () => {
-              const selected = notices.find(n => n.reference === selectedNotice);
-              if (selected) (await import("@/lib/feePrintUtils")).printInvoice(selected.snapshot);
-            }}>Reprint {selectedNotice}</button>}
-            <p className="mt-2 text-xs text-slate-600">Select outstanding fees below. The chosen reference applies to matching fees only. Reprints show the original amount.</p>
-          </div>}
           <div className="card p-4 mb-4">
             <div className="flex items-center justify-between">
               <div><h2 className="font-display font-bold text-primary text-lg">{ledger.student.name}</h2><p className="text-sm text-gray-500">{ledger.student.className} — Section {ledger.student.section} {ledger.student.rollNo ? `• Roll ${ledger.student.rollNo}` : ""}</p></div>
@@ -321,7 +298,7 @@ export function CollectionTab({ activeYear, grades, initialStudentId, readOnly, 
                       academicYearId: activeYear.id, previousMonth: ledger.feeStartMonth,
                       feeStartMonth: data.get("month"), reason: data.get("reason"),
                     });
-                    setPayMonths([]); setPayFixed([]); setPartial(""); setSelectedNotice("");
+                    setPayMonths([]); setPayFixed([]); setPartial("");
                     await mutate(key => typeof key === "string" && (key.startsWith("/fees/") || key.startsWith("/accountant/")));
                     toast.success("Fee start updated");
                   } catch (err) { toast.error(err instanceof Error ? err.message : "Could not update fee start"); }
@@ -332,7 +309,7 @@ export function CollectionTab({ activeYear, grades, initialStudentId, readOnly, 
                   </select>
                   <input className="input flex-1" name="reason" required maxLength={500} placeholder="Reason for correction" aria-label="Reason for correction"/>
                   <button disabled={saving} className="btn-primary text-xs">Save correction</button>
-                  <p className="w-full text-xs">This changes dues for this school year. Review issued notices separately.</p>
+                  <p className="w-full text-xs">This changes dues for this school year. Past sent notices remain unchanged.</p>
                 </form>
               </details>}
             </div>
@@ -485,12 +462,6 @@ export function CollectionTab({ activeYear, grades, initialStudentId, readOnly, 
       {/* Section Overview */}
       {!ledger && !receipt && !openStudentId && (
         <div>
-          <form className="card mb-4 flex flex-wrap items-end gap-3 p-4" onSubmit={event => { event.preventDefault(); void findNotice(); }}>
-            <label className="label flex-1">Fee notice reference
-              <input className="input mt-1 w-full" placeholder="FN-2083-02-000125" value={noticeQuery} onChange={event => setNoticeQuery(event.target.value)} />
-            </label>
-            <button className="btn-outline" disabled={!noticeQuery.trim()}>Find notice</button>
-          </form>
           <div className="grid gap-3 mb-4 sm:grid-cols-3">
             <div className="min-w-0"><label className="label">Grade</label><select className="input" value={selectedGrade} onChange={(e) => handleGradeChange(e.target.value)}><option value="">Select</option>{grades.map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}</select></div>
             <div className="flex-1"><label className="label">Section</label><select className="input" value={selectedSection} onChange={(e) => handleSectionChange(e.target.value)}><option value="">Select</option>{sections.map((s) => <option key={s.id} value={s.id}>Section {s.name}</option>)}</select></div>
@@ -502,8 +473,8 @@ export function CollectionTab({ activeYear, grades, initialStudentId, readOnly, 
               <div className="card p-3 text-center"><p className="text-xs text-gray-500">Collected</p><p className="text-lg font-bold text-emerald-600">Rs {formatFeeAmount(totalCollected)}</p></div>
               <div className="card p-3 flex-1 text-center"><p className="text-xs text-gray-500">Pending (up to {currentMonth})</p><p className="text-lg font-bold text-red-600">Rs {formatFeeAmount(totalPending)}</p></div>
               <div className="card p-3 flex flex-wrap items-center gap-2">
-                <button disabled={printing} onClick={() => void printNotices("compact")} className="btn-outline text-xs whitespace-nowrap"><Printer size={14} /> {canIssueNotices ? "4 per Page" : "Preview 4 per Page"}</button>
-                <button disabled={printing} onClick={() => void printNotices("individual")} className="btn-ghost text-xs whitespace-nowrap"><Printer size={14} /> {canIssueNotices ? "Individual" : "Preview individual"}</button>
+                <button disabled={printing} onClick={() => void printNotices("compact")} className="btn-outline text-xs whitespace-nowrap"><Printer size={14} /> {canIssueNotices ? "Print 4 per A4" : "Preview 4 per A4"}</button>
+                <button disabled={printing} onClick={() => void printNotices("individual")} className="btn-ghost text-xs whitespace-nowrap"><Printer size={14} /> {canIssueNotices ? "Print individually" : "Preview individual"}</button>{canSendNotices&&<button disabled={sending} onClick={()=>void sendNotices(false)} className="btn-primary text-xs"><Send size={14}/> Send to class parents</button>}
               </div>
             </div>
           )}

@@ -31,7 +31,7 @@ const MAX_ROWS = 1048576;
 const ARCHIVE_GROUPS: Record<string,string[]> = {
   "Archive people": ["Students","Guardians","Teachers","Staff accounts","Teacher assignments","Grades","Sections","Subjects","Exams"],
   "Archive academics": ["Daily attendance","Attendance totals","Exam attendance","Marks","Results","Observation categories","Observations"],
-  "Archive fees": ["Fee categories","Fee structures","Fee discounts","Individual fees","Fee balances","Payments and receipts","Fee notices"],
+  "Archive fees": ["Fee categories","Fee structures","Fee discounts","Individual fees","Fee balances","Payments and receipts","Fee notices","Sent fee notices"],
   "Archive accounting": ["Journals","Journal lines","Ledgers","Stock documents","Stock lines","Stock items"],
 };
 const label = (value: Scalar | undefined) => typeof value === "string" ? value : value == null ? "" : String(value);
@@ -183,7 +183,7 @@ export async function generateBackupWorkbook(data: BackupData): Promise<Blob> {
     table(stock,7,["Document date (BS)","Type","External reference","Voucher","Item","Quantity","Unit price","Amount","Discount","VAT"],rows,[6,7,8,9]);
     indexEntries.push(["Inventory","Stock transactions (if included in export)","Finance"]);
   }
-  indexEntries.push(["Archive index","Every original normalized table, including empty ones","Technical archive"]);
+  indexEntries.push(["Archive index","Right-click any sheet tab → Unhide to view original records.","Hidden archive"]);
   table(cover,13,["Worksheet","What you can find","Group"],indexEntries,[],false);
   // Hidden, compatible identity sentinel. Keep its positions stable forever so a
   // v1 raw workbook upgrades safely and the same school/year guard still runs.
@@ -198,6 +198,8 @@ export async function generateBackupWorkbook(data: BackupData): Promise<Blob> {
   ];
   metadata.addRows(metadataRows);
   const archiveIndex=sheet("Archive index","Technical archive index","Original table names, field headers, row counts and values are preserved. See the header row on each named archive tab. The compatibility identity sheet is also retained.",[28,29,14,14,12,70],"FF9AA7AF",7);
+  // Keep complete technical records, but hide their tabs from normal workbook navigation.
+  archiveIndex.state="hidden";
   const archiveEntries:Scalar[][]=[];
   const grouped=new Set(Object.values(ARCHIVE_GROUPS).flat());
   const groups={...ARCHIVE_GROUPS,"Archive other":data.sheets.map(s=>s.name).filter(name=>!grouped.has(name))};
@@ -205,7 +207,7 @@ export async function generateBackupWorkbook(data: BackupData): Promise<Blob> {
     let ws:WS|undefined;let row=7;let part=0;
     for(const name of names){
       const source=map.get(name);if(!source)continue;
-      if(!ws||row+source.rows.length+2>MAX_ROWS){part++;const tabName=part===1?base:`${base} ${part}`;ws=sheet(tabName,tabName,"Exact normalized backend values and original field names. This is the machine-readable source archive.",Array<number>(11).fill(28),"FF9AA7AF");row=7;}
+      if(!ws||row+source.rows.length+2>MAX_ROWS){part++;const tabName=part===1?base:`${base} ${part}`;ws=sheet(tabName,tabName,"Exact normalized backend values and original field names. This is the machine-readable source archive.",Array<number>(11).fill(28),"FF9AA7AF");ws.state="hidden";row=7;}
       ws.getCell(row,2).value=source.name;ws.getCell(row,2).font=font(NAVY,true);ws.getCell(row,2).fill=solid(PALE);ws.getCell(row,3).value=`${source.rows.length} records`;
       const headerRow=row+1;put(ws,headerRow,source.headers);for(let i=0;i<source.headers.length;i++){const c=ws.getCell(headerRow,i+2);c.fill=solid(GRAY);c.font=font(NAVY,true);}
       for(let i=0;i<source.rows.length;i++)put(ws,headerRow+i+1,source.rows[i]);

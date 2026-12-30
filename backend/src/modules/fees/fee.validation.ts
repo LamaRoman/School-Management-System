@@ -163,9 +163,9 @@ export function sectionOverviewQuery({ sectionId, academicYearId, currentMonth }
   return { sectionId: String(sectionId), academicYearId: String(academicYearId), currentMonth: optionalQueryText(currentMonth) };
 }
 
-export function invoiceQuery({ academicYearId, month }: Query) {
+export function invoiceQuery({ academicYearId, month, headerOnly }: Query) {
   if (!academicYearId || !month) throw new BusinessRuleError("academicYearId and month required");
-  return { academicYearId: String(academicYearId), month: String(month) };
+  return { academicYearId: String(academicYearId), month: String(month), headerOnly: headerOnly === "1" };
 }
 
 export function bulkInvoicesQuery({ sectionId, academicYearId, month }: Query) {

@@ -1,11 +1,9 @@
-import bcrypt from "bcryptjs";
 import { BusinessRuleError } from "../../../errors/BusinessRuleError";
 import { ConflictError } from "../../../errors/ConflictError";
-import { afterAdminPasswordReset } from "../../auth/passwordReset";
 import { prepareStaffPassword, resendStaffSetup, sendInitialStaffEmail } from "../../auth/staffEmailActions";
 import { mangleEmail, unmangleEmail } from "../deactivatedEmail";
 import * as teachers from "./teacher.repository";
-import type { CreateTeacher, ResetTeacherPassword, UpdateTeacher } from "./teacher.validation";
+import type { CreateTeacher, UpdateTeacher } from "./teacher.validation";
 
 function teacherResponse(teacher: Awaited<ReturnType<typeof teachers.find>>) {
   if (!teacher.user) return { ...teacher, user: null };
@@ -96,27 +94,10 @@ export async function update(schoolId: string, id: string, input: UpdateTeacher)
   return teacherResponse(updated);
 }
 
-export async function resetPassword(schoolId: string, id: string, { newPassword, email }: ResetTeacherPassword) {
-  const teacher = await teachers.findWithAccount(schoolId, id);
-  if (teacher.user) {
-    if (teacher.user.staffPasswordSetupPending) {
-      throw new ConflictError("Resend the setup email so this staff member can choose a password.");
-    }
-    const hashedPassword = await bcrypt.hash(newPassword, 10);
-    await teachers.updatePassword(teacher.user.id, hashedPassword);
-    await afterAdminPasswordReset(teacher.user.id, teacher.user.email);
-    return { message: `Password reset for ${teacher.name}` };
-  }
-  const { loginEmail } = await provisionTeacherLogin(schoolId, teacher, email, newPassword);
-  const message = `Login account created for ${teacher.name} (${loginEmail})`;
-  return { message: teacher.isActive ? message : `${message} — reactivate them to enable sign-in` };
-}
-
 async function provisionTeacherLogin(
   schoolId: string,
   teacher: Awaited<ReturnType<typeof teachers.findWithAccount>>,
   email?: string,
-  password?: string,
 ) {
   const loginEmail = (email || teacher.email)?.trim().toLowerCase();
   if (!loginEmail) {
@@ -140,7 +121,7 @@ async function provisionTeacherLogin(
 
   let userId: string;
   try {
-    const credentials = await prepareStaffPassword(password);
+    const credentials = await prepareStaffPassword();
     userId = await teachers.provisionAccount(schoolId, teacher.id, {
       email: loginEmail, ...credentials, isActive: teacher.isActive,
     }, teacher.email !== loginEmail);
@@ -152,7 +133,7 @@ async function provisionTeacherLogin(
     }
     throw error;
   }
-  const setupEmailSent = teacher.isActive && await sendInitialStaffEmail(userId, password === undefined);
+  const setupEmailSent = teacher.isActive && await sendInitialStaffEmail(userId, true);
   return { loginEmail, setupEmailSent };
 }
 

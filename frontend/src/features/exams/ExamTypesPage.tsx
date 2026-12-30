@@ -1,5 +1,7 @@
 "use client";
 import { useState } from "react";
+import Link from "next/link";
+import DataState from "@/components/ui/DataState";
 import { api, getErrorMessage } from "@/lib/api";
 import toast from "react-hot-toast";
 import { Plus, Trash2 } from "lucide-react";
@@ -9,13 +11,13 @@ import { useExamTypes, type ExamType } from "@/hooks/useReferenceData";
 export default function ExamTypesPage() {
   const confirm = useConfirm();
   // The writer of the exam-type list the rest of the app reads.
-  const { activeYear, examTypes, loading, mutate: fetchData } = useExamTypes();
+  const { activeYear, examTypes, loading, error, retry, mutate: fetchData } = useExamTypes();
   const [showForm, setShowForm] = useState(false);
   const [form, setForm] = useState({ name: "", isFinal: false, displayOrder: 0, paperSize: "A5" });
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!activeYear) return toast.error("Create an academic year first");
+    if (!activeYear) return toast.error("Activate an academic year in Academic Years first");
     try {
       await api.post("/exam-types", { ...form, academicYearId: activeYear.id });
       toast.success("Exam type created");
@@ -39,7 +41,7 @@ export default function ExamTypesPage() {
   };
 
   const seedDefaults = async () => {
-    if (!activeYear) return toast.error("Create an academic year first");
+    if (!activeYear) return toast.error("Activate an academic year in Academic Years first");
     const defaults = [
       { name: "First Terminal", isFinal: false, displayOrder: 1, paperSize: "A5" },
       { name: "Second Terminal", isFinal: false, displayOrder: 2, paperSize: "A5" },
@@ -52,6 +54,8 @@ export default function ExamTypesPage() {
     } catch (err) { toast.error(getErrorMessage(err)); }
   };
 
+  if (loading) return <div className="card"><DataState kind="loading" title="Loading exam types and academic year…"/></div>;
+  if (error) return <div className="card"><DataState kind="error" title="Could not load exam types or the active year" retry={retry}/></div>;
   return (
     <div>
       <div className="flex items-center justify-between mb-6">
@@ -63,11 +67,11 @@ export default function ExamTypesPage() {
           {examTypes.length === 0 && activeYear && (
             <button onClick={seedDefaults} className="btn-outline text-xs">Quick: Add Defaults</button>
           )}
-          <button onClick={() => setShowForm(!showForm)} className="btn-primary"><Plus size={16} /> Add Exam</button>
+          <button disabled={!activeYear} onClick={() => setShowForm(!showForm)} className="btn-primary"><Plus size={16} /> Add Exam</button>
         </div>
       </div>
 
-      {showForm && (
+      {showForm && activeYear && (
         <div className="card p-5 mb-6">
           <form onSubmit={handleCreate} className="flex flex-wrap gap-4 items-end">
             <div className="flex-1 min-w-[180px]">
@@ -114,7 +118,7 @@ export default function ExamTypesPage() {
             {loading ? (
               <tr><td colSpan={5} className="text-center py-8 text-gray-400">Loading...</td></tr>
             ) : examTypes.length === 0 ? (
-              <tr><td colSpan={5} className="text-center py-8 text-gray-400">No exam types yet</td></tr>
+              <tr><td colSpan={5} className="text-center py-8 text-gray-400">{activeYear ? "No exam types yet" : <Link href="/admin/academic-years" className="text-teal-700 hover:underline">Create or activate an academic year first</Link>}</td></tr>
             ) : examTypes.map((et) => (
               <tr key={et.id} className="border-t border-gray-100 hover:bg-surface transition-colors">
                 <td className="px-5 py-3 text-gray-400">{et.displayOrder}</td>

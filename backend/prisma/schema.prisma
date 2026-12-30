@@ -47,6 +47,7 @@ enum ResultStatus {
 
 model School {
   feeNotices FeeNotice[]
+  parentFeeNoticeDeliveries ParentFeeNoticeDelivery[]
   id        String   @id @default(cuid())
   name      String
   nameNp    String?  @map("name_np")
@@ -149,6 +150,7 @@ model Announcement {
 model AcademicYear {
   feeStarts StudentFeeStart[]
   feeNotices FeeNotice[]
+  parentFeeNoticeDeliveries ParentFeeNoticeDelivery[]
   parentPaymentProofs ParentPaymentProof[]
   id        String   @id @default(cuid())
   schoolId  String   @map("school_id")
@@ -1554,4 +1556,26 @@ model ParentReportOverride {
   examType ExamType @relation(fields:[examTypeId],references:[id],onDelete:Cascade)
   @@id([schoolId,studentId,examTypeId])
   @@map("parent_report_overrides")
+}
+
+// Immutable in-app fee reminder delivery; separate from the fee ledger.
+model ParentFeeNoticeDelivery {
+  id             String   @id
+  schoolId       String   @map("school_id")
+  academicYearId String   @map("academic_year_id")
+  studentId      String   @map("student_id")
+  parentId       String   @map("parent_id")
+  actorId        String   @map("actor_id")
+  recipient      String
+  sender         String
+  requestKey     String   @map("request_key")
+  fingerprint    String
+  snapshot       Json
+  createdAt      DateTime @default(now()) @map("created_at")
+  school         School @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+  academicYear   AcademicYear @relation(fields: [academicYearId], references: [id], onDelete: Cascade)
+  @@unique([schoolId, requestKey, studentId, parentId], map: "pfn_delivery_request_recipient_key")
+  @@index([schoolId, academicYearId, createdAt, id], map: "pfn_delivery_school_year_date_idx")
+  @@index([schoolId, parentId, studentId, createdAt], map: "pfn_delivery_parent_student_date_idx")
+  @@map("parent_fee_notice_deliveries")
 }

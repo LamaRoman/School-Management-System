@@ -33,11 +33,17 @@ export const subscriptionActionSchema = z.object({
   graceDays: z.number().int().min(0).max(30).optional(), galleryQuotaMb: z.number().int().min(0).max(10240).nullable().optional(), galleryImageMaxMb: z.number().int().min(1).max(15).nullable().optional(), staffAttendanceAddon: z.boolean().optional(), staffAttendanceSeats: z.number().int().min(0).max(10000).optional(), amount: price.optional(), reference: z.string().trim().max(200).optional(), reason: z.string().trim().min(1).max(500),
 }).strict();
 export type SubscriptionAction = z.infer<typeof subscriptionActionSchema>;
-const serialize = (x: SchoolSubscription | null) => x ? JSON.parse(JSON.stringify(x)) as Prisma.InputJsonValue : undefined;
+// Keep the retired physical column for migration compatibility; omit it from new API/audit payloads.
+function exposedSubscription(row: SchoolSubscription | null) {
+  if (!row) return null;
+  const { legacyAccess: _retired, ...subscription } = row;
+  return subscription;
+}
+const serialize = (x: SchoolSubscription | null) => x ? JSON.parse(JSON.stringify(exposedSubscription(x))) as Prisma.InputJsonValue : undefined;
 export async function getSchoolSubscription(schoolId: string) {
   const [school, subscription, entitlements, events, studentCount] = await Promise.all([prisma.school.findUnique({ where: { id: schoolId }, select: { id: true } }),prisma.schoolSubscription.findUnique({ where: { schoolId } }), getSchoolEntitlements(schoolId), prisma.subscriptionEvent.findMany({ where: { schoolId }, orderBy: { createdAt: 'desc' }, take: 100 }), prisma.student.count({ where: { section: { grade: { academicYear: { schoolId, isActive: true } } }, isActive: true } })]);
   if (!school) throw new NotFoundError('School not found');
-  return { subscription, entitlements, events, studentCount };
+  return { subscription: exposedSubscription(subscription), entitlements, events, studentCount };
 }
 function requireDates(input: SubscriptionAction, fallbackStart: Date) {
   if (!input.plan || !input.endAt) throw new BusinessRuleError('Choose a plan and an end date.');
@@ -52,11 +58,9 @@ export async function updateSchoolSubscription(schoolId: string, actorId: string
     if (!school) throw new NotFoundError('School not found');
     if (school.deleteAfter) throw new ConflictError('School deletion has already been scheduled.');
     const before = await tx.schoolSubscription.findUnique({ where: { schoolId } });
-    // Never convert legacy to a trial-only row through an incidental action. A deliberate paid assignment is required first.
-    if ((!before || before.legacyAccess) && !['set_plan','renew','set_quota','set_staff_addon'].includes(input.action)) throw new BusinessRuleError('Assign the legacy school a paid plan first.');
     const now = new Date();
     const previous = getEntitlements(before, now);
-    const base: Prisma.SchoolSubscriptionUncheckedCreateInput = { schoolId, legacyAccess: !before && ['set_quota','set_staff_addon'].includes(input.action), maxPlanEver: before?.maxPlanEver ?? 'PRO' };
+    const base: Prisma.SchoolSubscriptionUncheckedCreateInput = { schoolId };
     const existing = before ?? await tx.schoolSubscription.create({ data: base });
     let high = existing.maxPlanEver;
     if (existing.paidPlan && existing.periodStart && existing.periodStart <= now) high = higherPlan(high, existing.paidPlan);
@@ -90,7 +94,7 @@ export async function updateSchoolSubscription(schoolId: string, actorId: string
         }
         if (input.action === 'renew' && oldEnd && samePlan && end <= oldEnd) throw new BusinessRuleError('Renewal must extend the existing paid period.');
         if (!continuous && input.action === 'renew' && start > now) throw new BusinessRuleError('Use Schedule plan to arrange future paid access.');
-        Object.assign(data,{ legacyAccess:false,paidPlan:plan,periodStart:continuous?oldStart:start,periodEnd:end,graceDays:input.graceDays??existing.graceDays,nextPlan:null,nextPeriodStart:null,nextPeriodEnd:null });
+        Object.assign(data,{ paidPlan:plan,periodStart:continuous?oldStart:start,periodEnd:end,graceDays:input.graceDays??existing.graceDays,nextPlan:null,nextPeriodStart:null,nextPeriodEnd:null });
         if ((continuous?oldStart!:start)<=now) data.maxPlanEver=higherPlan(high,plan);
         break;
       }

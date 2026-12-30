@@ -18,9 +18,9 @@ describe('school subscription reminder lifecycle and Super Admin history API', (
   const records = () => db.subscriptionReminder.findMany({ where: { schoolId }, orderBy: { kind: 'asc' } });
   beforeAll(async () => {
     await cleanDatabase();
-    const school = await createTestSchool({ name: 'Synthetic Reminder School', code: 'REMINDQ' }); schoolId = school.id;
+    const school = await createTestSchool({ name: 'Synthetic Reminder School', code: 'REMINDQ', withoutSubscription: true }); schoolId = school.id;
     await db.school.update({ where: { id: schoolId }, data: { email: 'ADMIN@reminder.example.test' } });
-    const renewed = await createTestSchool({ name: 'Already Renewed QA', code: 'RENEWQ' }); renewedId = renewed.id;
+    const renewed = await createTestSchool({ name: 'Already Renewed QA', code: 'RENEWQ', withoutSubscription: true }); renewedId = renewed.id;
     await db.school.update({ where: { id: renewedId }, data: { email: 'renewed@reminder.example.test' } });
     await db.schoolSubscription.create({ data: { schoolId, paidPlan: 'STANDARD', periodStart: paidStart, periodEnd: end, graceDays: 7, maxPlanEver: 'STANDARD' } });
     await db.schoolSubscription.create({ data: { schoolId: renewedId, paidPlan: 'STANDARD', periodStart: paidStart, periodEnd: end, nextPlan: 'PRO', nextPeriodStart: end, nextPeriodEnd: at(31), graceDays: 7, maxPlanEver: 'STANDARD' } });

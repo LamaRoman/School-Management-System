@@ -29,5 +29,4 @@ test("Dashboard alerts are limited to timely renewal/trial, grace and expiry; pa
  assert.equal(subscriptionAlert({...base,status:"TRIAL",trialPlan:"PRO",plan:"PRO",periodEnd:iso(-1),graceEnd:iso(6),trialEnd:iso(9)},now).kind,"grace");
  assert.equal(subscriptionAlert({...base,status:"EXPIRED",readOnly:true},now).tone,"red");
  assert.equal(subscriptionAlert({...base,status:"UNASSIGNED",readOnly:true},now).tone,"red");
- assert.equal(subscriptionAlert({...base,status:"LEGACY"},now),null);
 });

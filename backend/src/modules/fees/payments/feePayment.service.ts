@@ -2,6 +2,7 @@ import { noticeAmounts,type InvoiceResult } from "../notices/feeNotice.service";
 import { startMonthFor,buildExamMonthMap,nepaliMonths,feeObligations,feeAllocationKey,feeMinorUnits,feeRupees,groupByKey } from "../billing/feeObligations.service";
 import { createHash,randomUUID } from "node:crypto";
 import { assertPostingDate,createJournal,lockBooks } from "../../accounting/accounting.service";
+import { autoRecognizeReceipt } from "../accounting/autoFeeRecognition.service";
 import { postFeeReceipt } from "../accounting/feeAccounting.service";
 import { normalizeReceiptDate,todayInNepalBS } from "./feeReceiptDate.service";
 import { Prisma } from "@prisma/client";
@@ -230,6 +231,8 @@ export async function collectPayments(schoolId: string, ipAddress: string | unde
   const result = transaction ? await run(transaction) : await inSchoolTransaction(schoolId, run, { timeout: 15000 });
 
   if ("matchingReceipt" in result) return { matchingReceipt: result.matchingReceipt };
+  // The parent proof route owns its enclosing transaction and calls after commit itself.
+  if(!transaction && result.receiptNumber && items.some(item=>item.paidMonth)) await autoRecognizeReceipt(schoolId,result.receiptNumber);
 
   return {
       created: result.createdCount > 0,

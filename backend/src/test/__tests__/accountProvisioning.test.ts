@@ -1,6 +1,7 @@
 /** Account lifecycle and student registration integration tests. */
 
 import request from "supertest";
+import * as delivery from "../../modules/auth/staffEmailDelivery";
 import {
   app,
   fixturePrisma,
@@ -283,129 +284,60 @@ describe("Failed logins do not reveal whether an account exists", () => {
 
 // ─── Repairing a teacher that has no login account ──────
 
-describe("Reset password provisions a missing account", () => {
-  it("creates a working login from the teacher's own email", async () => {
-    const orphan = await fixturePrisma.teacher.create({
-      data: { schoolId: ctx.school.id, name: "Repair Me", email: "repair.me@provisioning.test" },
-    });
-
-    const res = await request(app)
-      .post(`/teachers/${orphan.id}/reset-password`)
-      .set("Authorization", authHeader(adminToken))
-      .send({ newPassword: "Repaired@1" });
-    expect(res.status).toBe(200);
-    expect(res.body.data.message).toMatch(/created/i);
-
-    const login = await request(app)
-      .post("/auth/login")
-      .send({ email: "repair.me@provisioning.test", password: "Repaired@1" });
-    expect(login.status).toBe(200);
+describe("Set-up email provisions a missing teacher account", () => {
+  const sent = jest.spyOn(delivery, "sendStaffAccountEmail").mockResolvedValue();
+  const configured = jest.spyOn(delivery, "staffEmailDeliveryConfigured").mockReturnValue(true);
+  afterAll(() => { sent.mockRestore(); configured.mockRestore(); });
+  const setup = (id:string, email?:string) => request(app).post(`/teachers/${id}/setup-email`)
+    .set("Authorization",authHeader(adminToken)).send(email ? {email} : {});
+  const activate = async (email:string) => {
+    const mail=sent.mock.calls.filter(([to,,text])=>to===email&&text.includes("/set-up-staff-account#")).at(-1);
+    expect(mail).toBeDefined();
+    const link=new URL(mail![2].split("\n").find(line=>line.startsWith("http"))!);
+    const token=new URLSearchParams(link.hash.slice(1)).get("token");
+    await request(app).post("/auth/staff/setup").send({token,password:"MyOwnPassword123"}).expect(200);
+    const login=await request(app).post("/auth/login").send({email,password:"MyOwnPassword123"}).expect(200);
     expect(login.body.data.user.role).toBe("TEACHER");
-
-    // And the record is no longer an orphan, so editing it works again.
-    const edit = await request(app)
-      .put(`/teachers/${orphan.id}`)
-      .set("Authorization", authHeader(adminToken))
-      .send({ email: "repaired.new@provisioning.test" });
-    expect(edit.status).toBe(200);
+  };
+  it("creates a pending login from the teacher's own email and lets them set their password",async()=>{
+    const orphan=await fixturePrisma.teacher.create({data:{schoolId:ctx.school.id,name:"Repair Me",email:"repair.me@provisioning.test"}});
+    await setup(orphan.id).expect(200);
+    const user=await fixturePrisma.user.findFirstOrThrow({where:{teacherId:orphan.id}});
+    expect(user.staffPasswordSetupPending).toBe(true);
+    await request(app).post("/auth/login").send({email:user.email,password:"MyOwnPassword123"}).expect(401);
+    await activate(user.email);
+    await request(app).put(`/teachers/${orphan.id}`).set("Authorization",authHeader(adminToken)).send({email:"repaired.new@provisioning.test"}).expect(200);
   });
-
-  it("accepts an explicit email when the record has none", async () => {
-    const orphan = await fixturePrisma.teacher.create({
-      data: { schoolId: ctx.school.id, name: "No Email Teacher" },
-    });
-
-    const missing = await request(app)
-      .post(`/teachers/${orphan.id}/reset-password`)
-      .set("Authorization", authHeader(adminToken))
-      .send({ newPassword: "Repaired@2" });
-    expect(missing.status).toBe(400);
+  it("requires an email for a record with none, accepts a supplied address",async()=>{
+    const orphan=await fixturePrisma.teacher.create({data:{schoolId:ctx.school.id,name:"No Email Teacher"}});
+    const missing=await setup(orphan.id).expect(400);
     expect(missing.body.error).toMatch(/provide an email/i);
-
-    const res = await request(app)
-      .post(`/teachers/${orphan.id}/reset-password`)
-      .set("Authorization", authHeader(adminToken))
-      .send({ newPassword: "Repaired@2", email: "supplied@provisioning.test" });
-    expect(res.status).toBe(200);
-
-    // The teacher's own email column is brought in step with the login address.
-    const after = await fixturePrisma.teacher.findUniqueOrThrow({ where: { id: orphan.id } });
-    expect(after.email).toBe("supplied@provisioning.test");
-
-    const login = await request(app)
-      .post("/auth/login")
-      .send({ email: "supplied@provisioning.test", password: "Repaired@2" });
-    expect(login.status).toBe(200);
+    await setup(orphan.id,"supplied@provisioning.test").expect(200);
+    expect((await fixturePrisma.teacher.findUniqueOrThrow({where:{id:orphan.id}})).email).toBe("supplied@provisioning.test");
+    await activate("supplied@provisioning.test");
   });
-
-  it("refuses an email already used by another account", async () => {
-    const orphan = await fixturePrisma.teacher.create({
-      data: { schoolId: ctx.school.id, name: "Clash Teacher", email: "admin@provisioning.test" },
-    });
-
-    const res = await request(app)
-      .post(`/teachers/${orphan.id}/reset-password`)
-      .set("Authorization", authHeader(adminToken))
-      .send({ newPassword: "Repaired@3" });
-    expect(res.status).toBe(409);
+  it("refuses an email already used by another account",async()=>{
+    const orphan=await fixturePrisma.teacher.create({data:{schoolId:ctx.school.id,name:"Clash Teacher",email:"admin@provisioning.test"}});
+    const res=await setup(orphan.id).expect(409);
     expect(res.body.error).toMatch(/already used/i);
-
-    expect(await fixturePrisma.user.count({ where: { teacherId: orphan.id } })).toBe(0);
+    expect(await fixturePrisma.user.count({where:{teacherId:orphan.id}})).toBe(0);
   });
-
-  it("does not hand a deactivated teacher a working login", async () => {
-    const orphan = await fixturePrisma.teacher.create({
-      data: {
-        schoolId: ctx.school.id,
-        name: "Inactive Teacher",
-        email: "inactive@provisioning.test",
-        isActive: false,
-      },
-    });
-
-    const res = await request(app)
-      .post(`/teachers/${orphan.id}/reset-password`)
-      .set("Authorization", authHeader(adminToken))
-      .send({ newPassword: "Repaired@4" });
-    expect(res.status).toBe(200);
-    expect(res.body.data.message).toMatch(/reactivate/i);
-
-    const created = await fixturePrisma.user.findFirstOrThrow({ where: { teacherId: orphan.id } });
-    expect(created.isActive).toBe(false);
-
-    const blocked = await request(app)
-      .post("/auth/login")
-      .send({ email: "inactive@provisioning.test", password: "Repaired@4" });
-    expect(blocked.status).toBe(401);
-
-    // Reactivating the record — now permitted, since the account exists — enables it.
-    await request(app)
-      .put(`/teachers/${orphan.id}`)
-      .set("Authorization", authHeader(adminToken))
-      .send({ isActive: true });
-
-    const login = await request(app)
-      .post("/auth/login")
-      .send({ email: "inactive@provisioning.test", password: "Repaired@4" });
-    expect(login.status).toBe(200);
+  it("inactive teacher stays blocked and only receives setup after reactivation",async()=>{
+    const email="inactive@provisioning.test";
+    const orphan=await fixturePrisma.teacher.create({data:{schoolId:ctx.school.id,name:"Inactive Teacher",email,isActive:false}});
+    const result=await setup(orphan.id).expect(200);expect(result.body.data.setupEmailSent).toBe(false);
+    expect(await fixturePrisma.user.findFirstOrThrow({where:{teacherId:orphan.id}})).toMatchObject({isActive:false,staffPasswordSetupPending:true});
+    await request(app).post("/auth/login").send({email,password:"MyOwnPassword123"}).expect(401);
+    await request(app).put(`/teachers/${orphan.id}`).set("Authorization",authHeader(adminToken)).send({isActive:true}).expect(200);
+    await activate(email);
   });
-
-  it("still just resets the password when an account already exists", async () => {
-    const email = "existing.reset@provisioning.test";
-    const created = await request(app)
-      .post("/teachers")
-      .set("Authorization", authHeader(adminToken))
-      .send({ name: "Existing Account", email, password: "Before@123" });
-
-    const res = await request(app)
-      .post(`/teachers/${created.body.data.id}/reset-password`)
-      .set("Authorization", authHeader(adminToken))
-      .send({ newPassword: "After@123" });
-    expect(res.status).toBe(200);
-    expect(res.body.data.message).toMatch(/password reset/i);
-
-    expect((await request(app).post("/auth/login").send({ email, password: "After@123" })).status).toBe(200);
-    expect(await fixturePrisma.user.count({ where: { teacherId: created.body.data.id } })).toBe(1);
+  it("cannot provision again or change an existing staff password via the setup endpoint",async()=>{
+    const email="existing.reset@provisioning.test";
+    const created=await request(app).post("/teachers").set("Authorization",authHeader(adminToken)).send({name:"Existing Account",email,password:"Before@123"}).expect(201);
+    await setup(created.body.data.id).expect(404);
+    await request(app).post(`/teachers/${created.body.data.id}/reset-password`).set("Authorization",authHeader(adminToken)).send({newPassword:"After@123"}).expect(404);
+    await request(app).post("/auth/login").send({email,password:"Before@123"}).expect(200);
+    expect(await fixturePrisma.user.count({where:{teacherId:created.body.data.id}})).toBe(1);
   });
 });
 

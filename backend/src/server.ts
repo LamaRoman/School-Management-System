@@ -3,6 +3,8 @@ import app from "./app";
 import { purgeDueSchools } from "./modules/schools/schoolDeletion.service";
 import { cleanupExpiredAuthRecords } from "./modules/auth/auth";
 import logger from "./utils/logger";
+import { autoRecognitionConfig,msUntilNextRecognitionSweep } from "./modules/fees/accounting/autoFeeRecognition.config";
+import { runAutomaticFeeRecognition } from "./modules/fees/accounting/autoFeeRecognition.service";
 import { runSubscriptionReminders, subscriptionRemindersEnabled } from "./modules/subscriptions/subscriptionReminders.service";
 
 if (hasWeakDevelopmentJwtSecret) {
@@ -46,10 +48,22 @@ async function runSubscriptionReminderSchedule(): Promise<void> {
   }
 }
 
+// One daily Nepal-time sweep and a startup catch-up. No extra scheduler service.
+async function runFeeRecognitionSchedule():Promise<void> {
+  try {
+    const result=await runAutomaticFeeRecognition();
+    if(result.posted||result.blocked)logger.info({posted:result.posted,blocked:result.blocked},"Automatic monthly fee recognition sweep");
+  }catch{logger.error("Automatic monthly fee recognition sweep failed");}
+  finally {
+    if(!shuttingDown&&autoRecognitionConfig().enabled)setTimeout(()=>void runFeeRecognitionSchedule(),msUntilNextRecognitionSweep()).unref();
+  }
+}
 const server = app.listen(env.PORT, () => {
   logger.info({ port: env.PORT }, "API server running");
   void runSchoolDeletion();
   if (subscriptionRemindersEnabled()) void runSubscriptionReminderSchedule();
+  if(autoRecognitionConfig().enabled)void runFeeRecognitionSchedule();
+  else if(process.env.AUTO_FEE_RECOGNITION_ENABLED==="true")logger.warn("Automatic fee recognition requires a valid AUTO_FEE_RECOGNITION_START_BS cutoff; disabled.");
 });
 
 // ─── Graceful shutdown ────────────────────────────────────

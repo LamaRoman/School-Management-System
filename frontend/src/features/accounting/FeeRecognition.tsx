@@ -13,6 +13,8 @@ interface LinkedFeeReceipt extends ReceiptParties { paymentDate: string }
 
 interface Preview {
   closed: boolean;
+  automaticEnabled?:boolean;
+  automaticFrom?:string|null;
   periodEnd: string;
   postingDate: string;
   total: string;
@@ -91,8 +93,8 @@ export function FeeRecognition({ readOnly }: { readOnly: boolean }) {
 
   return (
     <section className="card space-y-4 p-4 sm:p-6">
-      <h2 className="text-lg font-bold text-primary">Recognize Fees for Month</h2>
-      <p className="text-sm text-slate-600">Review fees paid in advance or collected during the month, then post them to Fee Income after the month closes.</p>
+      <h2 className="text-lg font-bold text-primary">Fee Income Recognition</h2>
+      <p className="text-sm text-slate-600">Monthly tuition and other monthly fees are transferred from Fee Receipts Clearing to income after the month closes. The original payment is not collected again.</p>
       {years.error ? <p role="alert" className="text-sm text-red-700">Could not load academic years. <button className="underline" onClick={() => void years.mutate()}>Retry</button></p>
         : years.isLoading ? <p role="status" className="text-sm text-slate-600">Loading academic years…</p>
         : !selectedYear ? <p className="text-sm text-slate-600">Set up an academic year to view fee recognition.</p>
@@ -110,6 +112,7 @@ export function FeeRecognition({ readOnly }: { readOnly: boolean }) {
       {preview.error && <p role="alert" className="text-sm text-red-700">{preview.error.message} <button className="underline" onClick={() => void preview.mutate()}>Retry</button></p>}
       {data && (
         <>
+          {data.automaticEnabled ? <p className="rounded-lg bg-teal-50 p-3 text-sm text-teal-900"><strong>Automatic recognition enabled.</strong> The system posts eligible monthly collections after month-end and catches up on late payments. Effective from {data.automaticFrom} B.S. Older entries before this date are not automatically changed.</p>:<p className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900">Automatic recognition is not enabled in this environment. Existing manual review remains available.</p>}
           {!data.closed && <p className="rounded bg-amber-50 p-3 text-sm text-amber-900">Posting opens after {formatBSDateLong(data.periodEnd)}.</p>}
           <dl className="grid max-w-lg grid-cols-2 gap-3 text-sm">
             <div><dt className="text-slate-600">Collected to recognize</dt><dd className="font-semibold">{formatMoney(data.total)}</dd></div>
@@ -140,7 +143,8 @@ export function FeeRecognition({ readOnly }: { readOnly: boolean }) {
           </ul>}
           {data.legacyTotal !== "0.00" && <p className="text-sm text-amber-900">{formatMoney(data.legacyTotal)} has no linked accounting receipt and needs separate review.</p>}
           {data.futureReceiptTotal !== "0.00" && <p className="text-sm text-slate-600">{formatMoney(data.futureReceiptTotal)} is on receipts dated after today.</p>}
-          {!readOnly && data.closed && data.total !== "0.00" && (
+          {data.automaticEnabled&&data.closed&&data.total!=="0.00"&&<p className="text-sm text-slate-600">Eligible receipts are picked up automatically. If an amount remains after the next sweep, review the clearing balance or any pre-activation entries.</p>}
+          {!readOnly && data.closed && data.total !== "0.00" && (!data.automaticEnabled || (data.automaticFrom&&data.periodEnd<data.automaticFrom)) && (
             <div className="flex flex-wrap items-center gap-3">
               <button type="button" className="btn-primary text-sm" disabled={saving || preview.isValidating || Boolean(preview.error)} onClick={() => void post()}>
                 {saving ? "Posting…" : "Post Fee Income"}

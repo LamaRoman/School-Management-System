@@ -6,7 +6,7 @@ import { useAuth } from "@/hooks/useAuth";
 import { useSchoolSubscription } from "@/hooks/useSchoolSubscription";
 import { canRead, canWrite } from "@/features/subscriptions/subscriptionTypes";
 import { useGrades, useExamTypes } from "@/hooks/useReferenceData";
-import FeeNoticeRegister from "./FeeNoticeRegister";
+import SentFeeNotices from "./SentFeeNotices";
 import { CategoriesTab } from "./CategoriesTab";
 import { StructureTab } from "./StructureTab";
 import { IndividualFeesTab } from "./IndividualFeesTab";
@@ -42,7 +42,7 @@ export function FeeManagement({ initialStudentId = null }: { initialStudentId?: 
         <p className="text-sm text-gray-500 mt-1">Categories, structure, individual fees, scholarships, and collection</p>
       </div>
       <div className="flex gap-1 mb-6 border-b overflow-x-auto">
-        {([{ key: "categories", label: "Fee Categories" }, { key: "structure", label: "Fee Structure" }, { key: "individual", label: "Individual Fees" }, { key: "discounts", label: "Scholarships" }, { key: "collection", label: "Fee Collection" }, { key: "notices", label: "Fee Notices" }] as { key: Tab; label: string }[]).filter(t => t.key !== "notices" || showAdvanced).map((t) => (
+        {([{ key: "categories", label: "Fee Categories" }, { key: "structure", label: "Fee Structure" }, { key: "individual", label: "Individual Fees" }, { key: "discounts", label: "Scholarships" }, { key: "collection", label: "Fee Collection" }, { key: "notices", label: "Sent Fee Notices" }] as { key: Tab; label: string }[]).filter(t => t.key !== "notices" || showAdvanced).map((t) => (
           <button key={t.key} onClick={() => setTab(t.key)} className={`px-4 py-2 text-sm font-medium border-b-2 transition-all whitespace-nowrap shrink-0 ${tab === t.key ? "border-primary text-primary" : "border-transparent text-gray-500 hover:text-primary"}`}>{t.label}</button>
         ))}
       </div>
@@ -50,8 +50,8 @@ export function FeeManagement({ initialStudentId = null }: { initialStudentId?: 
       {tab === "structure" && activeYear && <StructureTab key={activeYear.id} activeYear={activeYear} categories={categories} grades={grades} examTypes={examTypes} readOnly={readOnly} />}
       {tab === "individual" && activeYear && <IndividualFeesTab activeYear={activeYear} categories={categories} grades={grades} readOnly={readOnly} />}
       {tab === "discounts" && activeYear && <DiscountsTab activeYear={activeYear} grades={grades} readOnly={readOnly} />}
-      {tab === "notices" && showAdvanced && activeYear && <FeeNoticeRegister key={activeYear.id} year={activeYear.id} grades={grades} readOnly={advancedReadOnly} />}
-      {tab === "collection" && activeYear && <CollectionTab key={activeYear.id} activeYear={activeYear} grades={grades} initialStudentId={initialStudentId} readOnly={readOnly} canIssueNotices={!advancedReadOnly} />}
+      {tab === "notices" && showAdvanced && activeYear && <SentFeeNotices key={activeYear.id} year={activeYear.id} />}
+      {tab === "collection" && activeYear && <CollectionTab key={activeYear.id} activeYear={activeYear} grades={grades} initialStudentId={initialStudentId} readOnly={readOnly} canIssueNotices={!advancedReadOnly} canSendNotices={!advancedReadOnly && canWrite(subscription, "PARENT_PORTAL")} />}
     </div>
   );
 }

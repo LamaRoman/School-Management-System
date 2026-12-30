@@ -72,7 +72,10 @@ it("preserves detail, delete, and cross-school responses", async () => {
   await request(app).get(path).set("Authorization", otherAdmin).expect(404, notFound);
   await updateYear(otherAdmin, body.data.id, { isActive: true }).expect(404, notFound);
   expect(await activeYear(otherAdmin)).toMatchObject({ id: activeBefore.id, isActive: true });
-  await request(app).delete(path).set("Authorization", otherAdmin).expect(404, notFound);
-  await request(app).delete(path).set("Authorization", admin).expect(200, { data: { message: "Academic year deleted" } });
+  await request(app).delete(path).set("Authorization", otherAdmin).send({confirm:"delete 2086 year record"}).expect(404, notFound);
+  await request(app).delete(path).set("Authorization", admin).expect(400);
+  await request(app).delete(path).set("Authorization", admin).send({confirm:"delete 2085 year record"}).expect(400);
+  await request(app).get(path).set("Authorization", admin).expect(200);
+  await request(app).delete(path).set("Authorization", admin).send({confirm:"delete 2086 year record"}).expect(200, { data: { message: "Academic year deleted" } });
   await request(app).get(path).set("Authorization", admin).expect(404, notFound);
 });

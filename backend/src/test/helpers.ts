@@ -116,6 +116,7 @@ export async function createTestSchool(overrides: Partial<{
   name: string;
   code: string;
   address: string;
+  withoutSubscription: boolean;
 }> = {}) {
   schoolCounter++;
   return fixturePrisma.school.create({
@@ -123,6 +124,8 @@ export async function createTestSchool(overrides: Partial<{
       name: overrides.name ?? `Test School ${schoolCounter}`,
       code: overrides.code ?? `TS${schoolCounter}`,
       address: overrides.address ?? "Kathmandu",
+      // Unrelated feature tests explicitly use a paid synthetic Pro school.
+      ...(overrides.withoutSubscription ? {} : { subscription: { create: { paidPlan: "PRO", maxPlanEver: "PRO", periodStart: new Date(Date.now() - 86400000), periodEnd: new Date(Date.now() + 365 * 86400000) } } }),
     },
   });
 }
@@ -296,10 +299,12 @@ export async function seedSchoolContext(overrides: Partial<{
   studentName: string;
   adminEmail: string;
   adminPassword: string;
+  withoutSubscription: boolean;
 }> = {}) {
   const school = await createTestSchool({
     name: overrides.schoolName,
     code: overrides.schoolCode,
+    withoutSubscription: overrides.withoutSubscription,
   });
   const year = await createTestAcademicYear(school.id, {
     yearBS: overrides.yearBS,

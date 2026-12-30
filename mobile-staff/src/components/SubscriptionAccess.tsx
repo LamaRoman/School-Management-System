@@ -35,7 +35,7 @@ export function SubscriptionBanner({ always = false, dashboard = false }: { alwa
   if (!s && !sub.error && !showDetails) return null;
   const statusText = s?.status === 'TRIAL' ? 'Trial' : s?.status === 'GRACE' ? 'Grace period' :
     s?.status === 'EXPIRED' ? 'Expired' : s?.status === 'UNASSIGNED' ? 'No subscription' :
-      s?.status === 'LEGACY' ? 'Legacy access' : s?.status === 'ACTIVE' ? 'Active' : 'Checking access';
+      s?.status === 'ACTIVE' ? 'Active' : 'Checking access';
   const critical = !!alert && alert.tone === 'red';
   const warning = unavailable || (!showDetails && (!!alert || !!blocked));
   const plan = planLabel(alert?.plan);

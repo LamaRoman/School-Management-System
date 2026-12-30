@@ -81,14 +81,6 @@ export function update(
   });
 }
 
-export function updatePassword(userId: string, password: string) {
-  return prisma.user.update({
-    where: { id: userId, staffPasswordSetupPending: false },
-    data: { password, sessionVersion: { increment: 1 } },
-    select: { id: true },
-  });
-}
-
 export function provisionAccount(schoolId: string, id: string, account: TeacherAccount, syncEmail: boolean) {
   return prisma.$transaction(async tx => {
     const user = await createAccount(tx, schoolId, id, account);

@@ -13,7 +13,7 @@ import { Bills } from "./Bills";
 import { AccountingReports } from "./reports/AccountingReports";
 import { FeeRecognition } from "./FeeRecognition";
 import { BankReconciliation } from "./BankReconciliation";
-import { PostedJournals } from "./vouchers/PostedJournals";
+import { DayBook } from "./vouchers/DayBook";
 import { VoucherForm } from "./vouchers/VoucherForm";
 import type { Ledger } from "./ledgers";
 
@@ -25,7 +25,7 @@ export default function AccountingWorkspace() {
   const view = readOnly && navigation.view === "voucher" ? "overview" : navigation.view;
   const [statementLedger, setStatementLedger] = useState("");
   const { mutate } = useSWRConfig();
-  const ledgers = useSWR<Ledger[]>(view === "overview" || view === "reconciliation" || view === "feeRecognition" || view === "bills" ? null : "/accounting/ledgers");
+  const ledgers = useSWR<Ledger[]>(view === "overview" || view === "journals" || view === "reconciliation" || view === "feeRecognition" || view === "bills" ? null : "/accounting/ledgers");
   function openStatement(id: string) {
     setStatementLedger(id);
     setNavigation({ view: "reports", report: "ledger" });
@@ -38,7 +38,7 @@ export default function AccountingWorkspace() {
       {view === "overview" ? <AccountingOverview onNavigate={setNavigation} onStatement={openStatement} readOnly={readOnly} />
         : view === "stock" || view === "purchases" || view === "sales"
         ? <InventoryWorkspace key={view} view={view} readOnly={readOnly} ledgers={ledgers.data ?? []} />
-        : view === "journals" ? <PostedJournals />
+        : view === "journals" ? <DayBook />
         : view === "reconciliation" ? <BankReconciliation readOnly={readOnly} />
         : view === "feeRecognition" ? <FeeRecognition readOnly={readOnly} />
         : view === "bills" ? <Bills />

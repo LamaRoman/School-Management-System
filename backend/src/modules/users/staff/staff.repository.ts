@@ -33,11 +33,3 @@ export function find(schoolId: string, id: string) {
 export function setActive(schoolId: string, id: string, isActive: boolean) {
   return prisma.user.update({ where: scopedStaff(schoolId, id), data: { isActive }, select: staffFields });
 }
-
-export function updatePassword(schoolId: string, id: string, passwordHash: string) {
-  return prisma.user.update({
-    where: { ...scopedStaff(schoolId, id), staffPasswordSetupPending: false },
-    data: { password: passwordHash, sessionVersion: { increment: 1 } },
-    select: { id: true },
-  });
-}

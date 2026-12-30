@@ -61,3 +61,9 @@ psql -X "$VERIFIED_OWNER_DATABASE_URL" \
 The script does not create users, change passwords, grant superuser/BYPASSRLS, disable RLS, or grant broad default schema permissions. It adds only the operations used by the runtime, keeping subscription events append-only and parent payment proof deletion restricted to the scoped purge worker. It also grants the readiness check's three migration metadata columns. A failed guard rolls back the script; diagnose inherited role privileges rather than weakening policy. New tables do not use sequence-backed IDs. For the separate test/production environment use its verified role configuration, never copy Staging credentials or target automatically. For production, running and validating this step requires explicit release authorization; no production connection was used to develop or test this script.
 
 The original fee-notice RLS pilot does not need to be re-enabled to apply these additive privileges; its policy-creating script is not an idempotent substitute. After applying the grants, verify actual restricted-role auth, subscription reads/updates and parent-portal writes, denied app proof deletion and audit-event update, and scoped purge behavior. Keep backups of the target and record checks before any subsequent deployment.
+
+For the later parent fee notice delivery migration, run the new guarded role-grant script after the migration and before verifying runtime grants or deploying the API:
+```sh
+psql -X "$MIGRATION_DATABASE_URL" -v expected_db="$EXPECTED_DB" -v app_role="$APP_ROLE" -v purge_role="$PURGE_ROLE" -f scripts/fee-notice-rls/grant-release-20261230.sql
+```
+The delivery table is separate from charge, receipt and original fee-notice tables. No existing row is changed.

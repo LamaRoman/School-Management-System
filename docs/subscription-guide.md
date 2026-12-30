@@ -98,17 +98,27 @@ The reminder scheduler is implemented. When enabled with configured email delive
 
 Reminders include the exact Nepal-time dates. If the school has already paid but the Super Admin has not recorded its renewal, the email says to disregard it and contact Zentara. Once a valid renewal or conversion is recorded, obsolete reminders are suppressed. No automatic bank charge or payment gateway is invoked. Live delivery is deliberately disabled in local QA; the worker is opt-in for deployment.
 
-## 6. Expiry, legacy schools and deletion
+## 6. Expiry and deletion
 
 - **Active:** normal plan features are available subject to staff permissions.
 - **Grace:** original paid access continues temporarily until the exact grace boundary; School Admin sees the warning.
 - **Trial:** temporary plan access only for that interval; the underlying term continues independently.
 - **Expired:** historical data remains readable according to prior access; new entries and changes are blocked until renewal. Certificates are generated documents rather than saved records: previously downloaded certificates remain on the school’s device, but the system cannot generate new certificates without active certificate access. Security actions such as changing passwords remain possible.
 - **Unassigned:** a newly created school has no paid plan or active trial and can only read available records until explicitly assigned a plan or eligible trial.
-- **Legacy:** existing schools before subscription rollout retain their established full access until Super Admin deliberately assigns a subscription. They are not silently converted or locked at migration.
 
 Subscription expiry is not school deletion. Permanent deletion is a distinct Super Admin process with its own explicit schedule and safeguards. Subscription changes record who acted, what changed, and the stated reason; confirmed payment amount/reference can also be recorded. Accounting, school and parent data is not erased by plan expiry, downgrades or trial expiry.
 
 ## 7. Release and QA
 
 The subscription lifecycle, role-specific API access, admin-only web and mobile comparison, and neutral non-admin access behavior are implemented in local source. Dedicated synthetic testing verified exact grace boundaries, same-tier renewal before/during/after grace, purchases during and after trial, scheduler fallback, role privacy, and no free Basic fallback. No real subscription payment or customer data was changed. Pending release steps remain: owner review, consolidated pre-release acceptance, isolated Railway Staging migration/regression, and explicit production release approval. Live reminder delivery must be enabled only after reviewing the deployment email configuration.
+
+### Scheduled school deletion
+
+A Super Admin may withdraw a scheduled deletion before the exact deadline; records remain and school access stays suspended until explicitly reactivated. New schedules preserve individual account status and revoke sessions. Schedules created under the earlier release may have individually disabled accounts; withdrawal does not guess their previous states. Delete now requires typed confirmation and starts irreversible cleanup; a failed storage cleanup remains due for retry. Missing subscriptions are unassigned/read-only. No subscription expiry deletes records.
+
+### Automatic monthly fee income recognition (local pending release)
+
+- `AUTO_FEE_RECOGNITION_ENABLED=true` **and** a valid `AUTO_FEE_RECOGNITION_START_BS=YYYY/MM/DD` are required. Leave both unset during local development and production migration verification; enable only after reviewing the intended cutoff.
+- At startup and once daily shortly after Nepal midnight, the existing API processes eligible accounting-backed monthly fee receipts after their billing month closes. Monthly income posts on the period's final day, or the actual receipt date if paid later. New late receipts also trigger a best-effort catch-up only after the payment/parent approval transaction commits.
+- The cutoff applies to each allocation's recognition date; earlier historical postings are not silently rewritten. Already linked, corrected, non-monthly, unlinked historical or future receipts are not automatically recognized.
+- Only active schools with writable accounting entitlement are processed. Books locking, existing recognition links, journal fingerprint and clearing balance validation prevent duplicate or overdrawn entries. A blocked batch remains pending for review. Automatic journals and audit actions are explicitly marked; the required creator reference points to the originating receipt's actor.

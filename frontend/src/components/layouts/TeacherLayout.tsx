@@ -62,7 +62,7 @@ export default function TeacherLayout({ children }: { children: React.ReactNode 
     <>
       <WorkspaceShell roleLabel="Teacher Panel" navItems={tabs} userLabel={user?.teacher?.name || user?.email} onChangePassword={() => setShowChangePassword(true)} onLogout={logout} returnHref={user?.role === "ADMIN" ? "/admin" : undefined} useWorkspaceStyle={!printSensitive}>
         {authorized ? subscription ? <>
-          {subscription.status !== "LEGACY" && <div className="px-4 pt-3 sm:px-6 print:hidden empty:hidden"><SchoolSubscriptionBanner subscription={subscription}/></div>}
+          <div className="px-4 pt-3 sm:px-6 print:hidden empty:hidden"><SchoolSubscriptionBanner subscription={subscription}/></div>
           <SubscriptionFeatureGate subscription={subscription} feature={featureForPath(pathname)}>{children}</SubscriptionFeatureGate>
         </> : <SubscriptionLoadState error={subscriptionError} retry={() => void reloadSubscription()}/> : (
           <div className="flex items-center justify-center py-24"><div className="animate-pulse text-primary font-display text-xl">Loading...</div></div>

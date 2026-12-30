@@ -114,6 +114,13 @@ it("posts a purchase, sale, linked debit note and linked credit note atomically"
   expect(book.body.data.vouchers[0].items).toContainEqual(expect.objectContaining({
     item: { name: "School Uniform", unit: "piece" }, quantity: "100", unitPrice: "800", amount: "80000",
   }));
+  const unified=await request(app).get("/accounting/day-book/register").set("Authorization",auth).query({from:"2083/08/24",to:"2083/08/24"}).expect(200);
+  expect(unified.body.data.totals).toEqual(book.body.data.totals);
+  expect(unified.body.data.vouchers.map(({kind})=>kind)).toEqual(["DEBIT_NOTE","CREDIT_NOTE","SALE","PURCHASE"]);
+  const stockSale=unified.body.data.vouchers.find(({kind})=>kind==="SALE");
+  expect(stockSale).toMatchObject({amount:"78000.00",party:"Uniform Customer",items:[expect.objectContaining({item:{name:"School Uniform",unit:"piece"},quantity:"65",unitPrice:"1200"})],lines:expect.any(Array)});
+  const filtered=await request(app).get("/accounting/day-book/register").set("Authorization",auth).query({from:"2083/08/24",to:"2083/08/24",kind:"SALE"}).expect(200);
+  expect(filtered.body.data.vouchers).toHaveLength(1);expect(filtered.body.data.totals).toMatchObject({sales:"78000.00",purchases:"0.00"});
   const otherBook = await request(app).get("/accounting/day-book").set("Authorization", other)
     .query({ date: "2083/08/24" }).expect(200);
   expect(otherBook.body.data.vouchers).toEqual([]);

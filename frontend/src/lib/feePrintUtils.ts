@@ -58,7 +58,7 @@ interface Header {
   student?: { name?: string; rollNo?: number | null; className?: string; section?: string };
 }
 export interface PrintableNotice extends Header {
-  reference?: string; version?: number; yearBS?: string; month?: string; dueDate?: string | null;
+  paymentNotice?: boolean; reference?: string; version?: number; yearBS?: string; month?: string; dueDate?: string | null;
   noticeDate?: string; archive?: string; totalArrears?: number; currentItems?: PrintLine[];
   items?: PrintLine[]; otherItems?: PrintLine[];
 }
@@ -102,7 +102,7 @@ function buildInvoiceSlipHtml(inv: PrintableNotice): string {
     ${inv.archive ? `<strong>${escapePrintText(inv.archive)} · For records only</strong>` : ""}
     <div class="cell-info">
       ${inv.dueDate ? `<div>Due date (BS) <b>${escapePrintText(inv.dueDate)}</b></div>` : ""}
-      ${inv.reference ? `<div>Ref. No. <b>${escapePrintText(inv.reference)}</b> · v${escapePrintText(inv.version || 1)} · ${escapePrintText(inv.noticeDate)}</div>` : "<b>Preview only</b>"}
+      ${inv.reference ? `<div>Ref. No. <b>${escapePrintText(inv.reference)}</b> · v${escapePrintText(inv.version || 1)} · ${escapePrintText(inv.noticeDate)}</div>` : inv.paymentNotice ? `<div>Notice date (BS) <b>${escapePrintText(inv.noticeDate)}</b></div>` : "<b>Preview only</b>"}
       <div>Student: <b>${escapePrintText(student.name || "—")}</b></div>
       <div>Class: <b>${escapePrintText(student.className)} — Section ${escapePrintText(student.section)}</b></div>
       <div>Roll: <b>${student.rollNo || "—"}</b></div>

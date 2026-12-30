@@ -1,5 +1,7 @@
 "use client";
-import { useState, useEffect } from "react";
+import { useState, useEffect, useCallback } from "react";
+import { useSWRConfig } from "swr";
+import { ACTIVE_YEAR_KEY, syncActiveYearCache } from "./academicYearCache";
 import { api, getErrorMessage } from "@/lib/api";
 import toast from "react-hot-toast";
 import { Plus, Trash2, Star } from "lucide-react";
@@ -16,49 +18,71 @@ interface AcademicYear {
 
 export default function AcademicYearsPage() {
   const confirm = useConfirm();
+  const { mutate } = useSWRConfig();
   const [years, setYears] = useState<AcademicYear[]>([]);
   const [showForm, setShowForm] = useState(false);
   const [form, setForm] = useState({ yearBS: "", startDate: "", endDate: "" });
   const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [loadError, setLoadError] = useState("");
 
-  const fetchYears = () => {
-    api.get<AcademicYear[]>("/academic-years").then(setYears).catch(() => {}).finally(() => setLoading(false));
-  };
+  const fetchYears = useCallback(async (afterMutation = false) => {
+    setLoading(true);
+    setLoadError("");
+    try {
+      const latest = await api.get<AcademicYear[]>("/academic-years");
+      // Populate the shared active-year cache even if no consumer is mounted.
+      // Reuse the authoritative list rather than making another API request.
+      await syncActiveYearCache(latest, mutate);
+      setYears(latest);
+    } catch (err) {
+      setLoadError(getErrorMessage(err, "Could not load academic years"));
+      // A completed write followed by a failed refresh must not pin an old year.
+      if (afterMutation) await mutate(ACTIVE_YEAR_KEY, undefined, { revalidate: true }).catch(() => {});
+    } finally { setLoading(false); }
+  }, [mutate]);
 
-  useEffect(fetchYears, []);
+  useEffect(() => { void fetchYears(); }, [fetchYears]);
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (saving || loading || loadError) return;
+    setSaving(true);
     try {
-      await api.post("/academic-years", { ...form, isActive: years.length === 0 });
+      await api.post("/academic-years", { ...form, isActive: !years.some(year => year.isActive) });
       toast.success("Academic year created");
       setShowForm(false);
       setForm({ yearBS: "", startDate: "", endDate: "" });
-      fetchYears();
+      await fetchYears(true);
     } catch (err) {
       toast.error(getErrorMessage(err));
-    }
+    } finally { setSaving(false); }
   };
 
   const setActive = async (id: string) => {
+    if (saving || loading || loadError) return;
+    setSaving(true);
     try {
       await api.put(`/academic-years/${id}`, { isActive: true });
       toast.success("Active year updated");
-      fetchYears();
+      await fetchYears(true);
     } catch (err) {
       toast.error(getErrorMessage(err));
-    }
+    } finally { setSaving(false); }
   };
 
-  const handleDelete = async (id: string) => {
-    if (!await confirm({ title: "Delete academic year", message: "All related data including grades, students, and marks will be removed. This cannot be undone.", confirmLabel: "Delete", variant: "danger" })) return;
+  const handleDelete = async (year: AcademicYear) => {
+    if (saving || loading || loadError) return;
+    const phrase = `delete ${year.yearBS} year record`;
+    if (!await confirm({ title: `Delete ${year.yearBS} B.S. academic year?`, message: `All associated data for ${year.yearBS} B.S., including grades, students and marks, will be permanently removed. This cannot be undone.`, confirmLabel: "Delete", variant: "danger", typeToConfirm: phrase })) return;
+    setSaving(true);
     try {
-      await api.delete(`/academic-years/${id}`);
+      await api.delete(`/academic-years/${year.id}`, { confirm: phrase });
       toast.success("Deleted");
-      fetchYears();
+      await fetchYears(true);
     } catch (err) {
       toast.error(getErrorMessage(err));
-    }
+    } finally { setSaving(false); }
   };
 
   return (
@@ -68,7 +92,7 @@ export default function AcademicYearsPage() {
           <h1 className="text-2xl font-display font-bold text-primary">Academic Years</h1>
           <p className="text-sm text-gray-500 mt-1">Manage Bikram Sambat academic years</p>
         </div>
-        <button onClick={() => setShowForm(!showForm)} className="btn-primary">
+        <button onClick={() => setShowForm(!showForm)} disabled={loading || saving || !!loadError} className="btn-primary">
           <Plus size={16} /> Add Year
         </button>
       </div>
@@ -89,7 +113,7 @@ export default function AcademicYearsPage() {
               <input className="input" placeholder="2082/12/30" value={form.endDate} onChange={(e) => setForm({ ...form, endDate: e.target.value })} />
             </div>
             <div className="flex gap-2">
-              <button type="submit" className="btn-primary">Save</button>
+              <button type="submit" disabled={loading || saving || !!loadError} className="btn-primary">Save</button>
               <button type="button" onClick={() => setShowForm(false)} className="btn-ghost">Cancel</button>
             </div>
           </form>
@@ -110,6 +134,8 @@ export default function AcademicYearsPage() {
           <tbody>
             {loading ? (
               <tr><td colSpan={5} className="text-center py-8 text-gray-400">Loading...</td></tr>
+            ) : loadError ? (
+              <tr><td colSpan={5} className="p-5 text-center text-red-700" role="alert">{loadError} <button type="button" className="underline text-teal-700" onClick={() => void fetchYears()}>Retry</button></td></tr>
             ) : years.length === 0 ? (
               <tr><td colSpan={5} className="text-center py-8 text-gray-400">No academic years yet</td></tr>
             ) : (
@@ -124,13 +150,13 @@ export default function AcademicYearsPage() {
                         <Star size={12} fill="currentColor" /> Active
                       </span>
                     ) : (
-                      <button onClick={() => setActive(y.id)} className="text-xs text-gray-400 hover:text-primary transition-colors">
+                      <button onClick={() => setActive(y.id)} disabled={saving || loading} className="text-xs text-gray-400 hover:text-primary transition-colors">
                         Set Active
                       </button>
                     )}
                   </td>
                   <td className="px-5 py-3 text-right">
-                    <button onClick={() => handleDelete(y.id)} className="p-1.5 hover:bg-red-50 rounded-lg text-gray-400 hover:text-red-600 transition-all">
+                    <button type="button" onClick={() => handleDelete(y)} disabled={saving || loading} aria-label={`Delete ${y.yearBS} academic year`} className="p-1.5 hover:bg-red-50 rounded-lg text-gray-400 hover:text-red-600 transition-all">
                       <Trash2 size={15} />
                     </button>
                   </td>

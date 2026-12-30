@@ -10,9 +10,9 @@ export const DAY_MS = 86_400_000;
 const ranks: Record<SubscriptionPlan, number> = { BASIC: 0, STANDARD: 1, PRO: 2 };
 export function higherPlan(a: SubscriptionPlan, b: SubscriptionPlan | null | undefined): SubscriptionPlan { return b && ranks[b] > ranks[a] ? b : a; }
 export function planRank(plan: SubscriptionPlan) { return ranks[plan]; }
-export type EntitlementStatus = 'LEGACY' | 'ACTIVE' | 'TRIAL' | 'GRACE' | 'EXPIRED' | 'UNASSIGNED';
+export type EntitlementStatus = 'ACTIVE' | 'TRIAL' | 'GRACE' | 'EXPIRED' | 'UNASSIGNED';
 export interface Entitlements {
-  plan: SubscriptionPlan | 'LEGACY' | null;
+  plan: SubscriptionPlan | null;
   status: EntitlementStatus;
   readOnly: boolean;
   features: Feature[];
@@ -27,7 +27,7 @@ export interface Entitlements {
 export type SubscriptionDefaults = { galleryQuotaMb: number; galleryImageMaxMb: number };
 const defaults: SubscriptionDefaults = { galleryQuotaMb: 500, galleryImageMaxMb: 2 };
 export function getEntitlements(row: SchoolSubscription | null, now = new Date(), config = defaults): Entitlements {
-  if (!row || row.legacyAccess) return { plan: 'LEGACY', status: 'LEGACY', readOnly: false, features: [...PLAN_FEATURES.PRO], readableFeatures: [...PLAN_FEATURES.PRO], paidPlan: null, periodStart: null, periodEnd: null, graceEnd: null, trialPlan: null, trialStart: null, trialEnd: null, nextPlan: null, nextPeriodStart: null, nextPeriodEnd: null, galleryQuotaMb: row?.galleryQuotaMb ?? config.galleryQuotaMb, galleryImageMaxMb: row?.galleryImageMaxMb ?? config.galleryImageMaxMb, staffAttendanceAddon: row?.staffAttendanceAddon ?? false, staffAttendanceSeats: row?.staffAttendanceSeats ?? 0 };
+  if (!row) return { plan: null, status: 'UNASSIGNED', readOnly: true, features: [], readableFeatures: [...PLAN_FEATURES.BASIC], paidPlan: null, periodStart: null, periodEnd: null, graceEnd: null, trialPlan: null, trialStart: null, trialEnd: null, nextPlan: null, nextPeriodStart: null, nextPeriodEnd: null, galleryQuotaMb: config.galleryQuotaMb, galleryImageMaxMb: config.galleryImageMaxMb, staffAttendanceAddon: false, staffAttendanceSeats: 0 };
   const nextEffective = !!(row.nextPlan && row.nextPeriodStart && row.nextPeriodEnd && row.nextPeriodStart <= now);
   const paidPlan = nextEffective ? row.nextPlan : row.paidPlan;
   const periodStart = nextEffective ? row.nextPeriodStart : row.periodStart;
@@ -67,7 +67,6 @@ export function checkSubscriptionAccess(access: Entitlements, method: string, pa
   const p = path.replace(/^\/+/, '').split('?')[0].toLowerCase();
   // Account security and the status endpoint never depend on billing.
   if (/^auth(?:\/|$)/.test(p) || p === 'school/subscription') return null;
-  if (access.status === 'LEGACY') return null;
   if (!read && access.readOnly) return 'Subscription access is read-only. Contact your school administrator.';
   if (role === 'ACCOUNTANT' && (read ? !access.readableFeatures.includes('ACCOUNTANT') && !access.features.includes('ACCOUNTANT') : !access.features.includes('ACCOUNTANT'))) return 'Dedicated accountant access is unavailable. Contact your school administrator.';
   // Historical fee notices can be read to explain receipts, even on Basic. New issuance is premium.

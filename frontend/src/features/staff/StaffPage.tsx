@@ -104,7 +104,7 @@ function TeachersTab() {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [showInactive, setShowInactive] = useState(false);
   const [teacherSearch, setTeacherSearch] = useState("");
-  const [resetPasswordId, setResetPasswordId] = useState<string | null>(null);
+  const [createLoginId, setCreateLoginId] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
   const [form, setForm] = useState({ name: "", nameNp: "", phone: "", email: "" });
 
@@ -174,7 +174,7 @@ function TeachersTab() {
     try { await api.delete(`/teachers/${id}/permanent`, { confirm: "delete permanently" }); toast.success(`${name} permanently deleted`); fetchTeachers(); } catch (e) { toast.error(getErrorMessage(e)); }
   };
 
-  const resetTarget = teachers.find(teacher => teacher.id === resetPasswordId);
+  const createLoginTarget = teachers.find(teacher => teacher.id === createLoginId);
 
   if (loading) return <div className="card"><DataState kind="loading" title="Loading staff accounts…"/></div>;
   if (teachersError) return <div className="card"><DataState kind="error" title="Could not load teachers" retry={() => void fetchTeachers()}/></div>;
@@ -222,11 +222,11 @@ function TeachersTab() {
         </div>
       )}
 
-      {resetTarget && !resetTarget.user?.staffPasswordSetupPending && (
+      {createLoginTarget && !createLoginTarget.user && (
         <TeacherAccountForm
-          key={resetTarget.id}
-          teacher={resetTarget}
-          onClose={() => setResetPasswordId(null)}
+          key={createLoginTarget.id}
+          teacher={createLoginTarget}
+          onClose={() => setCreateLoginId(null)}
           onSaved={() => void fetchTeachers()}
         />
       )}
@@ -269,11 +269,11 @@ function TeachersTab() {
                   <button onClick={() => handleStartEdit(t)} className="p-1.5 hover:bg-surface rounded text-gray-400 hover:text-primary" aria-label="Edit"><Edit2 size={16} /></button>
                   {t.user?.staffPasswordSetupPending ? (
                     t.isActive && t.user.isActive && <ResendStaffSetupButton path={`/teachers/${t.id}/setup-email`} onRefresh={() => void fetchTeachers()} />
-                  ) : (
-                    <button type="button" onClick={() => setResetPasswordId(t.id)} className="p-1.5 hover:bg-amber-50 rounded text-gray-400 hover:text-amber-600" aria-label={t.user ? "Reset password" : "Create login account"}>
+                  ) : !t.user ? (
+                    <button type="button" onClick={() => setCreateLoginId(t.id)} className="p-1.5 hover:bg-amber-50 rounded text-gray-400 hover:text-amber-600" aria-label="Create login account">
                       <KeyRound size={16} aria-hidden="true" />
                     </button>
-                  )}
+                  ) : null}
                   {t.isActive ? (
                     <button onClick={() => handleDeactivate(t.id, t.name)} className="p-1.5 hover:bg-red-50 rounded text-gray-400 hover:text-red-600" aria-label="Deactivate"><UserX size={16} /></button>
                   ) : (
@@ -339,11 +339,11 @@ function TeachersTab() {
                       <button onClick={() => handleStartEdit(t)} className="p-1.5 hover:bg-surface rounded text-gray-400 hover:text-primary" title="Edit"><Edit2 size={14} /></button>
                       {t.user?.staffPasswordSetupPending ? (
                         t.isActive && t.user.isActive && <ResendStaffSetupButton path={`/teachers/${t.id}/setup-email`} onRefresh={() => void fetchTeachers()} />
-                      ) : (
-                        <button type="button" onClick={() => setResetPasswordId(t.id)} className="p-1.5 hover:bg-amber-50 rounded text-gray-400 hover:text-amber-600" aria-label={t.user ? "Reset password" : "Create login account"}>
-                          <KeyRound size={16} aria-hidden="true" />
+                      ) : !t.user ? (
+                    <button type="button" onClick={() => setCreateLoginId(t.id)} className="p-1.5 hover:bg-amber-50 rounded text-gray-400 hover:text-amber-600" aria-label="Create login account">
+                      <KeyRound size={16} aria-hidden="true" />
                         </button>
-                      )}
+                  ) : null}
                       {t.isActive ? (
                         <button onClick={() => handleDeactivate(t.id, t.name)} className="p-1.5 hover:bg-red-50 rounded text-gray-400 hover:text-red-600" title="Deactivate"><UserX size={14} /></button>
                       ) : (
@@ -373,8 +373,6 @@ function AccountantsTab({ canManage }: { canManage: boolean }) {
   const [email, setEmail] = useState("");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
-  const [resetId, setResetId] = useState<string | null>(null);
-  const [resetPw, setResetPw] = useState("");
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -390,14 +388,6 @@ function AccountantsTab({ canManage }: { canManage: boolean }) {
 
   const handleToggle = async (id: string) => {
     try { await api.put(`/staff/${id}/toggle`, {}); fetchStaff(); } catch (err) { toast.error(getErrorMessage(err)); }
-  };
-
-  const handleResetPassword = async (id: string) => {
-    if (!resetPw || resetPw.length < 6) { toast.error("Password must be at least 6 characters"); return; }
-    try {
-      await api.put(`/staff/${id}/reset-password`, { password: resetPw });
-      setResetId(null); setResetPw(""); toast.success("Password reset successfully");
-    } catch (err) { toast.error(getErrorMessage(err)); }
   };
 
   if (loading) return <div className="card"><DataState kind="loading" title="Loading staff accounts…"/></div>;
@@ -450,11 +440,7 @@ function AccountantsTab({ canManage }: { canManage: boolean }) {
                   <StaffAccountStatus active={user.isActive} pending={user.staffPasswordSetupPending} />
                 </div>
                 {canManage && <div className="flex items-center justify-end gap-1 mt-1 -mb-1">
-                  {user.staffPasswordSetupPending ? (
-                    user.isActive && <ResendStaffSetupButton path={`/staff/${user.id}/setup-email`} onRefresh={() => void fetchStaff()} />
-                  ) : (
-                    <button type="button" onClick={() => { setResetId(resetId === user.id ? null : user.id); setResetPw(""); }} className="p-1.5 hover:bg-amber-50 rounded text-gray-400 hover:text-amber-600" aria-label="Reset password"><KeyRound size={16} aria-hidden="true" /></button>
-                  )}
+                  {user.staffPasswordSetupPending && user.isActive && <ResendStaffSetupButton path={`/staff/${user.id}/setup-email`} onRefresh={() => void fetchStaff()} />}
                   <button onClick={() => handleToggle(user.id)}
                     className={`p-1.5 rounded ${user.isActive ? "hover:bg-red-50 text-gray-400 hover:text-red-600" : "hover:bg-emerald-50 text-gray-400 hover:text-emerald-600"}`}
                     aria-label={user.isActive ? "Deactivate" : "Activate"}>
@@ -486,13 +472,7 @@ function AccountantsTab({ canManage }: { canManage: boolean }) {
                   <td className="px-5 py-3 text-gray-500">{new Date(user.createdAt).toLocaleDateString()}</td>
                   {canManage && <td className="px-5 py-3 text-right">
                     <div className="flex items-center justify-end gap-1">
-                      {user.staffPasswordSetupPending ? (
-                        user.isActive && <ResendStaffSetupButton path={`/staff/${user.id}/setup-email`} onRefresh={() => void fetchStaff()} />
-                      ) : (
-                        <button type="button" onClick={() => { setResetId(resetId === user.id ? null : user.id); setResetPw(""); }} className="p-1.5 hover:bg-amber-50 rounded text-gray-400 hover:text-amber-600" aria-label="Reset password">
-                          <KeyRound size={14} aria-hidden="true" />
-                        </button>
-                      )}
+                      {user.staffPasswordSetupPending && user.isActive && <ResendStaffSetupButton path={`/staff/${user.id}/setup-email`} onRefresh={() => void fetchStaff()} />}
                       <button
                         onClick={() => handleToggle(user.id)}
                         className={`p-1.5 rounded ${user.isActive ? "hover:bg-red-50 text-gray-400 hover:text-red-600" : "hover:bg-emerald-50 text-gray-400 hover:text-emerald-600"}`}
@@ -506,14 +486,6 @@ function AccountantsTab({ canManage }: { canManage: boolean }) {
               ))}
             </tbody>
           </table></div>
-          {canManage && resetId && (
-            <div className="px-4 sm:px-5 py-3 bg-amber-50 border-t border-amber-200 flex flex-wrap items-center gap-3">
-              <span className="text-sm text-amber-700">New password for {staffDisplayEmail(staff.find(s => s.id === resetId))}:</span>
-              <input type="password" value={resetPw} onChange={(e) => setResetPw(e.target.value)} placeholder="Min 6 characters" className="input w-full sm:w-48 text-sm" />
-              <button onClick={() => handleResetPassword(resetId)} className="btn-primary text-xs">Reset</button>
-              <button onClick={() => { setResetId(null); setResetPw(""); }} className="btn-ghost text-xs"><X size={12} /></button>
-            </div>
-          )}
         </div>
       )}
     </div>
