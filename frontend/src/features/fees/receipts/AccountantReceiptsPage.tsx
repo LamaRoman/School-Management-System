@@ -1,12 +1,12 @@
 "use client";
 
 import { formatFeeAmount } from "@/lib/feeAmounts";
-import { Suspense, useState, type FormEvent } from "react";
+import { Suspense, useEffect, useRef, useState, type FormEvent } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { createPortal } from "react-dom";
 import useSWR from "swr";
-import { CalendarDays, ChevronLeft, ChevronRight, Printer, Search } from "lucide-react";
+import { CalendarDays, ChevronDown, ChevronLeft, ChevronRight, Printer, Search } from "lucide-react";
 import BSDatePicker from "@/components/ui/BSDatePicker";
 import { formatBSDateLong, getTodayBS } from "@/lib/bsDate";
 import { groupReceipts, type Payment } from "./accountantReceipts";
@@ -91,8 +91,10 @@ function PrintCopy({ receipt }: { receipt: ReceiptDetail }) {
 
 function ReceiptPreview({ number, onClose }: { number: string; onClose: () => void }) {
   const { data, error, mutate } = useSWR<ReceiptDetail>(`/fees/receipt/${encodeURIComponent(number)}`);
+  const panel = useRef<HTMLElement>(null);
+  useEffect(() => { panel.current?.scrollIntoView({ block: "nearest" }); }, [number]);
   return (
-    <section className="card p-4 sm:p-6" aria-labelledby="receipt-preview">
+    <section ref={panel} className="card p-4 sm:p-6" aria-labelledby="receipt-preview">
       <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
         <h2 id="receipt-preview" className="text-lg font-bold text-primary">Receipt {number}</h2>
         <div className="flex flex-wrap gap-2">
@@ -120,6 +122,10 @@ function AccountantReceipts({ initialReceipt }: { initialReceipt: string }) {
   if (filters.date) params.set("paymentDate", filters.date);
   const { data, error, mutate } = useSWR<{ payments: Payment[]; hasMore: boolean }>(`/accountant-reports/payment-history?${params}`);
   const receipts = groupReceipts(data?.payments ?? []);
+
+  function toggleReceipt(number: string) {
+    setSelected(current => current === number ? "" : number);
+  }
 
   function applyFilters(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -171,7 +177,8 @@ function AccountantReceipts({ initialReceipt }: { initialReceipt: string }) {
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {receipts.map((receipt) => (
-                  <tr key={receipt.id} className="hover:bg-slate-50">
+                  <tr key={receipt.id} onClick={() => toggleReceipt(receipt.receiptNumber)}
+                    className={`cursor-pointer hover:bg-teal-50/60 ${selected === receipt.receiptNumber ? "bg-teal-50" : ""}`}>
                     <td className="whitespace-nowrap px-4 py-3 font-semibold text-primary">
                       {receipt.receiptNumber}
                       {receipt.externalReceipt && <span className="block text-xs">External · {receipt.externalReceipt}</span>}
@@ -184,9 +191,11 @@ function AccountantReceipts({ initialReceipt }: { initialReceipt: string }) {
                     <td className="whitespace-nowrap px-4 py-3">{paymentMethod(receipt.paymentMethod)}</td>
                     <td className="whitespace-nowrap px-4 py-3 font-semibold tabular-nums">{money(receipt.amount)}</td>
                     <td className="px-4 py-3">
-                      <button type="button" className="inline-flex items-center gap-1.5 whitespace-nowrap font-medium text-blue-700 hover:underline"
-                        aria-label={`View receipt ${receipt.receiptNumber}`} onClick={() => setSelected(receipt.receiptNumber)}>
-                        <Printer size={15} aria-hidden /> View
+                      <button type="button" className="rounded-lg p-2 text-teal-800 hover:bg-teal-100 focus-visible:outline-2 focus-visible:outline-teal-700"
+                        aria-label={`${selected === receipt.receiptNumber ? "Close" : "View"} receipt ${receipt.receiptNumber}`}
+                        aria-expanded={selected === receipt.receiptNumber}
+                        onClick={event => { event.stopPropagation(); toggleReceipt(receipt.receiptNumber); }}>
+                        {selected === receipt.receiptNumber ? <ChevronDown size={18} aria-hidden /> : <ChevronRight size={18} aria-hidden />}
                       </button>
                     </td>
                   </tr>
