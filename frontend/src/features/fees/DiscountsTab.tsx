@@ -110,7 +110,7 @@ export function DiscountsTab({ activeYear, grades, readOnly }: { activeYear: { i
               <h3 className="mb-3 text-sm font-semibold text-primary">Apply Scholarship</h3>
               <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
                 <label className="label">Fee to discount<select className="input mt-1" value={form.feeCategoryId} required onChange={e => setForm({ ...form, feeCategoryId: e.target.value })}>
-                  <option value="">Choose a billed fee</option>
+                  <option value="">Select scholarship</option>
                   {categories.map(category => <option key={category.id} value={category.id}>{category.name}</option>)}
                 </select></label>
                 <label className="label">Type<select className="input mt-1" value={form.discountType} onChange={e => setForm({ ...form, discountType: e.target.value, amount: "" })}>
