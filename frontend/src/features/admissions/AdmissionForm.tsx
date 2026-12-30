@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import type { Grade } from "@/hooks/useReferenceData";
 import BSDatePicker from "@/components/ui/BSDatePicker";
 import { X } from "lucide-react";
@@ -14,7 +15,7 @@ export function newAdmissionForm() {
 type AdmissionFormValues = ReturnType<typeof newAdmissionForm>;
 
 export function AdmissionForm({
-  form, setForm, grades, photo, setPhoto, processingPhoto, setProcessingPhoto, submitting, resetForm, handleSubmit,
+  form, setForm, grades, photo, setPhoto, processingPhoto, setProcessingPhoto, submitting, resetForm, handleSubmit, nameMatches,
 }: {
   form: AdmissionFormValues;
   setForm: (form: AdmissionFormValues) => void;
@@ -26,6 +27,7 @@ export function AdmissionForm({
   submitting: boolean;
   resetForm: () => void;
   handleSubmit: () => Promise<void>;
+  nameMatches?: ReactNode;
 }) {
   return (
     <div className="card p-5 mb-6">
@@ -36,7 +38,7 @@ export function AdmissionForm({
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
         <div>
           <label className="label">Student Name (English) *</label>
-          <input className="input" value={form.studentName} onChange={(e) => setForm({ ...form, studentName: e.target.value })} />
+          <input className="input" aria-label="Student Name (English)" maxLength={200} value={form.studentName} onChange={(e) => setForm({ ...form, studentName: e.target.value })} />
         </div>
         <div>
           <label className="label">Student Name (Nepali)</label>
@@ -46,6 +48,7 @@ export function AdmissionForm({
           <label className="label">Date of Birth</label>
           <BSDatePicker value={form.dateOfBirth} onChange={(date) => setForm({ ...form, dateOfBirth: date })} placeholder="2068/05/15" />
         </div>
+        {nameMatches && <div className="sm:col-span-3">{nameMatches}</div>}
         <div>
           <label className="label">Gender</label>
           <select className="input" value={form.gender} onChange={(e) => setForm({ ...form, gender: e.target.value })}>
