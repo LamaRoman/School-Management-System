@@ -75,10 +75,10 @@ function ReceiptContents({ receipt, showAudit = false }: { receipt: ReceiptDetai
       </dl>
       <p className="mt-3 text-right font-bold text-primary">Total {money(receipt.totalAmount)}</p>
       </> : (
-        <table aria-label="Fee billing table" className="mt-4 w-full table-fixed border-collapse border border-slate-400 text-left text-xs">
-          <thead className="bg-slate-100"><tr>{["S.N.","Particulars","Fee month","Amount (Rs)"].map((name,i)=><th key={name} scope="col" className={`border border-slate-400 p-1.5 ${i===0?"w-[9%] text-center":i===1?"w-[38%]":i===2?"w-[22%]":"w-[31%] text-right"}`}>{name}</th>)}</tr></thead>
-          <tbody>{receipt.items.map((item,i)=><tr key={i}><td className="border border-slate-400 p-1.5 text-center">{i+1}</td><td className="border border-slate-400 p-1.5 break-words">{item.category}</td><td className="border border-slate-400 p-1.5 break-words">{item.paidMonth||"—"}{item.paidMonth&&receipt.advanceMonths?.includes(item.paidMonth)&&<span className="block text-[10px]">Advance</span>}</td><td className="border border-slate-400 p-1.5 text-right tabular-nums">{formatFeeAmount(item.amount)}</td></tr>)}</tbody>
-          <tfoot className="bg-teal-50 font-bold"><tr><th scope="row" colSpan={3} className="border border-slate-400 p-1.5 text-right">Total received</th><td className="border border-slate-400 p-1.5 text-right">{money(receipt.totalAmount)}</td></tr></tfoot>
+        <table aria-label="Fee billing table" className="mt-4 w-full table-fixed border-collapse text-left text-xs">
+          <thead className="bg-teal-700 text-white"><tr><th scope="col" className="w-[49%] p-1.5">Fee particulars</th><th scope="col" className="w-[22%] p-1.5">Month</th><th scope="col" className="w-[29%] p-1.5 text-right">Amount (Rs)</th></tr></thead>
+          <tbody>{receipt.items.map((item,i)=><tr key={i}><td className="border-b border-slate-200 p-1.5 break-words">{item.category}</td><td className="border-b border-slate-200 p-1.5 break-words">{item.paidMonth||"—"}{item.paidMonth&&receipt.advanceMonths?.includes(item.paidMonth)&&<span className="block text-[10px]">Advance</span>}</td><td className="border-b border-slate-200 p-1.5 text-right tabular-nums">{formatFeeAmount(item.amount)}</td></tr>)}</tbody>
+          <tfoot><tr><td colSpan={3} className="pt-2"><div className="ml-auto flex w-2/3 justify-between gap-2 bg-teal-700 p-2 font-bold text-white"><span>TOTAL RECEIVED</span><span className="tabular-nums">{money(receipt.totalAmount)}</span></div></td></tr></tfoot>
         </table>
       )}
       {!!receipt.corrections?.length && (

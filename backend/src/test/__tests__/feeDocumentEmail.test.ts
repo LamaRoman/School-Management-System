@@ -73,7 +73,7 @@ it("uses current outstanding notice, and only sends to the currently linked guar
  const p=(await get(acc,notice()).expect(200)).body.data;
  expect(p.document.total).toBe(600);
  const html=renderFeeDocumentEmail(p.document).html;
- expect(html).toContain("Fee period");expect(html).toContain("Amount (Rs)");expect(html).toContain("S.N.");expect(html).toContain("Total due");expect(html).toContain("Notice issued (BS)");
+ expect(html).toContain("Fee period");expect(html).toContain("Amount (Rs)");expect(html).toContain("Fee particulars");expect(html).toContain("TOTAL DUE");expect(html).toContain("Notice issued (BS)");
  expect(html).toContain("Section "+a.section.name);expect(html).toContain("www.zentaralabs.com");
  expect(html).not.toContain('>Reference</td>');
  const rejected=deliver.mockResolvedValueOnce({status:"REJECTED"});

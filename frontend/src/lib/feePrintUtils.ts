@@ -42,12 +42,12 @@ const baseStyles = `
   th, td { text-align: left; padding: 4px 6px; font-size: 11px; }
   th { border-bottom: 1.5px solid #333; color: #555; font-weight: 600; }
   td { border-bottom: 1px solid #ddd; }
-  .billing-table { border-collapse: collapse; border: 1px solid #738496; table-layout: fixed; }
-  .billing-table th, .billing-table td { border: 1px solid #9aa9b7; vertical-align: top; overflow-wrap: anywhere; }
+  .billing-table { border-collapse: collapse; table-layout: fixed; }
+  .billing-table th, .billing-table td { border-bottom: 1px solid #dce4e6; vertical-align: top; overflow-wrap: anywhere; }
   .billing-table td:last-child { font-variant-numeric: tabular-nums; }
-  .billing-table thead { background: #eaf1f5; color: #193a5b; }
-  .billing-table tfoot { background: #e4f3f0; color: #193a5b; font-weight: 700; }
-  .billing-table tfoot th, .billing-table tfoot td { border-top: 2px solid #0f766e; }
+  .billing-table thead th { background: #0f766e; color: #fff; border: none; }
+  .billing-table tfoot td { border: none; padding: 7px 0 0; }
+  .billing-table .billing-total { display: flex; justify-content: space-between; gap: 6px; margin-left: auto; width: 66%; padding: 5px 6px; background: #0f766e; color: white; font-weight: 700; }
   .text-right { text-align: right; }
   .text-center { text-align: center; }
   .bold { font-weight: 700; }
@@ -89,10 +89,10 @@ function buildInvoiceSlipHtml(inv: PrintableNotice): string {
 
   const totalAmount = sumFeeAmounts(items, (item: { amount: number }) => item.amount || 0);
   const tableHtml = `<table class="billing-table" aria-label="Fee billing table">
-    <colgroup><col style="width:9%"><col style="width:38%"><col style="width:22%"><col style="width:31%"></colgroup>
-    <thead><tr><th class="text-center">S.N.</th><th>Particulars</th><th>Fee month</th><th class="text-right">Amount (Rs)</th></tr></thead>
-    <tbody>${items.length ? items.map((item: PrintLine,i:number) => `<tr><td class="text-center">${i+1}</td><td>${escapePrintText(item.category)}${item.carriedFromMonth ? '<br><span class="muted">Carried forward</span>' : ""}</td><td>${escapePrintText(item.paidMonth || item.carriedFromMonth || "—")}</td><td class="text-right">${formatFeeAmount(item.amount)}</td></tr>`).join("") : '<tr><td colspan="4" class="text-center">All dues cleared for this month.</td></tr>'}</tbody>
-    <tfoot><tr><th scope="row" colspan="3" class="text-right">Total Due</th><td class="text-right">Rs ${formatFeeAmount(totalAmount)}</td></tr></tfoot>
+    <colgroup><col style="width:49%"><col style="width:22%"><col style="width:29%"></colgroup>
+    <thead><tr><th>Fee particulars</th><th>Month</th><th class="text-right">Amount (Rs)</th></tr></thead>
+    <tbody>${items.length ? items.map((item: PrintLine) => `<tr><td>${escapePrintText(item.category)}${item.carriedFromMonth ? '<br><span class="muted">Carried forward</span>' : ""}</td><td>${escapePrintText(item.paidMonth || item.carriedFromMonth || "—")}</td><td class="text-right">${formatFeeAmount(item.amount)}</td></tr>`).join("") : '<tr><td colspan="3" class="text-center">All dues cleared for this month.</td></tr>'}</tbody>
+    <tfoot><tr><td colspan="3"><div class="billing-total"><span>TOTAL DUE</span><span>Rs ${formatFeeAmount(totalAmount)}</span></div></td></tr></tfoot>
     </table>`;
   return `
     <div class="cell-header">
@@ -102,7 +102,7 @@ function buildInvoiceSlipHtml(inv: PrintableNotice): string {
     <div class="cell-title">Monthly Fee Notice — ${escapePrintText(inv.month)} ${escapePrintText(inv.yearBS)}</div>
     ${inv.archive ? `<strong>${escapePrintText(inv.archive)} · For records only</strong>` : ""}
     <div class="cell-info">
-      <div class="notice-student"><span>STUDENT</span><b>${escapePrintText(student.name || "—")}</b><div>${escapePrintText(student.className)} · Section ${escapePrintText(student.section)}${student.rollNo == null ? "" : " · Roll " + escapePrintText(student.rollNo)}</div></div>
+      <div class="notice-student"><span>STUDENT DETAILS</span><b>${escapePrintText(student.name || "—")}</b><div>${escapePrintText(student.className)} · Section ${escapePrintText(student.section)}${student.rollNo == null ? "" : " · Roll " + escapePrintText(student.rollNo)}</div></div>
       <div class="notice-meta">
         ${inv.reference ? `<span>Ref. ${escapePrintText(inv.reference)} · v${escapePrintText(inv.version || 1)}</span>` : ""}
         ${inv.paymentNotice || inv.reference ? `<span>Issued (BS): <b>${escapePrintText(inv.noticeDate)}</b></span>` : "<b>Preview only</b>"}
@@ -124,8 +124,8 @@ const invoiceSlipStyles = `
   .cell-title { text-align: center; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.5px; margin: 4px 0 8px; }
   .cell-info { font-size: 10px; margin-bottom: 8px; line-height: 1.5; }
   .cell-info b { color: #222; }
-  .notice-student { border: 1px solid #b9d4d0; border-left: 3px solid #0f766e; border-radius: 4px; padding: 5px 7px; background: #edf5f3; }
-  .notice-student span { display: block; color: #526479; letter-spacing: .5px; font-size: 8px; font-weight: 600; }
+  .notice-student { padding: 2px 0 4px; }
+  .notice-student span { display: block; color: #0f766e; letter-spacing: .5px; font-size: 8px; font-weight: 600; }
   .notice-student b { display: block; font-size: 13px; color: #193a5b; overflow-wrap: anywhere; }
   .notice-student div { color: #334155; font-size: 9px; overflow-wrap: anywhere; }
   .notice-meta { display: flex; flex-wrap: wrap; gap: 2px 8px; color: #475569; font-size: 9px; margin-top: 4px; }
@@ -191,10 +191,10 @@ export function printReceipt(receipt: PrintableReceipt) {
     ${receipt.receivedFrom ? `<div><span class="label">Received from:</span> <b>${escapePrintText(receipt.receivedFrom)}</b></div>` : ""}
   </div>
   <table class="billing-table" aria-label="Fee billing table">
-    <colgroup><col style="width:9%"><col style="width:38%"><col style="width:22%"><col style="width:31%"></colgroup>
-    <thead><tr><th class="text-center">S.N.</th><th>Particulars</th><th>Fee month</th><th class="text-right">Amount (Rs)</th></tr></thead>
-    <tbody>${receipt.items.map((item: PrintLine,i:number) => `<tr><td class="text-center">${i+1}</td><td>${escapePrintText(item.category)}</td><td>${escapePrintText(item.paidMonth || "—")}${item.paidMonth && receipt.advanceMonths?.includes(item.paidMonth) ? "<br>Advance" : ""}</td><td class="text-right">${formatFeeAmount(item.amount)}</td></tr>`).join("")}</tbody>
-    <tfoot><tr><th scope="row" colspan="3" class="text-right">Total received</th><td class="text-right">Rs ${formatFeeAmount(receipt.totalAmount)}</td></tr></tfoot>
+    <colgroup><col style="width:49%"><col style="width:22%"><col style="width:29%"></colgroup>
+    <thead><tr><th>Fee particulars</th><th>Month</th><th class="text-right">Amount (Rs)</th></tr></thead>
+    <tbody>${receipt.items.map((item: PrintLine) => `<tr><td>${escapePrintText(item.category)}</td><td>${escapePrintText(item.paidMonth || "—")}${item.paidMonth && receipt.advanceMonths?.includes(item.paidMonth) ? "<br>Advance" : ""}</td><td class="text-right">${formatFeeAmount(item.amount)}</td></tr>`).join("")}</tbody>
+    <tfoot><tr><td colspan="3"><div class="billing-total"><span>TOTAL RECEIVED</span><span>Rs ${formatFeeAmount(receipt.totalAmount)}</span></div></td></tr></tfoot>
   </table>
   ${corrections.length ? `<p><strong>${corrections.length === receipt.items.length ? "Voided receipt" : "Partially corrected receipt"}</strong></p>
   <ul>${corrections.map(entry => `<li>${escapePrintText(entry.category)}${entry.paidMonth ? ` (${escapePrintText(entry.paidMonth)})` : ""} · Rs ${formatFeeAmount(entry.amount)} reversed${entry.date ? ` on ${escapePrintText(entry.date)}` : ""}</li>`).join("")}</ul><p class="text-right bold">Net recorded: Rs ${formatFeeAmount((Math.round(receipt.totalAmount*100)-corrections.reduce((sum,entry)=>sum+Math.round(entry.amount*100),0))/100)}</p>` : ""}
