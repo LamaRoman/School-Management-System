@@ -840,6 +840,29 @@ it("applies individual scholarships and credits each exam in its scheduled month
 });
 
 
+it("identifies unpaid fixed charges carried from Baisakh without counting them as new Jestha charges", async () => {
+  const { school, admin, student, grade, year } = await seedSchoolContext({ schoolCode: "FIXQA" });
+  const auth = authHeader((await loginAs(admin.email)).token);
+  const annual = await createTestFeeCategory(school.id, { name: "Facilities" });
+  const admission = await createTestFeeCategory(school.id, { name: "Admission" });
+  const tuition = await createTestFeeCategory(school.id, { name: "Tuition" });
+  await fixturePrisma.feeStructure.createMany({ data: [
+    { gradeId: grade.id, academicYearId: year.id, feeCategoryId: annual.id, amount: 600, frequency: "ANNUAL" },
+    { gradeId: grade.id, academicYearId: year.id, feeCategoryId: admission.id, amount: 400, frequency: "ONE_TIME" },
+    { gradeId: grade.id, academicYearId: year.id, feeCategoryId: tuition.id, amount: 2000, frequency: "MONTHLY" },
+  ] });
+  const invoice = async (month: string) => (await request(app).get(`/fees/invoice/${student.id}`)
+    .set("Authorization", auth).query({ academicYearId: year.id, month }).expect(200)).body.data;
+  const baisakh = await invoice("Baisakh");
+  expect(baisakh.otherItems.every((item: { carriedFromMonth?: string }) => !item.carriedFromMonth)).toBe(true);
+  const jestha = await invoice("Jestha");
+  expect(jestha).toMatchObject({ totalArrears: 2000, totalCurrent: 2000, totalOther: 1000, grandTotal: 5000 });
+  expect(jestha.otherItems).toEqual(expect.arrayContaining([
+    { feeCategoryId: annual.id, category: "Facilities", amount: 600, carriedFromMonth: "Baisakh" },
+    { feeCategoryId: admission.id, category: "Admission", amount: 400, carriedFromMonth: "Baisakh" },
+  ]));
+});
+
 it("preserves an issued receipt and historical Cash Book after a category rename and later correction", async () => {
   const category = await createTestFeeCategory(ctx.school.id, { name: "Original Annual Fee" });
   await fixturePrisma.feeStructure.create({ data: {

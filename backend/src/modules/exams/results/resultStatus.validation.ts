@@ -20,4 +20,5 @@ export const saveAttendanceSchema = z.object({
   examTypeId: z.string().min(1),
   startDate: z.string().regex(/^\d{4}\/\d{2}\/\d{2}$/).optional(),
   endDate: z.string().regex(/^\d{4}\/\d{2}\/\d{2}$/).optional(),
+  expectedSavedAt: z.string().datetime().optional(),
 });

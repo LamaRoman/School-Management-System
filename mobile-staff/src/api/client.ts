@@ -28,6 +28,14 @@ export function onAuthExpired(cb: () => void): () => void {
   return () => { authExpiredListeners.delete(cb); };
 }
 
+// A subscription/role change can reject a request even while authentication is valid.
+// Ask the current workspace to re-check its entitlement; do not log out on 403.
+const accessForbiddenListeners = new Set<() => void>();
+export function onAccessForbidden(cb: () => void): () => void {
+  accessForbiddenListeners.add(cb);
+  return () => { accessForbiddenListeners.delete(cb); };
+}
+
 // ─── Refresh-token interceptor ───────────────────────────
 // On 401, try to refresh once. Deduplicates concurrent calls so only
 // one refresh request fires; all queued requests replay after it resolves.
@@ -58,6 +66,11 @@ client.interceptors.response.use(
   (res) => res,
   async (err) => {
     const original = err.config;
+    const url = String(original?.url ?? '');
+    if (err.response?.status === 403 && !url.includes('/school/subscription') && !url.includes('/auth/')) {
+      accessForbiddenListeners.forEach(cb => cb());
+    }
+
 
     // Don't retry refresh calls themselves, or already-retried requests
     if (
@@ -108,28 +121,6 @@ export const api = {
   delete: <T>(path: string) =>
     client.delete<{ data: T }>(path).then((r) => r.data.data),
 };
-
-/**
- * Download a binary file (a PDF) with the same auth + refresh handling as every other call.
- * PDF generation can take a while for a whole class, hence the long timeout. When the
- * server answers with an error, its JSON body arrives as bytes: decode it so the usual
- * `{ error }` message still reaches the user.
- */
-export async function getFile(path: string): Promise<{ bytes: Uint8Array; disposition: string | null }> {
-  try {
-    const res = await client.get<ArrayBuffer>(path, { responseType: 'arraybuffer', timeout: 120000 });
-    return { bytes: new Uint8Array(res.data), disposition: (res.headers?.['content-disposition'] as string) ?? null };
-  } catch (err: any) {
-    const data = err?.response?.data;
-    if (data && typeof data === 'object' && 'byteLength' in data) {
-      try {
-        const parsed = JSON.parse(new TextDecoder().decode(new Uint8Array(data)));
-        err.response.data = parsed;
-      } catch { /* not JSON — leave as is */ }
-    }
-    throw err;
-  }
-}
 
 export const getErrorMessage = (err: any): string => {
   if (isNetworkError(err)) return "Can't reach the server. Check your connection and try again.";

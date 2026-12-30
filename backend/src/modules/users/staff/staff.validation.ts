@@ -3,7 +3,8 @@ import { emailField } from "../../../utils/email";
 
 export const createStaffSchema = z.object({
   email: emailField(),
-  password: z.string().min(6, "Password must be at least 6 characters").max(72),
+  // Older API clients can still provide a password.
+  password: z.string().min(6, "Password must be at least 6 characters").max(72).optional(),
 });
 
 export const resetStaffPasswordSchema = z.object({

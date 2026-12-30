@@ -138,13 +138,14 @@ export async function dashboard(schoolId: string, { academicYearId, todayBS: dat
     const studentCount = studentCountByGrade.get(grade.id) ?? 0;
     const results = resultsByGrade.get(grade.id) ?? [];
     if (studentCount === 0 || results.length === 0) {
-      return { gradeName: grade.name, avgGpa: 0, avgPct: 0, studentCount };
+      return { gradeName: grade.name, avgGpa: 0, avgPct: 0, studentCount, resultCount: 0 };
     }
     return {
       gradeName: grade.name,
       avgGpa: parseFloat((results.reduce((a, r) => a + (r.totalGpa || 0), 0) / results.length).toFixed(2)),
       avgPct: parseFloat((results.reduce((a, r) => a + (r.totalPercentage || 0), 0) / results.length).toFixed(1)),
       studentCount,
+      resultCount: results.length,
     };
   });
 

@@ -1,7 +1,9 @@
 "use client";
+import styles from "./AuthPage.module.css";
 import { getErrorMessage } from "@/lib/api";
 import { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
+import Link from "next/link";
 import { useAuth } from "@/hooks/useAuth";
 import toast from "react-hot-toast";
 import { Eye, EyeOff } from "lucide-react";
@@ -32,26 +34,28 @@ export default function LoginPage() {
   };
   if (loading || user) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-surface">
+      <div className={`flex min-h-screen items-center justify-center ${styles.page}`}>
         <div className="animate-pulse text-primary font-display text-xl">Loading...</div>
       </div>
     );
   }
   return (
-    <div className="min-h-screen flex items-center justify-center bg-surface px-4 relative">
+    <div className={`flex min-h-screen items-center justify-center px-4 ${styles.page} ${styles.login}`}>
       <div className="w-full max-w-md">
         {/* Header */}
         <div className="text-center mb-8">
           <h1 className="font-display text-3xl font-bold text-primary">Zentara <span className="text-accent">शिक्षा</span></h1>
-          <p className="text-gray-500 text-base font-medium mt-2">A complete digital solution for modern schools</p>
+          <p className="text-gray-600 text-base font-medium mt-2">A complete digital solution for modern schools</p>
         </div>
         {/* Form */}
-        <div className="card p-8">
+        <div className="card p-6 sm:p-8">
           <form onSubmit={handleSubmit} className="space-y-5">
             <div>
-              <label className="label">Email</label>
+              <label className="label" htmlFor="auth-email">Email</label>
               <input
                 type="email"
+                id="auth-email"
+                autoComplete="email"
                 className="input"
                 placeholder="admin@school.edu.np"
                 value={email}
@@ -60,11 +64,13 @@ export default function LoginPage() {
               />
             </div>
             <div>
-              <label className="label">Password</label>
-              <div className="relative">
+              <label className="label" htmlFor="auth-password">Password</label>
+              <div className={styles.passwordWrap}>
                 <input
                   type={showPassword ? "text" : "password"}
-                  className="input pr-10"
+                  id="auth-password"
+                  autoComplete="current-password"
+                  className="input"
                   placeholder="Enter password"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
@@ -73,8 +79,8 @@ export default function LoginPage() {
                 <button
                   type="button"
                   onClick={() => setShowPassword(!showPassword)}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 transition-colors"
-                  tabIndex={-1}
+                  className={styles.passwordToggle}
+                  aria-label={showPassword ? "Hide password" : "Show password"}
                 >
                   {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
                 </button>
@@ -83,11 +89,12 @@ export default function LoginPage() {
             <button type="submit" disabled={submitting} className="btn-primary w-full py-3">
               {submitting ? "Signing in..." : "Sign In"}
             </button>
+            <Link href="/forgot-password" className={`block text-center ${styles.link}`}>Forgot password?</Link>
           </form>
         </div>
       </div>
       {/* Bottom-center branding */}
-      <p className="absolute bottom-4 left-0 right-0 text-center text-gray-400 text-xs">A product of Zentara Labs Pvt Ltd</p>
+      <p className={styles.loginFooter}>A product of Zentara Labs Pvt Ltd</p>
     </div>
   );
 }

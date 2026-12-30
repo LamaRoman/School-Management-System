@@ -40,8 +40,8 @@ export async function listAllocations(schoolId: string, query: ReturnType<typeof
 
   const allocations = await repository.listAllocations(examTypeId, academicYearId);
 
-  // Group by room
-  const rooms = await repository.findActiveRooms(schoolId);
+  const rooms = [...new Map(allocations.map(allocation => [allocation.roomId, allocation.room])).values()]
+    .sort((a, b) => a.displayOrder - b.displayOrder || a.name.localeCompare(b.name));
 
   const grouped = rooms.map((room) => {
     const roomAllocations = allocations
@@ -54,9 +54,9 @@ export async function listAllocations(schoolId: string, query: ReturnType<typeof
         id: a.student.id,
         name: a.student.name,
         nameNp: a.student.nameNp,
-        rollNo: a.student.rollNo,
-        className: a.student.section.grade.name,
-        section: a.student.section.name,
+        rollNo: a.placementRollNo,
+        className: a.placementGradeName,
+        section: a.placementSectionName,
         seatNumber: a.seatNumber,
       })),
       filled: roomAllocations.length,
@@ -69,11 +69,14 @@ export async function listAllocations(schoolId: string, query: ReturnType<typeof
 export async function generate(schoolId: string, body: z.infer<typeof validation.generateSchema>) {
   const { examTypeId, academicYearId, gradeIds, method } = body;
 
-  await Promise.all([
+  const [exam, , ...grades] = await Promise.all([
     verifyExamType(examTypeId, schoolId),
     verifyAcademicYear(academicYearId, schoolId),
     ...gradeIds.map(gId => verifyGrade(gId, schoolId)),
   ]);
+  if (exam.academicYearId !== academicYearId || grades.some(grade => grade.academicYearId !== academicYearId)) {
+    throw new BusinessRuleError("Select an exam and grades from the same academic year.");
+  }
 
   // Get all active rooms for this school
   const rooms = await repository.findActiveRooms(schoolId);
@@ -143,7 +146,7 @@ export async function generate(schoolId: string, body: z.infer<typeof validation
   // Assign students to rooms
   let roomIndex = 0;
   let seatInRoom = 0;
-  const allocations: { studentId: string; roomId: string; seatNumber: number }[] = [];
+  const allocations: repository.SeatPlacement[] = [];
 
   for (const stu of shuffled) {
     while (roomIndex < rooms.length && seatInRoom >= rooms[roomIndex].capacity) {
@@ -158,6 +161,9 @@ export async function generate(schoolId: string, body: z.infer<typeof validation
       studentId: stu.id,
       roomId: rooms[roomIndex].id,
       seatNumber: seatInRoom,
+      placementGradeName: stu.section.grade.name,
+      placementSectionName: stu.section.name,
+      placementRollNo: stu.rollNo,
     });
   }
 

@@ -1,6 +1,7 @@
 import type { Prisma } from "@prisma/client";
 import prisma from "../../../utils/prisma";
 import { publicSchoolByIdentifier } from "../website/publicContent.repository";
+import { reserveWebsiteMediaCapacity } from "../websiteMediaQuota";
 
 function scopedAnnouncement(schoolId: string, id: string) {
   return { id, schoolId };
@@ -18,14 +19,17 @@ export function findPublic(identifier: string) {
   return prisma.announcement.findFirst({
     where: { isActive: true, imageUrl: { not: "" }, school: publicSchoolByIdentifier(identifier) },
     orderBy: { createdAt: "desc" },
-    select: { id: true, imageUrl: true },
+    select: { schoolId: true, id: true, imageUrl: true },
   });
 }
 
-export function reserve(schoolId: string, createdById: string) {
-  return prisma.announcement.create({
-    data: { schoolId, imageUrl: "", storageType: "base64", isActive: false, createdById },
-    select: { id: true },
+export function reserve(schoolId: string, createdById: string, sizeBytes: number, compressedSize: number) {
+  return prisma.$transaction(async tx => {
+    await reserveWebsiteMediaCapacity(tx, schoolId, sizeBytes, [compressedSize]);
+    return tx.announcement.create({
+      data: { schoolId, imageUrl: "", storageType: "base64", isActive: false, createdById, sizeBytes },
+      select: { id: true },
+    });
   });
 }
 
@@ -59,4 +63,11 @@ export function toggle(schoolId: string, id: string, isActive: boolean) {
 
 export function remove(schoolId: string, id: string) {
   return prisma.announcement.delete({ where: scopedAnnouncement(schoolId, id) });
+}
+
+export function findPublicImage(identifier: string, id: string) {
+  return prisma.announcement.findFirst({
+    where: { id, isActive: true, imageUrl: { not: "" }, school: publicSchoolByIdentifier(identifier) },
+    select: { schoolId: true, id: true, imageUrl: true },
+  });
 }

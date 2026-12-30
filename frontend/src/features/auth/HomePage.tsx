@@ -12,11 +12,13 @@ export default function Home() {
     if (!user) {
       router.replace("/login");
     } else if (user.role === "SUPER_ADMIN") {
-      router.replace("/super-admin");
+      router.replace("/super-admin/schools");
     } else if (user.role === "ADMIN") {
       router.replace("/admin");
     } else if (user.role === "ACCOUNTANT") {
       router.replace("/accountant");
+    } else if (user.role === "PARENT") {
+      router.replace("/parent");
     } else if (user.role === "TEACHER") {
       router.replace("/teacher/dashboard");
     } else {

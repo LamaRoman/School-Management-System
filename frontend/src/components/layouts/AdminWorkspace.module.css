@@ -1,0 +1,119 @@
+/* Screen-only operational UI. Deliberately never applied to school branding,
+   certificates, report card setup, or print media itself. */
+@media screen {
+  .workspace {
+    font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    color: #26384a;
+    font-size: 15px;
+  }
+  .workspace h1 {
+    font-family: inherit;
+    font-size: clamp(26px, 2.2vw, 30px);
+    line-height: 1.2;
+    font-weight: 700;
+    letter-spacing: -.035em;
+    color: #182a3d;
+    overflow-wrap: anywhere;
+  }
+  .workspace h2, .workspace h3, .workspace h4 {
+    font-family: inherit;
+    color: #182a3d;
+    letter-spacing: -.012em;
+  }
+  .workspace h2 { font-size: 19px; font-weight: 650; line-height: 1.4; }
+  .workspace h3 { font-size: 16px; font-weight: 650; line-height: 1.4; }
+  .workspace :global(.card) {
+    border: 1px solid #dfe6ed;
+    border-radius: 12px;
+    box-shadow: none;
+    background-color: white;
+  }
+  .workspace :global(.text-gray-400) { color: #64748b; }
+  .workspace :global(.text-gray-500), .workspace :global(.text-slate-500) { color: #475569; }
+  .workspace [class~="text-[10px]"], .workspace [class~="text-[11px]"] { font-size: 12px; line-height: 1.4; }
+  .workspace :global(.text-xs) { font-size: 13px; line-height: 1.45; }
+  .workspace :global(.text-sm) { font-size: 14px; line-height: 1.5; }
+  .workspace :global(.label) { font-size: 14px; color: #34465b; font-weight: 600; }
+  .workspace :global(.input) {
+    border: 1px solid #cfd9e3;
+    background-color: #fff;
+    border-radius: 8px;
+    min-height: 41px;
+    font-size: 14px;
+    color: #26384a;
+    line-height: 1.5;
+  }
+  .workspace :global(.input):focus {
+    outline: none;
+    border-color: #0f766e;
+    box-shadow: 0 0 0 3px #e4f2ee;
+  }
+  .workspace :global(.input):disabled { background-color: #f1f5f9; color: #64748b; cursor: not-allowed; }
+  .workspace :global(.input)[aria-invalid="true"] { border-color: #b91c1c; }
+  .workspace :global(.input)[aria-invalid="true"]:focus { box-shadow: 0 0 0 3px #fee2e2; }
+  .workspace :global(.input)::placeholder { color: #64748b; }
+  .workspace :global(.btn-primary) {
+    background: #0f766e;
+    color: #fff;
+    border: 1px solid transparent;
+    border-radius: 8px;
+    font-size: 14px;
+    line-height: 1.4;
+    font-weight: 600;
+    min-height: 40px;
+    box-shadow: none;
+  }
+  .workspace :global(.btn-primary):not(:disabled):hover { background: #115e59; }
+  .workspace :global(.btn-primary):disabled { opacity: .55; }
+  .workspace :global(.btn-outline) {
+    background: white;
+    color: #0f766e;
+    border: 1px solid #b4d2cb;
+    font-size: 14px;
+    font-weight: 600;
+    border-radius: 8px;
+    min-height: 40px;
+  }
+  .workspace :global(.btn-outline):not(:disabled):hover { background: #e4f2ee; color: #115e59; }
+  .workspace :global(.btn-ghost):not(:disabled):hover { background: #e4f2ee; }
+  .workspace :global(button.bg-primary.text-white) { background: #0f766e; }
+  .workspace :global(button.bg-primary.text-white):not(:disabled):hover { background: #115e59; }
+  .workspace :global(.table-header) {
+    background: #f5f7fa;
+    color: #34465b;
+    text-transform: none;
+    letter-spacing: 0;
+    font-size: 13px;
+    font-weight: 650;
+  }
+  .workspace :global(.table-header) th {
+    border-bottom: 1px solid #dfe6ed;
+    padding-block: 12px;
+  }
+  .workspace table { color: #26384a; }
+  .workspace table tbody tr { border-color: #e8edf2; }
+    /* Shared neutral interaction color. Preserve semantic red/amber/blue actions. */
+  .workspace table tbody tr:hover,
+  .workspace [class~="hover:bg-surface"]:hover,
+  .workspace [class~="hover:bg-gray-50"]:hover,
+  .workspace [class~="hover:bg-gray-100"]:hover,
+  .workspace [class~="hover:bg-slate-50"]:hover,
+  .workspace [class~="hover:bg-slate-100"]:hover,
+  .workspace [class~="active:bg-surface"]:active {
+    background-color: #e4f2ee;
+  }
+  .workspace table tbody button:has(> svg:only-child) {
+    min-width: 32px;
+    min-height: 32px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    border-radius: 7px;
+  }
+  .workspace button:focus-visible, .workspace a:focus-visible {
+    outline: 2px solid #0f766e;
+    outline-offset: 2px;
+  }
+  .workspace input[type=checkbox], .workspace input[type=radio] { accent-color: #0f766e; }
+}

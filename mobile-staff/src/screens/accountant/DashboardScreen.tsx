@@ -8,13 +8,17 @@ import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect } from '@react-navigation/native';
 import { api, getErrorMessage } from '../../api/client';
 import { useAuth } from '../../hooks/useAuth';
+import { useSubscription } from '../../hooks/useSubscription';
+import { canCollectFees } from '../../utils/subscription';
 import { Card, StatCard, LoadingScreen, EmptyState, ErrorState } from '../../components/ui';
 import { Colors, Spacing, Radius, FontSize, FontWeight } from '../../theme';
 import { getTodayBS } from '../../utils/bsDate';
+import { currentMonthCash, remainingAppliedFees, type DashboardCashCollections } from '../../utils/accountantReports';
+import { selectActiveAcademicYear, type ActiveAcademicYear } from '../../utils/activeAcademicYear';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
-interface AcademicYear { id: string; yearNp: string; isActive: boolean }
+type AcademicYear = ActiveAcademicYear;
 
 interface ReceiptItem { category: string; amount: number; paidMonth: string | null }
 interface Receipt {
@@ -30,7 +34,10 @@ interface Receipt {
 
 interface CashbookData {
   grandTotal: number;
+  grossTotal: number;
+  correctionTotal: number;
   totalReceipts: number;
+  receiptDetailsAvailable: boolean;
   receipts: Receipt[];
 }
 
@@ -38,6 +45,7 @@ interface MonthProgress {
   month: string;
   collected: number;
   expected: number;
+  cashReceived: number | null;
 }
 
 interface Notice { id: string; title: string; publishDate: string }
@@ -108,16 +116,17 @@ function groupPaymentsToReceipts(payments: RecentPayment[]): Receipt[] {
 
 // ─── Monthly Progress Card ────────────────────────────────────────────────────
 
-function MonthlyProgressCard({ data }: { data: MonthProgress }) {
-  const pct = data.expected > 0 ? Math.min(100, (data.collected / data.expected) * 100) : 0;
-  const remaining = Math.max(0, data.expected - data.collected);
+function MonthlyProgressCard({ data, showCash = true }: { data: MonthProgress; showCash?: boolean }) {
+  const rate = data.expected > 0 ? (data.collected / data.expected) * 100 : null;
+  const pct = Math.min(100, Math.max(0, rate ?? 0));
+  const remaining = remainingAppliedFees(data.expected, data.collected);
   const color = pct >= 80 ? Colors.success : pct >= 50 ? Colors.warning : Colors.danger;
 
   return (
     <Card style={mp.card}>
       <View style={mp.headerRow}>
-        <Text style={mp.title}>{data.month} Collection</Text>
-        <Text style={[mp.pct, { color }]}>{Math.round(pct)}%</Text>
+        <Text style={mp.title}>{data.month} fees applied</Text>
+        <Text style={[mp.pct, { color }]}>{rate === null ? "—" : Math.round(rate) + "%"}</Text>
       </View>
       <View style={mp.track}>
         {pct > 0 && <View style={[mp.fill, { flex: pct, backgroundColor: color }]} />}
@@ -125,7 +134,7 @@ function MonthlyProgressCard({ data }: { data: MonthProgress }) {
       </View>
       <View style={mp.statsRow}>
         <View style={mp.stat}>
-          <Text style={mp.statLabel}>Collected</Text>
+          <Text style={mp.statLabel}>Applied</Text>
           <Text style={[mp.statValue, { color: Colors.success }]}>Rs {data.collected.toLocaleString()}</Text>
         </View>
         <View style={mp.divider} />
@@ -141,6 +150,10 @@ function MonthlyProgressCard({ data }: { data: MonthProgress }) {
           <Text style={mp.statValue}>Rs {data.expected.toLocaleString()}</Text>
         </View>
       </View>
+      {showCash && <View style={mp.cashRow}>
+        <View style={{ flex: 1 }}><Text style={mp.statLabel}>This month's cash collection</Text><Text style={mp.cashHint}>Payments received by transaction date</Text></View>
+        <Text style={[mp.statValue, {color:Colors.primary}]}>{data.cashReceived === null ? '—' : `Rs ${data.cashReceived.toLocaleString()}`}</Text>
+      </View>}
     </Card>
   );
 }
@@ -154,9 +167,11 @@ const mp = StyleSheet.create({
   fill: { height: '100%', borderRadius: Radius.full },
   statsRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginTop: Spacing.xs },
   stat: { flex: 1, alignItems: 'center', gap: 2 },
-  statLabel: { fontSize: 10, color: Colors.textMuted, textTransform: 'uppercase', letterSpacing: 0.4 },
+  statLabel: { fontSize: FontSize.xs, color: Colors.textMuted, textAlign: 'center' },
   statValue: { fontSize: FontSize.sm, fontWeight: FontWeight.bold as any, color: Colors.text },
   divider: { width: 1, height: 28, backgroundColor: Colors.borderLight },
+  cashRow: { borderTopWidth: 1, borderTopColor: Colors.borderLight, marginTop: Spacing.sm, paddingTop: Spacing.md, flexDirection: "row", alignItems: "center", gap: Spacing.sm },
+  cashHint: { color: Colors.textMuted, fontSize: FontSize.xs, marginTop: 2 },
 });
 
 // ─── Receipt Detail Modal ─────────────────────────────────────────────────────
@@ -217,7 +232,7 @@ const rm = StyleSheet.create({
   itemsTitle: { fontSize: FontSize.sm, fontWeight: FontWeight.bold as any, color: Colors.textMuted, textTransform: 'uppercase', letterSpacing: 0.5, marginBottom: Spacing.sm },
   itemRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', paddingVertical: Spacing.sm, borderBottomWidth: 1, borderBottomColor: Colors.borderLight },
   itemCat: { fontSize: FontSize.sm, color: Colors.text, fontWeight: FontWeight.medium as any },
-  itemMonth: { fontSize: 11, color: Colors.textMuted, marginTop: 2 },
+  itemMonth: { fontSize: FontSize.xs, color: Colors.textMuted, marginTop: 2 },
   itemAmt: { fontSize: FontSize.sm, color: Colors.text, fontWeight: FontWeight.medium as any },
   totalRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingTop: Spacing.sm, marginTop: Spacing.xs },
   totalLabel: { fontSize: FontSize.md, fontWeight: FontWeight.bold as any, color: Colors.text },
@@ -299,7 +314,7 @@ function StudentSearchModal({
               </View>
             ) : !searching ? (
               <EmptyState icon="🔍" message={`No students matching "${query}"`} />
-            ) : null
+            ) : undefined
           }
           renderItem={({ item }) => (
             <TouchableOpacity style={searchStyles.row} onPress={() => onSelectStudent(item)}>
@@ -415,7 +430,7 @@ function ReceiptSearchModal({
               </View>
             ) : !searching ? (
               <EmptyState icon="🔍" message={`No receipts matching "${query}"`} />
-            ) : null
+            ) : undefined
           }
           renderItem={({ item }) => (
             <TouchableOpacity
@@ -457,7 +472,7 @@ const rcptSearch = StyleSheet.create({
   receiptCard: { padding: 0, overflow: 'hidden' },
   receiptRow: { flexDirection: 'row', alignItems: 'center', padding: Spacing.md, gap: Spacing.sm },
   rcpBadge: { backgroundColor: Colors.primaryLight, borderRadius: Radius.sm, paddingHorizontal: Spacing.sm, paddingVertical: 3 },
-  rcpBadgeText: { fontSize: 10, fontWeight: FontWeight.bold as any, color: Colors.white, letterSpacing: 0.5 },
+  rcpBadgeText: { fontSize: FontSize.xs, fontWeight: FontWeight.bold as any, color: Colors.white, letterSpacing: 0.5 },
   receiptStudent: { fontSize: FontSize.md, fontWeight: FontWeight.semibold as any, color: Colors.text },
   receiptMeta: { fontSize: FontSize.xs, color: Colors.textMuted, marginTop: 2 },
   receiptRight: { flexDirection: 'row', alignItems: 'center', gap: 4 },
@@ -469,6 +484,11 @@ const rcptSearch = StyleSheet.create({
 
 export default function AccountantDashboard({ navigation }: any) {
   const { user } = useAuth();
+  const isAccountant = user?.role === 'ACCOUNTANT';
+  const sub = useSubscription();
+  const canCollect = canCollectFees(sub.entitlement, sub.fresh, user?.role);
+  const hasFeeRead = sub.canRead('BASIC_FEES');
+  const hasReportRead = sub.canRead('ADVANCED_FEES');
   const [activeYear, setActiveYear] = useState<AcademicYear | null>(null);
   const [cashbook, setCashbook] = useState<CashbookData | null>(null);
   const [monthProgress, setMonthProgress] = useState<MonthProgress | null>(null);
@@ -489,11 +509,13 @@ export default function AccountantDashboard({ navigation }: any) {
     if (!silent) setLoading(true);
     try {
       const years = await api.get<AcademicYear[]>('/academic-years');
-      const active = Array.isArray(years)
-        ? years.find(y => y.isActive) ?? years[0] ?? null
-        : null;
+      const active = selectActiveAcademicYear(years);
       setActiveYear(active);
-      if (!active) return;
+      if (!active) {
+        setCashbook(null); setMonthProgress(null); setRecentReceipts([]);
+        setLoadIssue('all'); setLoadMessage('No active academic year. Contact admin.');
+        return;
+      }
 
       const today = getTodayBS();
       const currentMonth = getCurrentBSMonth();
@@ -505,25 +527,30 @@ export default function AccountantDashboard({ navigation }: any) {
       const soft = <T,>(p: Promise<T>, fallback: T): Promise<T> =>
         p.catch((e) => { failures++; lastError = e; return fallback; });
 
-      const [cbData, summaryData, recentData, noticeData] = await Promise.all([
-        soft(api.get<any>(`/accountant-reports/daily-cashbook?date=${today}&academicYearId=${active.id}`), null),
+      const [cbData, cashData, summaryData, recentData, noticeData] = await Promise.all([
+        soft(api.get<any>(`/accountant-reports/daily-cashbook?date=${today}&allYears=true`), null),
+        soft(api.get<DashboardCashCollections>("/accountant-reports/dashboard-collections"), null),
         soft(api.get<any>(`/accountant-reports/monthly-summary?academicYearId=${active.id}&month=${currentMonth}`), null),
-        soft(api.get<any>('/accountant-reports/payment-history', {
-          academicYearId: active.id,
+        isAccountant ? soft(api.get<any>('/accountant-reports/payment-history', {
+          dashboard: true,
           limit: 20,
-        }), null),
+        }), null) : null,
         soft(api.get<any[]>('/notices'), [] as any[]),
       ]);
-      setLoadIssue(failures === 0 ? 'none' : failures >= 4 ? 'all' : 'partial');
+      const requestCount = isAccountant ? 5 : 4;
+      setLoadIssue(failures === 0 ? 'none' : failures === requestCount ? 'all' : 'partial');
       setLoadMessage(failures > 0 ? getErrorMessage(lastError) : null);
 
-      if (cbData) {
+      if (cbData || cashData) {
         setCashbook({
-          grandTotal: cbData.grandTotal ?? 0,
-          totalReceipts: cbData.totalReceipts ?? 0,
-          receipts: Array.isArray(cbData.receipts) ? cbData.receipts : [],
+          grandTotal: cashData?.current.amount ?? cbData?.grandTotal ?? 0,
+          grossTotal: cbData?.grossTotal ?? cbData?.grandTotal ?? cashData?.current.amount ?? 0,
+          correctionTotal: cbData?.correctionTotal ?? 0,
+          totalReceipts: cashData?.current.receipts ?? cbData?.totalReceipts ?? 0,
+          receiptDetailsAvailable: Array.isArray(cbData?.receipts),
+          receipts: Array.isArray(cbData?.receipts) ? cbData.receipts : [],
         });
-      }
+      } else setCashbook(null);
 
       if (summaryData?.months) {
         const entry = summaryData.months.find((m: any) => m.month === currentMonth);
@@ -532,9 +559,10 @@ export default function AccountantDashboard({ navigation }: any) {
             month: currentMonth,
             collected: entry.collected ?? 0,
             expected: entry.expected ?? 0,
+            cashReceived: currentMonthCash(cashData),
           });
-        }
-      }
+        } else setMonthProgress(null);
+      } else setMonthProgress(null);
 
       // Recent transactions — group payments into receipts
       if (recentData?.payments && Array.isArray(recentData.payments)) {
@@ -551,7 +579,7 @@ export default function AccountantDashboard({ navigation }: any) {
       setLoading(false);
       setRefreshing(false);
     }
-  }, []);
+  }, [isAccountant]);
 
   // Reload data every time this tab gets focus (e.g. after collecting a fee)
   useFocusEffect(
@@ -579,21 +607,97 @@ export default function AccountantDashboard({ navigation }: any) {
           />
         }
       >
+        {isAccountant ? (
+          <View style={compact.body}>
+            <View style={compact.heading}>
+              <View style={{ flex: 1 }}>
+                <Text style={compact.title}>Accountant Dashboard</Text>
+                <Text style={compact.context}>Today: {getTodayBS()}{activeYear ? ` · AY ${activeYear.yearBS} B.S.` : ''}</Text>
+              </View>
+              {hasFeeRead && <TouchableOpacity accessibilityRole="button" accessibilityLabel="Find Student" onPress={() => setShowStudentSearch(true)} style={compact.calendar} activeOpacity={0.7}>
+                <Ionicons name="search-outline" size={22} color={Colors.primaryDark} />
+              </TouchableOpacity>}
+              <TouchableOpacity accessibilityRole="button" accessibilityLabel="School calendar" onPress={() => navigation.navigate('Calendar')} style={compact.calendar} activeOpacity={0.7}>
+                <Ionicons name="calendar-outline" size={22} color={Colors.primaryDark} />
+              </TouchableOpacity>
+            </View>
+            {loadIssue !== 'none' && (
+              <ErrorState message={`${loadIssue === 'all' ? "Couldn't load the dashboard" : "Some figures couldn't be loaded"}${loadMessage ? ` — ${loadMessage}` : ''}`} onRetry={() => load(true)} />
+            )}
+
+            <View style={compact.cashCard}>
+              <View style={compact.cashTop}>
+                <View style={{ flex: 1 }}>
+                  <Text style={compact.cashCaption}>Today's net collection</Text>
+                  <Text style={compact.cashValue}>{cashbook ? `Rs ${cashbook.grandTotal.toLocaleString()}` : '—'}</Text>
+                </View>
+                <TouchableOpacity accessibilityRole="button" accessibilityLabel="View today's receipts" onPress={() => setShowAllReceipts(true)} disabled={!cashbook?.receiptDetailsAvailable} style={compact.receiptMetric} activeOpacity={0.8}>
+                  <Text style={compact.metricValue}>{cashbook?.totalReceipts ?? '—'}</Text>
+                  <View style={compact.receiptLabel}><Text style={compact.cashCaption}>Receipts</Text><Ionicons name="chevron-forward" size={14} color="#d5f2ed" /></View>
+                </TouchableOpacity>
+              </View>
+              {!!cashbook?.correctionTotal && <Text style={compact.cashHint}>Gross Rs {cashbook.grossTotal.toLocaleString()} · Corrections Rs {cashbook.correctionTotal.toLocaleString()}</Text>}
+              <View style={compact.cashBottom}>
+                <View style={{ flex: 1 }}>
+                  <Text style={compact.cashCaption}>This month's cash collection</Text>
+                  <Text style={compact.cashHint}>By payment date</Text>
+                </View>
+                <Text style={compact.monthCash}>{monthProgress?.cashReceived == null ? '—' : `Rs ${monthProgress.cashReceived.toLocaleString()}`}</Text>
+              </View>
+            </View>
+            {monthProgress && <MonthlyProgressCard data={monthProgress} showCash={false} />}
+
+            <View style={compact.actionHeader}><Text style={compact.sectionTitle}>Quick actions</Text></View>
+            {hasFeeRead && (
+              <TouchableOpacity accessibilityRole="button" accessibilityLabel={canCollect ? 'Collect Fee' : 'Fee Overview'} onPress={() => navigation.navigate('Collect')} activeOpacity={0.75} style={compact.primaryAction}>
+                <Ionicons name="cash-outline" size={24} color={Colors.white} />
+                <Text style={compact.primaryActionLabel}>{canCollect ? 'Collect Fee' : 'Fee Overview'}</Text>
+                <Ionicons name="arrow-forward" size={20} color={Colors.white} />
+              </TouchableOpacity>
+            )}
+            <View style={compact.actions}>
+              {[
+                ...(hasFeeRead ? [{ icon: 'receipt-outline' as const, label: 'Find Receipt', action: () => setShowReceiptSearch(true) }, { icon: 'people-outline' as const, label: 'Students', action: () => navigation.navigate('StudentsLookup') }] : []),
+                ...(hasReportRead ? [{ icon: 'alert-circle-outline' as const, label: 'Fee Defaulters', action: () => navigation.navigate('ReportDefaulters') }, { icon: 'stats-chart-outline' as const, label: 'Reports', action: () => navigation.navigate('Reports') }] : []),
+              ].map(item => (
+                <TouchableOpacity key={item.label} accessibilityRole="button" accessibilityLabel={item.label} activeOpacity={0.75} style={compact.action} onPress={item.action}>
+                  <View style={compact.actionIcon}><Ionicons name={item.icon} size={20} color={Colors.primaryDark} /></View>
+                  <Text style={compact.actionLabel}>{item.label}</Text>
+                </TouchableOpacity>
+              ))}
+            </View>
+
+            <Card style={compact.receiptCard}>
+              <View style={compact.receiptHeader}>
+                <Text style={compact.sectionTitle}>Today's receipts</Text>
+                {cashbook?.receiptDetailsAvailable && cashbook.receipts.length > 0 && <TouchableOpacity accessibilityRole="button" onPress={() => setShowAllReceipts(true)} style={compact.viewAll}><Text style={compact.viewAllText}>View all ({cashbook.receipts.length})</Text></TouchableOpacity>}
+              </View>
+              {cashbook?.receipts.length ? cashbook.receipts.slice(-2).reverse().map((receipt, index) => (
+                <TouchableOpacity key={receipt.receiptNumber} accessibilityRole="button" onPress={() => setSelectedReceipt(receipt)} activeOpacity={0.75} style={[compact.receiptRow, index > 0 && compact.receiptSeparator]}>
+                  <View style={compact.receiptIcon}><Ionicons name="receipt-outline" size={18} color={Colors.primaryDark} /></View>
+                  <View style={{ flex: 1 }}><Text style={compact.receiptName} numberOfLines={1}>{receipt.studentName}</Text><Text style={compact.receiptMeta}>{receipt.receiptNumber}</Text></View>
+                  <Text style={compact.receiptAmount}>Rs {receipt.total.toLocaleString()}</Text>
+                  <Ionicons name="chevron-forward" size={16} color={Colors.textLight} />
+                </TouchableOpacity>
+              )) : <Text style={compact.empty}>{cashbook?.receiptDetailsAvailable ? 'No collections recorded today.' : 'Receipt details unavailable. Retry dashboard.'}</Text>}
+            </Card>
+          </View>
+        ) : <>
         {/* ── Banner ── */}
         <View style={s.banner}>
           <View style={s.bannerTop}>
-            <View>
+            <View style={{ flex: 1, minWidth: 170 }}>
               <Text style={s.bannerTitle}>{user?.role === 'ADMIN' ? 'Admin' : 'Accountant'} Dashboard</Text>
-              {activeYear && <Text style={s.bannerYear}>Academic Year {activeYear.yearNp}</Text>}
+              {activeYear && <Text style={s.bannerYear}>Academic Year {activeYear.yearBS} B.S.</Text>}
               <Text style={s.bannerDate}>Today: {getTodayBS()}</Text>
             </View>
             <View style={s.bannerActions}>
               <TouchableOpacity style={s.searchBtn} onPress={() => setShowStudentSearch(true)}>
-                <Text style={s.searchBtnIcon}>🔍</Text>
+                <Ionicons name="search-outline" size={20} color={Colors.primary} />
                 <Text style={s.searchBtnTxt}>Find Student</Text>
               </TouchableOpacity>
               <TouchableOpacity style={s.searchBtn} onPress={() => navigation.navigate('Calendar')} accessibilityLabel="School calendar">
-                <Text style={s.searchBtnIcon}>📅</Text>
+                <Ionicons name="calendar-outline" size={20} color={Colors.primary} />
                 <Text style={s.searchBtnTxt}>Calendar</Text>
               </TouchableOpacity>
             </View>
@@ -618,7 +722,7 @@ export default function AccountantDashboard({ navigation }: any) {
         <Text style={s.sectionTitle}>Today's Collection</Text>
         <View style={s.statsRow}>
           <StatCard
-            label="Collected"
+            label="Net collected"
             value={cashbook ? `Rs ${cashbook.grandTotal.toLocaleString()}` : '—'}
             color={Colors.success}
           />
@@ -629,102 +733,117 @@ export default function AccountantDashboard({ navigation }: any) {
           />
         </View>
 
+        {!!cashbook?.correctionTotal && (
+          <Text style={s.collectionExplanation}>Gross Rs {cashbook.grossTotal.toLocaleString()} · Corrections Rs {cashbook.correctionTotal.toLocaleString()}</Text>
+        )}
+
         {/* ── Today's receipts ── */}
-        <View style={s.listSection}>
-          <View style={s.listHeaderRow}>
-            <Text style={s.listTitle}>Today's Receipts</Text>
-            {(cashbook?.receipts.length ?? 0) > 3 && (
-              <TouchableOpacity onPress={() => setShowAllReceipts(true)}>
-                <Text style={s.viewAll}>View all {cashbook!.receipts.length}</Text>
-              </TouchableOpacity>
+        {isAccountant && (
+          <View style={s.listSection}>
+            <View style={s.listHeaderRow}>
+              <Text style={s.listTitle}>Today's Receipts</Text>
+              {(cashbook?.receipts.length ?? 0) > 3 && (
+                <TouchableOpacity onPress={() => setShowAllReceipts(true)}>
+                  <Text style={s.viewAll}>View all {cashbook!.receipts.length}</Text>
+                </TouchableOpacity>
+              )}
+            </View>
+            {cashbook && cashbook.receipts.length > 0 ? (
+              cashbook.receipts.slice(0, 3).map(receipt => (
+                <TouchableOpacity
+                  key={receipt.receiptNumber}
+                  onPress={() => setSelectedReceipt(receipt)}
+                  activeOpacity={0.7}
+                >
+                  <Card style={s.receiptCard}>
+                    <View style={s.receiptRow}>
+                      <View style={{ flex: 1 }}>
+                        <Text style={s.receiptStudent} numberOfLines={1}>{receipt.studentName}</Text>
+                        <Text style={s.receiptMeta}>
+                          {receipt.className} {receipt.section}  ·  {receipt.receiptNumber}
+                        </Text>
+                      </View>
+                      <View style={s.receiptRight}>
+                        <Text style={s.receiptAmt}>Rs {receipt.total.toLocaleString()}</Text>
+                        <Text style={s.chevron}>›</Text>
+                      </View>
+                    </View>
+                  </Card>
+                </TouchableOpacity>
+              ))
+            ) : (
+              <Card>
+                <Text style={s.emptyTxt}>{cashbook?.receiptDetailsAvailable ? "No collections recorded today." : "Receipt details unavailable. Retry dashboard."}</Text>
+              </Card>
             )}
           </View>
-          {cashbook && cashbook.receipts.length > 0 ? (
-            cashbook.receipts.slice(0, 3).map(receipt => (
-              <TouchableOpacity
-                key={receipt.receiptNumber}
-                onPress={() => setSelectedReceipt(receipt)}
-                activeOpacity={0.7}
-              >
-                <Card style={s.receiptCard}>
-                  <View style={s.receiptRow}>
-                    <View style={{ flex: 1 }}>
-                      <Text style={s.receiptStudent} numberOfLines={1}>{receipt.studentName}</Text>
-                      <Text style={s.receiptMeta}>
-                        {receipt.className} {receipt.section}  ·  {receipt.receiptNumber}
-                      </Text>
-                    </View>
-                    <View style={s.receiptRight}>
-                      <Text style={s.receiptAmt}>Rs {receipt.total.toLocaleString()}</Text>
-                      <Text style={s.chevron}>›</Text>
-                    </View>
-                  </View>
-                </Card>
-              </TouchableOpacity>
-            ))
-          ) : (
-            <Card>
-              <Text style={s.emptyTxt}>No collections recorded today.</Text>
-            </Card>
-          )}
-        </View>
+        )}
 
         {/* ── Quick actions ── */}
         <Text style={s.sectionTitle}>Quick Actions</Text>
         <View style={s.actionsGrid}>
           {[
-            { icon: 'cash-outline' as const, label: 'Collect Fee', action: () => navigation.navigate('Collect') },
-            { icon: 'receipt-outline' as const, label: 'Find Receipt', action: () => setShowReceiptSearch(true) },
-            { icon: 'people-outline' as const, label: 'Students', action: () => navigation.navigate('StudentsLookup') },
-            { icon: 'stats-chart-outline' as const, label: 'Reports', action: () => navigation.navigate('Reports') },
+            ...(user?.role === 'ADMIN' ? [{
+              icon: 'checkmark-circle-outline' as const,
+              label: 'Today’s Attendance',
+              action: () => navigation.navigate('AdminAttendance'),
+            }] : []),
+            ...(hasFeeRead ? [{ icon: 'cash-outline' as const, label: canCollect ? 'Collect Fee' : 'Fee Overview', action: () => navigation.navigate('Collect') }] : []),
+            ...(hasFeeRead ? [{ icon: 'receipt-outline' as const, label: 'Find Receipt', action: () => setShowReceiptSearch(true) }] : []),
+            ...(hasFeeRead ? [{ icon: 'people-outline' as const, label: 'Students', action: () => navigation.navigate('StudentsLookup') }] : []),
+            ...(hasReportRead ? [{ icon: 'stats-chart-outline' as const, label: 'Reports', action: () => navigation.navigate('Reports') }] : []),
             { icon: 'megaphone-outline' as const, label: 'Notices', action: () => navigation.navigate('Notices') },
           ].map(item => (
             <TouchableOpacity
               key={item.label}
               style={s.actionCard}
+              accessibilityRole="button"
+              accessibilityLabel={item.label}
               onPress={item.action}
               activeOpacity={0.7}
             >
-              <Ionicons name={item.icon} size={28} color={Colors.primary} />
+              <View style={s.actionIconBox}><Ionicons name={item.icon} size={24} color={Colors.primary} /></View>
               <Text style={s.actionLabel}>{item.label}</Text>
             </TouchableOpacity>
           ))}
         </View>
 
         {/* ── Recent Transactions ── */}
-        <View style={s.listSection}>
-          <View style={s.listHeaderRow}>
-            <Text style={s.listTitle}>Recent Transactions</Text>
+        {isAccountant && (
+          <View style={s.listSection}>
+            <View style={s.listHeaderRow}>
+              <Text style={s.listTitle}>Recent Transactions</Text>
+            </View>
+            {recentReceipts.length > 0 ? (
+              recentReceipts.slice(0, 5).map(receipt => (
+                <TouchableOpacity
+                  key={receipt.receiptNumber}
+                  onPress={() => setSelectedReceipt(receipt)}
+                  activeOpacity={0.7}
+                >
+                  <Card style={s.receiptCard}>
+                    <View style={s.receiptRow}>
+                      <View style={{ flex: 1 }}>
+                        <Text style={s.receiptStudent} numberOfLines={1}>{receipt.studentName}</Text>
+                        <Text style={s.receiptMeta}>
+                          {receipt.className} {receipt.section}  ·  {receipt.receiptNumber}
+                        </Text>
+                      </View>
+                      <View style={s.receiptRight}>
+                        <Text style={s.receiptAmt}>Rs {receipt.total.toLocaleString()}</Text>
+                        <Text style={s.chevron}>›</Text>
+                      </View>
+                    </View>
+                  </Card>
+                </TouchableOpacity>
+              ))
+            ) : (
+              <Card>
+                <Text style={s.emptyTxt}>No recent transactions found.</Text>
+              </Card>
+            )}
           </View>
-          {recentReceipts.length > 0 ? (
-            recentReceipts.slice(0, 5).map(receipt => (
-              <TouchableOpacity
-                key={receipt.receiptNumber}
-                onPress={() => setSelectedReceipt(receipt)}
-                activeOpacity={0.7}
-              >
-                <Card style={s.receiptCard}>
-                  <View style={s.receiptRow}>
-                    <View style={{ flex: 1 }}>
-                      <Text style={s.receiptStudent} numberOfLines={1}>{receipt.studentName}</Text>
-                      <Text style={s.receiptMeta}>
-                        {receipt.className} {receipt.section}  ·  {receipt.receiptNumber}
-                      </Text>
-                    </View>
-                    <View style={s.receiptRight}>
-                      <Text style={s.receiptAmt}>Rs {receipt.total.toLocaleString()}</Text>
-                      <Text style={s.chevron}>›</Text>
-                    </View>
-                  </View>
-                </Card>
-              </TouchableOpacity>
-            ))
-          ) : (
-            <Card>
-              <Text style={s.emptyTxt}>No recent transactions found.</Text>
-            </Card>
-          )}
-        </View>
+        )}
 
         {/* ── Notices ── */}
         {notices.length > 0 && (
@@ -738,6 +857,7 @@ export default function AccountantDashboard({ navigation }: any) {
             ))}
           </View>
         )}
+        </>}
       </ScrollView>
 
       {/* ── Receipt detail modal ── */}
@@ -747,7 +867,7 @@ export default function AccountantDashboard({ navigation }: any) {
 
       {/* ── All receipts modal ── */}
       <Modal
-        visible={showAllReceipts}
+        visible={isAccountant && showAllReceipts}
         animationType="slide"
         presentationStyle="pageSheet"
         onRequestClose={() => setShowAllReceipts(false)}
@@ -814,23 +934,61 @@ export default function AccountantDashboard({ navigation }: any) {
 
 // ─── Styles ───────────────────────────────────────────────────────────────────
 
+const compact = StyleSheet.create({
+  body: { padding: Spacing.lg, gap: Spacing.md },
+  heading: { flexDirection: 'row', alignItems: 'center', gap: Spacing.md, marginBottom: Spacing.xs },
+  title: { fontSize: 21, fontWeight: FontWeight.bold, color: Colors.text },
+  context: { fontSize: 13, color: Colors.textMuted, marginTop: 4, lineHeight: 19 },
+  calendar: { height: 44, width: 44, borderRadius: Radius.md, borderWidth: 1, borderColor: Colors.border, backgroundColor: Colors.white, alignItems: 'center', justifyContent: 'center' },
+  cashCard: { backgroundColor: Colors.primaryDark, borderRadius: Radius.lg, padding: Spacing.lg, gap: Spacing.md },
+  cashTop: { flexDirection: 'row', alignItems: 'center', gap: Spacing.md },
+  cashCaption: { color: '#d5f2ed', fontSize: 13, fontWeight: FontWeight.medium, lineHeight: 19 },
+  cashValue: { color: Colors.white, fontSize: 30, fontWeight: FontWeight.bold, fontVariant: ['tabular-nums'], marginTop: 3, flexShrink: 1 },
+  receiptMetric: { minWidth: 71, padding: Spacing.sm, borderRadius: Radius.md, backgroundColor: '#28736d', alignItems: 'center' },
+  receiptLabel: { flexDirection: 'row', alignItems: 'center' },
+  metricValue: { fontSize: 25, fontWeight: FontWeight.bold, color: Colors.white, fontVariant: ['tabular-nums'] },
+  cashBottom: { flexDirection: 'row', alignItems: 'center', gap: Spacing.sm, borderTopWidth: 1, borderTopColor: '#448681', paddingTop: Spacing.md },
+  cashHint: { color: '#d5f2ed', fontSize: 12, lineHeight: 17, marginTop: 2 },
+  monthCash: { color: Colors.white, fontSize: 18, fontWeight: FontWeight.bold, fontVariant: ['tabular-nums'], flexShrink: 1 },
+  actionHeader: { marginTop: Spacing.xs },
+  sectionTitle: { fontSize: 17, fontWeight: FontWeight.bold, color: Colors.text },
+  primaryAction: { backgroundColor: Colors.primary, borderRadius: Radius.md, minHeight: 48, paddingHorizontal: Spacing.lg, paddingVertical: Spacing.sm, flexDirection: 'row', alignItems: 'center', gap: Spacing.md },
+  primaryActionLabel: { color: Colors.white, fontWeight: FontWeight.semibold, fontSize: 16, flex: 1 },
+  actions: { flexDirection: 'row', flexWrap: 'wrap', columnGap: '2%', rowGap: Spacing.sm },
+  action: { width: '49%', minHeight: 51, flexDirection: 'row', gap: Spacing.sm, alignItems: 'center', borderWidth: 1, borderColor: Colors.border, borderRadius: Radius.md, backgroundColor: Colors.white, padding: Spacing.sm },
+  actionIcon: { width: 32, height: 32, alignItems: 'center', justifyContent: 'center', backgroundColor: Colors.primaryTint, borderRadius: Radius.sm },
+  actionLabel: { fontSize: 14, color: Colors.text, fontWeight: FontWeight.semibold, flex: 1 },
+  receiptCard: { padding: Spacing.md, gap: 3 },
+  receiptHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: Spacing.sm },
+  viewAll: { minHeight: 44, justifyContent: 'center', paddingLeft: Spacing.xs },
+  viewAllText: { color: Colors.primaryDark, fontSize: 13, fontWeight: FontWeight.semibold },
+  receiptRow: { flexDirection: 'row', alignItems: 'center', gap: Spacing.sm, paddingVertical: Spacing.sm, minHeight: 53 },
+  receiptSeparator: { borderTopWidth: 1, borderTopColor: Colors.borderLight },
+  receiptIcon: { width: 30, height: 30, borderRadius: Radius.sm, backgroundColor: Colors.primaryTint, alignItems: 'center', justifyContent: 'center' },
+  receiptName: { fontSize: 14, fontWeight: FontWeight.semibold, color: Colors.text },
+  receiptMeta: { fontSize: 11, color: Colors.textMuted, marginTop: 3 },
+  receiptAmount: { fontSize: 14, fontWeight: FontWeight.bold, color: Colors.text, fontVariant: ['tabular-nums'] },
+  empty: { color: Colors.textMuted, fontSize: 13, paddingVertical: Spacing.sm },
+});
+
 const s = StyleSheet.create({
   container: { flex: 1, backgroundColor: Colors.surface },
-  banner: { backgroundColor: Colors.primary, padding: Spacing.xl },
-  bannerTop: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start' },
-  bannerTitle: { fontSize: FontSize.xl, fontWeight: FontWeight.bold as any, color: Colors.white },
-  bannerYear: { fontSize: FontSize.sm, color: 'rgba(255,255,255,0.8)', marginTop: 2 },
-  bannerDate: { fontSize: FontSize.xs, color: 'rgba(255,255,255,0.6)', marginTop: 2 },
+  banner: { backgroundColor: Colors.surface, padding: Spacing.lg },
+  bannerTop: { flexDirection: 'row', flexWrap: 'wrap', gap: Spacing.md, justifyContent: 'space-between', alignItems: 'flex-start' },
+  bannerTitle: { fontSize: FontSize.xxl, fontWeight: FontWeight.bold as any, color: Colors.text },
+  bannerYear: { fontSize: FontSize.sm, color: Colors.textMuted, marginTop: 2 },
+  bannerDate: { fontSize: FontSize.xs, color: Colors.textMuted, marginTop: 2 },
   bannerActions: { flexDirection: 'row', gap: Spacing.sm },
-  searchBtn: { backgroundColor: 'rgba(255,255,255,0.2)', borderRadius: Radius.md, paddingHorizontal: Spacing.md, paddingVertical: Spacing.sm, alignItems: 'center', gap: 4 },
+  searchBtn: { backgroundColor: Colors.primaryTint, borderRadius: Radius.md, minHeight: 48, paddingHorizontal: Spacing.md, paddingVertical: Spacing.sm, alignItems: 'center', gap: 4 },
   searchBtnIcon: { fontSize: 20 },
-  searchBtnTxt: { fontSize: 10, color: Colors.white, fontWeight: FontWeight.medium as any },
+  searchBtnTxt: { fontSize: FontSize.xs, color: Colors.primaryDark, fontWeight: FontWeight.medium as any },
   section: { padding: Spacing.lg },
-  sectionTitle: { fontSize: FontSize.md, fontWeight: FontWeight.semibold as any, color: Colors.text, paddingHorizontal: Spacing.lg, paddingTop: Spacing.lg, paddingBottom: Spacing.sm },
+  sectionTitle: { fontSize: FontSize.lg, fontWeight: FontWeight.semibold as any, color: Colors.text, paddingHorizontal: Spacing.lg, paddingTop: Spacing.lg, paddingBottom: Spacing.sm },
   statsRow: { flexDirection: 'row', gap: Spacing.md, paddingHorizontal: Spacing.lg },
+  collectionExplanation: { fontSize: FontSize.sm, color: Colors.textMuted, paddingHorizontal: Spacing.lg, marginTop: Spacing.sm },
   listSection: { paddingHorizontal: Spacing.lg, paddingTop: Spacing.lg, gap: Spacing.sm },
   listHeaderRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  listTitle: { fontSize: FontSize.md, fontWeight: FontWeight.semibold as any, color: Colors.text },
+  listTitle: { fontSize: FontSize.lg, fontWeight: FontWeight.semibold as any, color: Colors.text },
   viewAll: { fontSize: FontSize.sm, color: Colors.primary, fontWeight: FontWeight.medium as any },
   emptyTxt: { fontSize: FontSize.sm, color: Colors.textLight, fontStyle: 'italic', textAlign: 'center', paddingVertical: Spacing.sm },
   receiptCard: { padding: 0, overflow: 'hidden' },
@@ -843,10 +1001,10 @@ const s = StyleSheet.create({
   noticeCard: { gap: 4 },
   noticeTxt: { fontSize: FontSize.md, fontWeight: FontWeight.medium as any, color: Colors.text },
   noticeDate: { fontSize: FontSize.xs, color: Colors.textMuted },
-  actionsGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: Spacing.md, paddingHorizontal: Spacing.lg, paddingTop: Spacing.sm },
-  actionCard: { width: '28%', alignItems: 'center', gap: Spacing.sm, paddingVertical: Spacing.xl, backgroundColor: Colors.white, borderRadius: Radius.lg, shadowColor: '#000', shadowOffset: { width: 0, height: 1 }, shadowOpacity: 0.06, shadowRadius: 3, elevation: 2 },
-  actionIcon: { fontSize: 32 },
-  actionLabel: { fontSize: FontSize.xs, fontWeight: FontWeight.medium as any, color: Colors.text, textAlign: 'center' },
+  actionsGrid: { flexDirection: 'row', flexWrap: 'wrap', columnGap: '2%', rowGap: Spacing.sm, paddingHorizontal: Spacing.lg, paddingTop: Spacing.sm },
+  actionCard: { width: '49%', minHeight: 98, alignItems: 'center', justifyContent: 'center', gap: Spacing.sm, padding: Spacing.md, backgroundColor: Colors.white, borderRadius: Radius.lg, borderWidth: 1, borderColor: Colors.border },
+  actionIconBox: { width: 42, height: 42, borderRadius: Radius.md, alignItems: 'center', justifyContent: 'center', backgroundColor: Colors.primaryTint },
+  actionLabel: { fontSize: FontSize.sm, fontWeight: FontWeight.semibold as any, color: Colors.text, textAlign: 'center' },
   modalHdr: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', padding: Spacing.lg, backgroundColor: Colors.white, borderBottomWidth: 1, borderBottomColor: Colors.border },
   modalTitle: { fontSize: FontSize.xl, fontWeight: FontWeight.bold as any, color: Colors.text },
   modalClose: { fontSize: FontSize.xl, color: Colors.textMuted, padding: Spacing.sm },

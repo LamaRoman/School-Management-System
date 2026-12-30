@@ -1,4 +1,5 @@
 import prisma from "../../utils/prisma";
+import type { SchoolSubscription, UserRole } from "@prisma/client";
 
 const loginUserInclude = { school: { select: { isActive: true } } } as const;
 
@@ -58,17 +59,35 @@ export function findRefreshUser(id: string) {
   return prisma.user.findUnique({
     where: { id },
     select: {
-      id: true, email: true, role: true, schoolId: true, isActive: true, sessionVersion: true,
+      id: true, email: true, role: true, schoolId: true, isActive: true, sessionVersion: true, emailVerifiedAt: true,
+      staffPasswordSetupPending: true, parentPortalEnabled: true,
       school: { select: { isActive: true } },
     },
   });
 }
 
-export function findSessionAccount(id: string) {
-  return prisma.user.findUnique({
-    where: { id, OR: [{ schoolId: null }, { school: { isActive: true } }] },
-    select: { isActive: true, role: true, schoolId: true, email: true, sessionVersion: true },
-  });
+// A single SQL round-trip keeps session revalidation and subscription checks on
+// every request without a second per-request query for the school or entitlement.
+// The query is fully parameterized and preserves the prior active school check.
+export async function findSessionAccount(id: string) {
+  type SessionRow = { isActive: boolean; role: UserRole; schoolId: string | null; email: string; sessionVersion: number; emailVerifiedAt: Date | null; staffPasswordSetupPending: boolean; parentPortalEnabled: boolean; needsManualPasswordSetup: boolean; subscription: Record<string, unknown> | null };
+  const rows = await prisma.$queryRaw<SessionRow[]>`SELECT u.is_active AS "isActive", u.role, u.school_id AS "schoolId", u.email, u.session_version AS "sessionVersion", u.email_verified_at AS "emailVerifiedAt", u.staff_password_setup_pending AS "staffPasswordSetupPending", u.parent_portal_enabled AS "parentPortalEnabled", u.needs_manual_password_setup AS "needsManualPasswordSetup", CASE WHEN sub.school_id IS NULL THEN NULL ELSE to_jsonb(sub) END AS subscription
+    FROM "public"."users" u
+    LEFT JOIN "public"."schools" s ON s.id = u.school_id
+    LEFT JOIN "public"."school_subscriptions" sub ON sub.school_id = u.school_id
+    WHERE u.id = ${id} AND (u.school_id IS NULL OR s.is_active = true) LIMIT 1`;
+  if (!rows[0]) return null;
+  const { subscription: raw, ...account } = rows[0];
+  let subscription: SchoolSubscription | null = null;
+  if (raw) {
+    const dates = ['periodStart','periodEnd','trialStart','trialEnd','nextPeriodStart','nextPeriodEnd','createdAt','updatedAt'];
+    const object = Object.fromEntries(Object.entries(raw).map(([key,value]) => [key.replace(/_([a-z])/g,(_,c:string)=>c.toUpperCase()),value]));
+    // PostgreSQL timestamp without time zone represents UTC in Prisma. Ensure
+    // the JSON strings are parsed as UTC even when the server is in Nepal TZ.
+    for (const k of dates) if (typeof object[k] === 'string') object[k] = new Date(object[k] + 'Z');
+    subscription = object as unknown as SchoolSubscription;
+  }
+  return { ...account, school: account.schoolId ? { subscription } : null };
 }
 
 export function findLegacyRevocation(jti: string) {
@@ -78,16 +97,23 @@ export function findLegacyRevocation(jti: string) {
 export function findProfile(id: string) {
   return prisma.user.findUnique({
     where: { id },
-    select: { id: true, email: true, role: true, schoolId: true, teacher: { select: { id: true, name: true } } },
+    select: { id: true, email: true, role: true, schoolId: true, emailVerifiedAt: true, needsManualPasswordSetup: true, teacher: { select: { id: true, name: true } } },
   });
 }
 
 export function findPassword(id: string) {
-  return prisma.user.findUnique({ where: { id }, select: { password: true } });
+  return prisma.user.findUnique({ where: { id }, select: { password: true, role:true } });
 }
 
-export function updatePassword(id: string, password: string) {
-  return prisma.user.update({ where: { id }, data: { password }, select: { id: true } });
+export function updatePassword(id: string, previousPassword: string, password: string) {
+  return prisma.$transaction(async tx => {
+    const current = await tx.user.findUnique({ where: { id }, select: { role:true } });
+    const parent = current?.role === "PARENT";
+    const result = await tx.user.updateMany({ where: { id, password: previousPassword }, data: { password, needsManualPasswordSetup: false, ...(parent ? { sessionVersion: { increment: 1 } } : {}) } });
+    if (result.count && parent) await tx.refreshToken.deleteMany({where:{userId:id}});
+    if (result.count) await tx.staffEmailAction.deleteMany({ where: { userId: id, kind: "RESET_PASSWORD" } });
+    return result.count > 0;
+  });
 }
 
 export async function revokeSessionVersion(userId: string, sessionVersion: number) {
@@ -121,4 +147,8 @@ export function deleteRotatedRefreshTokens(cutoff: Date) {
 
 export function deleteOldLoginAttempts(cutoff: Date) {
   return prisma.loginAttempt.deleteMany({ where: { updatedAt: { lt: cutoff } } });
+}
+
+export function deleteExpiredStaffEmailActions(now: Date) {
+  return prisma.staffEmailAction.deleteMany({ where: { expiresAt: { lte: now } } });
 }

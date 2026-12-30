@@ -1,3 +1,4 @@
+import { withPrivateLogo } from "../../upload/upload.service";
 /**
  * The data behind a report card — one implementation for the printed PDF, its on-screen
  * preview and the staff JSON API (`/api/reports/...`), so they show the same
@@ -71,7 +72,7 @@ export async function loadTermReportBatch(
     repository.findSectionWithGrade(sectionId),
     // S5 — same scoping as the single-student builder below.
     repository.findSchoolExam(examTypeId, schoolId),
-    repository.findSchoolDetails(schoolId),
+    repository.findSchoolDetails(schoolId).then(school => school ? withPrivateLogo(school, schoolId) : null),
   ]);
 
   const [academicYear, students, gradeSubjects] = await Promise.all([
@@ -129,7 +130,7 @@ async function loadStudentBatch(studentId: string, examTypeId: string, schoolId:
     repository.findSchoolExam(examTypeId, schoolId),
     repository.listStudentExamMarks(studentId, examTypeId),
     repository.listStudentElectives(studentId),
-    repository.findSchoolDetails(schoolId),
+    repository.findSchoolDetails(schoolId).then(school => school ? withPrivateLogo(school, schoolId) : null),
   ]);
   const validMarks = marks.filter((mark) => mark.academicYearId === examType.academicYearId);
   const legacyResult = student.section.grade.academicYearId !== examType.academicYearId
@@ -271,7 +272,7 @@ export async function buildFinalReportData(
     repository.findStudentWithSection(studentId),
     repository.findSchoolYear(academicYearId, schoolId),
     repository.listAnnualMarks(studentId, academicYearId),
-    repository.findSchoolDetails(schoolId),
+    repository.findSchoolDetails(schoolId).then(school => school ? withPrivateLogo(school, schoolId) : null),
     repository.findConsolidatedResult(studentId, academicYearId),
     repository.findFinalExam(academicYearId),
     repository.listStudentElectives(studentId),
@@ -317,7 +318,6 @@ export async function buildFinalReportData(
     isTermReport: false,
     ...result,
     ...attendance,
-    remarks: consolidated?.remarks,
     promoted: consolidated?.promoted,
     promotedTo: consolidated?.promotedTo,
     _observations: null as any[] | null,
@@ -325,6 +325,6 @@ export async function buildFinalReportData(
 }
 
 /** Serialize the report without internal fields. */
-export function serializeReport(report: Record<string, any>) {
-  return Object.fromEntries(Object.entries(report).filter(([k]) => !k.startsWith("_")));
+export function serializeReport(report: Record<string, any>, showPromotion = true) {
+  return Object.fromEntries(Object.entries(report).filter(([k]) => !k.startsWith("_") && k !== "remarks" && ((report.isTermReport === false && showPromotion) || !["promoted", "promotedTo"].includes(k))));
 }

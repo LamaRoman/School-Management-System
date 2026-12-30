@@ -1,1 +1,3 @@
-export { default } from "@/features/schools/SchoolsPage";
+export default function SchoolsIndexPage() {
+  return null;
+}

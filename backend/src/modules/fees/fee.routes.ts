@@ -1,19 +1,27 @@
 import { Router } from "express";
-import { authenticate, authorize } from "../auth/auth";
+import { authenticate, authorize, requireSchoolContext } from "../auth/auth";
 import { validateBody } from "../../middleware/validate";
 import * as validation from "./fee.validation";
 import * as controller from "./fee.controller";
 
 const router = Router();
-const financeWrite = authorize("ACCOUNTANT");
+// Existing Standard/Pro/legacy customers retain segregation of finance duties.
+// Basic has no dedicated accountant seat, so the school admin can operate the core fee workflows.
+const accountantOnly = authorize("ACCOUNTANT");
+const financeWrite: import('express').RequestHandler = (req,res,next) => {
+  if (req.user?.role === 'ADMIN' && req.user.subscriptionAccess?.plan === 'BASIC' && !req.user.subscriptionAccess.readOnly && req.user.subscriptionAccess.features.includes('BASIC_FEES')) return next();
+  return accountantOnly(req,res,next);
+};
 
 router.get("/categories", authenticate, authorize("ADMIN", "ACCOUNTANT"), controller.listCategories);
 router.post("/categories", authenticate, financeWrite, validateBody(validation.createCategorySchema), controller.createCategory);
 router.put("/categories/:id", authenticate, financeWrite, validateBody(validation.updateCategorySchema), controller.updateCategory);
 router.delete("/categories/:id", authenticate, financeWrite, controller.deactivateCategory);
 router.get("/structure", authenticate, authorize("ADMIN", "ACCOUNTANT"), controller.listStructure);
-router.post("/structure", authenticate, financeWrite, controller.saveStructure);
-router.post("/structure/bulk", authenticate, financeWrite, controller.replaceStructure);
+router.post("/structure", authenticate, financeWrite, requireSchoolContext,
+  validateBody({ parse: validation.parseStructure }), controller.saveStructure);
+router.post("/structure/bulk", authenticate, financeWrite, requireSchoolContext,
+  validateBody({ parse: validation.parseReplacementStructure }), controller.replaceStructure);
 router.delete("/structure/:id", authenticate, financeWrite, controller.removeStructure);
 router.get("/overrides", authenticate, authorize("ADMIN", "ACCOUNTANT"), controller.listOverrides);
 router.post("/overrides", authenticate, financeWrite, validateBody(validation.saveOverrideSchema), controller.saveOverride);
@@ -22,11 +30,13 @@ router.get("/assignments", authenticate, authorize("ADMIN", "ACCOUNTANT"), contr
 router.post("/assignments", authenticate, financeWrite, validateBody(validation.saveAssignmentSchema), controller.saveAssignment);
 router.delete("/assignments/:id", authenticate, financeWrite, controller.removeAssignment);
 router.get("/payments", authenticate, authorize("ADMIN", "ACCOUNTANT"), controller.listPayments);
-router.post("/notices", authenticate, financeWrite, validateBody(validation.issueNoticesSchema), controller.issueNotices);
-router.post("/notices/:id/change", authenticate, financeWrite, controller.changeNotice);
+router.post("/notices", authenticate, accountantOnly, validateBody(validation.issueNoticesSchema), controller.issueNotices);
+router.post("/notices/:id/change", authenticate, accountantOnly, requireSchoolContext,
+  validateBody(validation.changeNoticeSchema), controller.changeNotice);
 router.get("/notices/:id/history", authenticate, authorize("ADMIN", "ACCOUNTANT"), controller.noticeHistory);
 router.get("/notices", authenticate, authorize("ADMIN", "ACCOUNTANT"), controller.listNotices);
-router.put("/student-ledger/:studentId/fee-start", authenticate, financeWrite, controller.correctFeeStart);
+router.put("/student-ledger/:studentId/fee-start", authenticate, financeWrite, requireSchoolContext,
+  validateBody(validation.correctFeeStartSchema), controller.correctFeeStart);
 router.post("/payments/bulk", authenticate, financeWrite, validateBody(validation.collectPaymentsSchema), controller.collectPayments);
 router.delete("/payments/:id", authenticate, financeWrite, controller.correctPayment);
 router.get("/section-overview", authenticate, authorize("ADMIN", "ACCOUNTANT"), controller.sectionOverview);

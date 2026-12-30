@@ -7,6 +7,12 @@ export function listExamPeriods(sectionId: string, academicYearId: string) {
     orderBy: [{ displayOrder: "asc" }, { createdAt: "asc" }, { id: "asc" }],
     select: {
       id: true,
+      examRoutines: {
+        where: { grade: { sections: { some: { id: sectionId } } } },
+        orderBy: { examDate: "desc" },
+        take: 1,
+        select: { examDate: true },
+      },
       resultStatuses: {
         where: { sectionId },
         select: { attendanceStartDate: true, attendanceEndDate: true },

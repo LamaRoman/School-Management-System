@@ -119,23 +119,23 @@ export default function TeacherObservationsPage() {
 
   return (
     <div className="max-w-6xl mx-auto p-4 sm:p-6">
-      <div className="flex items-center justify-between mb-6">
+      <div className="flex flex-wrap items-start justify-between gap-3 mb-6">
         <div>
-          <h1 className="text-xl font-display font-bold text-primary">Observations</h1>
+          <h1 className="text-2xl font-sans font-bold text-slate-900">Observations</h1>
           <p className="text-sm text-gray-500 mt-1">Grade students on general observation categories</p>
         </div>
         {categories.length > 0 && students.length > 0 && (
-          <button onClick={handleSave} disabled={saving || loadingResults} className="btn-primary text-sm">
+          <button onClick={handleSave} disabled={saving || loadingResults} className="btn-primary text-sm shrink-0">
             <Save size={16} /> {saving ? "Saving..." : "Save"}
           </button>
         )}
       </div>
 
       {/* Section selector */}
-      <div className="flex flex-wrap gap-2 mb-4">
+      <div className="flex flex-wrap gap-2 mb-4 min-w-0">
         {sections.map((sec) => (
-          <button key={sec.sectionId} onClick={() => handleSectionSelect(sec)}
-            className={`px-3 py-1.5 rounded-lg text-sm font-medium transition-all ${selectedSection?.sectionId === sec.sectionId ? "bg-primary text-white" : "bg-white border border-gray-200 text-gray-600 hover:border-primary"}`}>
+          <button key={sec.sectionId} onClick={() => handleSectionSelect(sec)} aria-pressed={selectedSection?.sectionId === sec.sectionId}
+            className={`px-3 py-2 rounded-lg text-sm font-medium transition-colors ${selectedSection?.sectionId === sec.sectionId ? "bg-[#e4f2ee] border border-teal-200 font-semibold text-teal-900" : "bg-white border border-slate-200 text-slate-700 hover:bg-[#e4f2ee]"}`}>
             {formatGradeSection(sec.gradeName, sec.sectionName)}
           </button>
         ))}
@@ -145,8 +145,8 @@ export default function TeacherObservationsPage() {
       {selectedSection && examTypes.length > 0 && (
         <div className="flex flex-wrap gap-2 mb-6">
           {examTypes.map((et) => (
-            <button key={et.id} onClick={() => setSelectedExam(et.id)}
-              className={`px-3 py-1 rounded-md text-xs font-medium transition-all ${selectedExam === et.id ? "bg-accent text-white" : "bg-white border border-gray-200 text-gray-500 hover:border-accent"}`}>
+            <button key={et.id} onClick={() => setSelectedExam(et.id)} aria-pressed={selectedExam === et.id}
+              className={`px-3 py-2 rounded-lg text-sm font-medium transition-colors ${selectedExam === et.id ? "bg-teal-700 border border-teal-700 text-white font-semibold" : "bg-white border border-slate-200 text-slate-700 hover:bg-[#e4f2ee]"}`}>
               {et.name}
             </button>
           ))}
@@ -169,28 +169,30 @@ export default function TeacherObservationsPage() {
 
       {/* Observation grid */}
       {categories.length > 0 && students.length > 0 && (
-        <div className="card overflow-x-auto">
+        <div className="card min-w-0 max-w-full overflow-hidden">
+          <div className="overflow-x-auto" role="region" aria-label="Student observation grades" tabIndex={0}>
           <table className="w-full text-sm">
             <thead>
-              <tr className="table-header">
-                <th className="text-left px-3 py-2 sticky left-0 bg-primary z-10">#</th>
-                <th className="text-left px-3 py-2 sticky left-0 bg-primary z-10 min-w-[140px]">Student</th>
+              <tr className="bg-[#edf6f3] text-slate-800 font-semibold">
+                <th className="text-left px-3 py-3 w-12">#</th>
+                <th className="text-left px-3 py-3 min-w-[124px]">Student</th>
                 {categories.map((cat) => (
-                  <th key={cat.id} className="text-center px-2 py-2 min-w-[90px]">{cat.name}</th>
+                  <th key={cat.id} className="text-center px-3 py-3 min-w-[88px]">{cat.name}</th>
                 ))}
               </tr>
             </thead>
             <tbody>
               {students.map((stu) => (
-                <tr key={stu.id} className="border-t border-gray-100 hover:bg-surface transition-colors">
-                  <td className="px-3 py-2 text-gray-400">{stu.rollNo}</td>
-                  <td className="px-3 py-2 font-medium text-primary">{stu.name}</td>
+                <tr key={stu.id} className="border-t border-slate-200 hover:bg-[#e4f2ee] transition-colors">
+                  <td className="px-3 py-2.5 text-slate-600 tabular-nums">{stu.rollNo}</td>
+                  <td className="px-3 py-2.5 font-medium text-slate-800">{stu.name}</td>
                   {categories.map((cat) => (
-                    <td key={cat.id} className="px-1 py-1 text-center">
+                    <td key={cat.id} className="px-2 py-2 text-center">
                       <select
                         value={editedGrades[stu.id]?.[cat.id] || ""}
                         onChange={(e) => handleGradeChange(stu.id, cat.id, e.target.value)}
-                        className="w-full text-xs px-1 py-1.5 border border-gray-200 rounded text-center focus:outline-none focus:ring-1 focus:ring-primary/30 focus:border-primary"
+                        aria-label={`${stu.name}: ${cat.name}`}
+                        className="w-[66px] min-h-[36px] px-2 py-1 text-sm border border-slate-300 bg-white text-slate-800 rounded-lg text-center focus:outline-none focus:ring-2 focus:ring-teal-200 focus:border-teal-700"
                       >
                         <option value="">—</option>
                         {gradeOptions.map((g) => (
@@ -203,6 +205,7 @@ export default function TeacherObservationsPage() {
               ))}
             </tbody>
           </table>
+          </div>
         </div>
       )}
     </div>

@@ -6,6 +6,7 @@ import type { AuthPayload } from "../auth/auth";
 import type { z } from "zod";
 import * as validation from "./report.validation";
 import * as repository from "./report.repository";
+import { findSettings } from "../exams/reportCards/reportCardSettings.repository";
 
 export async function listReprintStudents(schoolId: string, query: z.infer<typeof validation.listReprintStudentsSchema>) {
   const { gradeId, sectionId } = query;
@@ -53,7 +54,7 @@ export async function final(schoolId: string, actor: AuthPayload, params: { stud
     verifyStudentAccess(actor.userId, actor.role, studentId),
   ]);
 
-  const report = await buildFinalReportData(studentId, academicYearId, schoolId);
+  const [report, settings] = await Promise.all([buildFinalReportData(studentId, academicYearId, schoolId), findSettings(schoolId)]);
   if (!report) throw new NotFoundError("No grading policy found for this grade");
-  return serializeReport(report);
+  return serializeReport(report, settings?.showPromotion ?? true);
 }

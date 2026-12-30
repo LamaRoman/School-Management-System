@@ -25,3 +25,8 @@ export async function resetPassword(req: Request<{ id: string }, unknown, ResetS
   await staff.resetPassword(getSchoolId(req), req.params.id, req.body.password);
   sendSuccess(res, { message: "Password reset successfully" });
 }
+
+export async function resendSetupEmail(req: Request<{ id: string }>, res: Response) {
+  await staff.resendSetupEmail(getSchoolId(req), req.params.id);
+  sendSuccess(res, { setupEmailSent: true });
+}

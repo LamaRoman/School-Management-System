@@ -53,7 +53,5 @@ export async function postDocument(req: Request, res: Response) {
 }
 
 export async function settleDocument(req: Request, res: Response) {
-  const schoolId = getSchoolId(req);
-  const input = validation.settleDocumentSchema.parse(req.body);
-  sendSuccess(res, await documents.settleDocument(schoolId, req.user!, req.params.id, input));
+  sendSuccess(res, await documents.settleDocument(getSchoolId(req), req.user!, req.params.id, req.body));
 }

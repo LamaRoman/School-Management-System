@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { authenticate, authorize } from "../auth/auth";
+import { authenticate, authorize, requireSchoolContext } from "../auth/auth";
 import { validateBody } from "../../middleware/validate";
 import * as validation from "./inventory.validation";
 import * as controller from "./inventory.controller";
@@ -18,6 +18,7 @@ router.post("/parties", financeWrite, validateBody(validation.createPartySchema)
 router.get("/documents/:id/evidence", controller.getEvidence);
 router.get("/documents", controller.listDocuments);
 router.post(["/documents", "/documents/with-vat", "/entries"], financeWrite, validateBody(validation.postingSchema), controller.postDocument);
-router.post("/documents/:id/settlements", financeWrite, controller.settleDocument);
+router.post("/documents/:id/settlements", financeWrite, requireSchoolContext,
+  validateBody(validation.settleDocumentSchema), controller.settleDocument);
 
 export default router;

@@ -11,6 +11,7 @@ type FeeItem = {
   category: string;
   amount: number;
   paidMonth?: string;
+  carriedFromMonth?: string;
 };
 
 export type InvoiceResult = {
@@ -74,7 +75,11 @@ export async function buildInvoice(
       category: fee.examName ? `${fee.category} (${fee.examName})` : fee.category!,
       ...(fee.paidMonth ? { paidMonth: fee.paidMonth } : {}),
     };
-    if (fee.frequency !== "MONTHLY") otherItems.push(item);
+    if (fee.frequency !== "MONTHLY") {
+      otherItems.push(fee.dueMonth < monthIndex + 1
+        ? { ...item, carriedFromMonth: nepaliMonths[fee.dueMonth - 1] }
+        : item);
+    }
     else if (fee.dueMonth < monthIndex + 1) arrearItems.push(item);
     else if (fee.paidMonth === month) currentItems.push(item);
     else (advanceItemsByMonth[fee.paidMonth!] ??= []).push(item);

@@ -1,0 +1,21 @@
+.page { font-family: var(--font-body), Arial, sans-serif; color: #0f172a; }
+.page h1, .page h2, .page h3, .page h4 { font-family: var(--font-body), Arial, sans-serif; font-weight: 650; }
+.page :global(.btn-primary) { background-color: #0f766e; border-color: #0f766e; color: #fff; }
+.page :global(.btn-primary):hover { background-color: #115e59; }
+.page :global(.btn-outline) { border-color: #baccd0; color: #115e59; }
+.page :global(.btn-outline):hover { background-color: #e8f3ef; border-color: #86b9ad; }
+.page :global(.btn-outline):focus-visible, .page :global(.btn-primary):focus-visible { outline: 3px solid #9cd1c4; outline-offset: 2px; }
+.navButton { min-height: 40px; padding: 0.5rem 0.45rem; border-radius: 0.6rem; border: 1px solid #dce5e9; font-size: 0.875rem; font-weight: 600; color: #475569; background: white; }
+.navButton:hover { background: #e8f3ef; color: #115e59; }
+.navActive { background: #0f766e; color: #fff; border-color: #0f766e; }
+.navActive:hover { background: #115e59; color: #fff; }
+.shortcut { min-width: 0; }
+.shortcut p { overflow-wrap: break-word; }
+@media(max-width: 639px) {
+  .shortcut { padding: 0.85rem; }
+  .shortcut > div:first-child { flex-wrap: wrap; gap: 0.4rem; }
+  .shortcut > div:first-child > p { flex: 1; font-size: .85rem; line-height: 1.25rem; min-width: 0; }
+  .shortcut > div:first-child > svg:last-child { display: none; }
+  .shortcut > p:nth-child(2) { font-size: 1.2rem; line-height: 1.45rem; margin-top: .7rem; }
+  .shortcut > p:nth-child(3) { font-size: .76rem; line-height: 1.1rem; }
+}

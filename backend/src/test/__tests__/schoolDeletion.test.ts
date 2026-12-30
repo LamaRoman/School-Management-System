@@ -61,6 +61,7 @@ it("schedules once, disables access, and deletes only the scheduled school's rec
   const del = (authorization: string) => request(app).delete(schoolPath).set("Authorization", authorization);
   await del(authHeader(login.token)).send({ confirm: "delete school" }).expect(403);
   await del(superAdmin).expect(400);
+  await del(superAdmin).send({ confirm: "delete" }).expect(400);
 
   const earliest = Date.now() + 14 * day;
   const scheduled = (await del(superAdmin).send({ confirm: "delete school" }).expect(202)).body.data;
@@ -71,6 +72,7 @@ it("schedules once, disables access, and deletes only the scheduled school's rec
   expect(retry.deleteAfter).toBe(scheduled.deleteAfter);
 
   await request(app).put(schoolPath).set("Authorization", superAdmin).send({ isActive: true }).expect(400);
+  await request(app).patch(`${schoolPath}/access`).set("Authorization", superAdmin).send({ isActive: true }).expect(409);
   await request(app).post(`${schoolPath}/admins`).set("Authorization", superAdmin)
     .send({ email: "late@demo.test", password: "Test@123" }).expect(404);
   await request(app).get("/auth/me").set("Authorization", authHeader(login.token)).expect(401);
@@ -111,4 +113,36 @@ it("does not schedule previously inactive schools automatically", async () => {
   expect(await fixturePrisma.school.findUnique({ where: { id: legacy.school.id } })).toMatchObject({
     isActive: false, deleteAfter: null,
   });
+});
+
+it("suspends and restores school access while preserving records and individual account status", async () => {
+  const { school, admin, adminPassword, student } = await seedSchoolContext({ schoolCode: "PAUSE" });
+  const disabledUser = await createTestUser(school.id, "ACCOUNTANT", { isActive: false });
+  const login = await loginAs(admin.email, adminPassword);
+  const accessPath = `/super-admin/schools/${school.id}/access`;
+  const changeAccess = (isActive: boolean) =>
+    request(app).patch(accessPath).set("Authorization", superAdmin).send({ isActive });
+
+  await request(app).patch(accessPath).set("Authorization", authHeader(login.token))
+    .send({ isActive: false }).expect(403);
+  await request(app).patch(accessPath).set("Authorization", superAdmin)
+    .send({ isActive: "false" }).expect(400);
+  const suspended = await changeAccess(false).expect(200);
+  expect(suspended.body.data).toEqual({ isActive: false, deleteAfter: null });
+  await request(app).get("/auth/me").set("Authorization", authHeader(login.token)).expect(401);
+  await request(app).post("/auth/login").send({ email: admin.email, password: adminPassword }).expect(401);
+  expect(await fixturePrisma.refreshToken.count({ where: { userId: admin.id } })).toBe(0);
+  expect(await fixturePrisma.student.count({ where: { id: student.id } })).toBe(1);
+
+  await changeAccess(false).expect(200);
+  expect(await fixturePrisma.user.findUnique({ where: { id: admin.id } })).toMatchObject({
+    isActive: true, sessionVersion: 1,
+  });
+  const reactivated = await changeAccess(true).expect(200);
+  expect(reactivated.body.data).toEqual({ isActive: true, deleteAfter: null });
+  await request(app).get("/auth/me").set("Authorization", authHeader(login.token)).expect(401);
+  await request(app).post("/auth/refresh").send({ refreshToken: login.refreshToken }).expect(401);
+  await loginAs(admin.email, adminPassword);
+  await request(app).post("/auth/login").send({ email: disabledUser.email, password: "Test@123" }).expect(401);
+  expect(await fixturePrisma.user.findUnique({ where: { id: disabledUser.id } })).toMatchObject({ isActive: false });
 });

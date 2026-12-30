@@ -9,7 +9,7 @@ import { errorHandler } from "./errors/errorHandler";
 import requestLogger from "./middleware/requestLogger";
 import helmet from "helmet";
 import { apiLimiter, loginLimiter, publicLimiter } from "./middleware/rateLimit";
-import pdfRoutes from "./modules/pdf/pdf.routes";
+import reportCardPreviewRoutes from "./modules/reportCardPreview/reportCardPreview.routes";
 
 // Routes
 import inventoryRoutes from "./modules/inventory/inventory.routes";
@@ -51,6 +51,8 @@ import publicCalendarRoutes from "./modules/calendar/publicCalendar.routes";
 import announcementRoutes from "./modules/communications/announcements/announcement.routes";
 import publicAnnouncementRoutes from "./modules/communications/announcements/publicAnnouncement.routes";
 import { isAllowedPublicOrigin } from "./modules/communications/website/publicOrigins.service";
+
+import parentPortalRoutes from "./modules/parentPortal/parentPortal.routes";
 
 const app = express();
 app.set("trust proxy", 1);
@@ -101,7 +103,7 @@ app.use(
 // These routes run without access-token authentication, so they use IP limits.
 app.use("/auth/login", loginLimiter);
 app.use("/public", publicLimiter);
-app.use(["/auth/refresh", "/pdf/dl", "/health"], apiLimiter);
+app.use(["/auth/refresh", "/health"], apiLimiter);
 
 // Health check.
 //
@@ -125,6 +127,7 @@ app.get("/health", async (_req, res) => {
 });
 
 // Routes
+app.use("/parent-portal", parentPortalRoutes);
 app.use("/accountant-reports", accountantReportRoutes);
 app.use("/accounting", accountingRoutes);
 app.use("/inventory", inventoryRoutes);
@@ -148,7 +151,7 @@ app.use("/teachers", teacherRoutes);
 app.use("/daily-attendance", dailyAttendanceRoutes);
 app.use("/grade-sheet", gradeSheetRoutes);
 app.use("/analytics", analyticsRoutes);
-app.use("/pdf", pdfRoutes);
+app.use("/report-card-previews", reportCardPreviewRoutes);
 app.use("/observations", observationRoutes);
 app.use("/promotion", promotionRoutes);
 app.use("/exam-routine", examRoutineRoutes);

@@ -1,6 +1,7 @@
 "use client";
 import { useState, useEffect } from "react";
-import { api, getErrorMessage } from "@/lib/api";
+import { api, ApiResponseError, getErrorMessage } from "@/lib/api";
+import useSWR from "swr";
 import toast from "react-hot-toast";
 import { ArrowRight, Copy, GraduationCap, ArrowLeftRight } from "lucide-react";
 import { useConfirm } from "@/components/ui/ConfirmDialog";
@@ -47,8 +48,20 @@ export default function PromotionPage() {
   const [showTransfer, setShowTransfer] = useState(false);
   const [transferStudentId, setTransferStudentId] = useState("");
   const [transferSectionId, setTransferSectionId] = useState("");
+  const [transferRoll, setTransferRoll] = useState("");
+  const [transferError, setTransferError] = useState("");
+  const [transferring, setTransferring] = useState(false);
   const [allStudents, setAllStudents] = useState<TransferStudent[]>([]);
   const [allSections, setAllSections] = useState<Section[]>([]);
+  const { data: transferRolls, error: rollsError, mutate: reloadRolls } = useSWR<{
+    currentRoll: number | null; currentRollAvailable: boolean; availableRolls: number[];
+  }>(showTransfer && transferStudentId && transferSectionId
+    ? `/promotion/transfer-rolls?${new URLSearchParams({ studentId: transferStudentId, newSectionId: transferSectionId })}`
+    : null);
+  const selectedRoll = transferRolls?.availableRolls.includes(Number(transferRoll)) ? transferRoll : "";
+  const resolvedRoll = selectedRoll || (transferRolls?.currentRollAvailable && transferRolls.currentRoll !== null
+    ? String(transferRolls.currentRoll)
+    : "");
 
   useEffect(() => {
     (async () => {
@@ -179,18 +192,25 @@ export default function PromotionPage() {
   };
 
   const handleTransfer = async () => {
-    if (!transferStudentId || !transferSectionId) return;
+    if (!transferStudentId || !transferSectionId || !transferRolls || (!resolvedRoll && !transferRolls.currentRollAvailable)) return;
+    setTransferring(true);
+    setTransferError("");
     try {
       const result = await api.post<{ message: string }>("/promotion/transfer", {
         studentId: transferStudentId,
         newSectionId: transferSectionId,
+        ...(resolvedRoll ? { rollNo: Number(resolvedRoll) } : {}),
       });
       toast.success(result.message);
       setShowTransfer(false);
       setTransferStudentId("");
       setTransferSectionId("");
+      setTransferRoll("");
     } catch (err) {
-      toast.error(getErrorMessage(err));
+      setTransferError(getErrorMessage(err));
+      if (err instanceof ApiResponseError && err.status === 409) void reloadRolls();
+    } finally {
+      setTransferring(false);
     }
   };
 
@@ -223,12 +243,14 @@ export default function PromotionPage() {
         <div className="card p-5 mb-6">
           <div className="flex items-center justify-between mb-3">
             <h3 className="font-semibold text-primary">Transfer Student to Different Section</h3>
-            <button onClick={() => setShowTransfer(false)} className="text-gray-400 hover:text-gray-600 text-xs">Close</button>
+            <button onClick={() => { setShowTransfer(false); setTransferError(""); }} disabled={transferring} className="text-gray-600 text-xs">Close</button>
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
             <div>
-              <label className="label">Student</label>
-              <select className="input" value={transferStudentId} onChange={(e) => setTransferStudentId(e.target.value)}>
+              <label className="label" htmlFor="transfer-student">Student</label>
+              <select id="transfer-student" className="input" value={transferStudentId} disabled={transferring} onChange={(e) => {
+                setTransferStudentId(e.target.value); setTransferRoll(""); setTransferError("");
+              }}>
                 <option value="">Select Student</option>
                 {allStudents.map((s) => (
                   <option key={s.id} value={s.id}>{s.name} (Roll {s.rollNo})</option>
@@ -236,20 +258,38 @@ export default function PromotionPage() {
               </select>
             </div>
             <div>
-              <label className="label">Move to Section</label>
-              <select className="input" value={transferSectionId} onChange={(e) => setTransferSectionId(e.target.value)}>
+              <label className="label" htmlFor="transfer-section">Move to Section</label>
+              <select id="transfer-section" className="input" value={transferSectionId} disabled={transferring} onChange={(e) => {
+                setTransferSectionId(e.target.value); setTransferRoll(""); setTransferError("");
+              }}>
                 <option value="">Select Section</option>
                 {allSections.map((s) => (
                   <option key={s.id} value={s.id}>{s.name}</option>
                 ))}
               </select>
             </div>
-            <div className="flex items-end">
-              <button onClick={handleTransfer} className="btn-primary text-xs">
-                <ArrowLeftRight size={14} /> Transfer
-              </button>
+            <div>
+              <label className="label" htmlFor="transfer-roll">Roll number in destination</label>
+              <select id="transfer-roll" className="input" value={resolvedRoll} disabled={!transferRolls || transferring} onChange={(e) => {
+                setTransferRoll(e.target.value); setTransferError("");
+              }}>
+                <option value="">{transferRolls?.currentRoll === null ? "Keep unassigned" : "Select an available roll number"}</option>
+                {transferRolls?.availableRolls.map(roll => (
+                  <option key={roll} value={roll}>{roll}{roll === transferRolls.currentRoll ? " (current)" : ""}</option>
+                ))}
+              </select>
+              {transferRolls && !transferRolls.currentRollAvailable && (
+                <p className="mt-1 text-sm text-amber-800">Roll number {transferRolls.currentRoll} is taken. Choose an available number.</p>
+              )}
             </div>
           </div>
+          {rollsError && <p className="mt-2 text-sm text-red-700" role="alert">
+            Could not load available roll numbers. <button onClick={() => void reloadRolls()} className="underline">Retry</button>
+          </p>}
+          {transferError && <p className="mt-2 text-sm text-red-700" role="alert">{transferError}</p>}
+          <button onClick={handleTransfer} disabled={transferring || !!rollsError || !transferRolls || (!resolvedRoll && !transferRolls.currentRollAvailable)} className="btn-primary mt-3 text-xs">
+            <ArrowLeftRight size={14} /> {transferring ? "Transferring…" : "Transfer"}
+          </button>
         </div>
       )}
 

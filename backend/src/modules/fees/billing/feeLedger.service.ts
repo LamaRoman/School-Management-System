@@ -1,3 +1,4 @@
+import { withPrivateLogo } from "../../upload/upload.service";
 import { buildInvoice,type InvoiceResult } from "../notices/feeNotice.service";
 import { rowsAtMonth } from "./feeTimeline.service";
 import { startMonthFor,buildExamMonthMap,nepaliMonths,feeObligations,summarizeObligations,createFeePaymentAllocator,sumFeeAmounts } from "./feeObligations.service";
@@ -203,7 +204,7 @@ export async function invoice(schoolId: string, params: { studentId: string }, q
   const invoice = await buildInvoice(params.studentId, academicYearId, month);
   const school = await repository.findInvoiceSchool(schoolId);
 
-  return { school: school ? sanitizeSchool(school) : {}, ...invoice };
+  return { school: school ? await withPrivateLogo(sanitizeSchool(school), schoolId) : {}, ...invoice };
 }
 
 export async function bulkInvoices(schoolId: string, query: ReturnType<typeof validation.bulkInvoicesQuery>) {

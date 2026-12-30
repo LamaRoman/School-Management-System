@@ -1,3 +1,5 @@
+import { z } from "zod";
+
 import type { Request, Response } from "express";
 import { sendSuccess } from "../../../shared/http/response";
 import { getSchoolId } from "../../auth/auth";
@@ -30,4 +32,11 @@ export async function monthlySummary(req: Request, res: Response) {
 
 export async function studentCount(req: Request, res: Response) {
   sendSuccess(res, await service.studentCount(getSchoolId(req), validation.academicYearQuery(req.query)));
+}
+
+export async function academicYearBackup(req: Request, res: Response) {
+  const { yearBackup } = await import("./yearBackup.service");
+  const yearId = z.string().min(1).max(100).parse(req.query.academicYearId);
+  res.set("Cache-Control", "no-store");
+  sendSuccess(res, await yearBackup(getSchoolId(req), yearId));
 }

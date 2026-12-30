@@ -2,6 +2,8 @@ import { Prisma } from "@prisma/client";
 import prisma from "../../../utils/prisma";
 import type { UpdateTeacher } from "./teacher.validation";
 
+const teacherAccountFields = { id: true, email: true, isActive: true, staffPasswordSetupPending: true } as const;
+
 const teacherListInclude = {
   assignments: {
     include: {
@@ -9,10 +11,10 @@ const teacherListInclude = {
       subject: { select: { name: true } },
     },
   },
-  user: { select: { id: true, email: true, isActive: true } },
+  user: { select: teacherAccountFields },
 } as const;
 
-type TeacherAccount = { email: string; password: string; isActive: boolean };
+type TeacherAccount = { email: string; password: string; isActive: boolean; staffPasswordSetupPending: boolean };
 
 export function list(schoolId: string, includeDeactivated: boolean) {
   return prisma.teacher.findMany({
@@ -29,7 +31,7 @@ export function find(schoolId: string, id: string) {
 export function findWithAccount(schoolId: string, id: string) {
   return prisma.teacher.findUniqueOrThrow({
     where: { id, schoolId },
-    include: { user: { select: { id: true, email: true } } },
+    include: { user: { select: teacherAccountFields } },
   });
 }
 
@@ -61,24 +63,37 @@ export function update(
   id: string,
   profile: UpdateTeacher,
   linkedUserId: string | undefined,
-  userUpdate: { email?: string; isActive?: boolean },
+  userUpdate: { email?: string; isActive?: boolean; emailVerifiedAt?: null },
 ) {
   return prisma.$transaction(async tx => {
     if (linkedUserId && Object.keys(userUpdate).length > 0) {
-      await tx.user.update({ where: { id: linkedUserId }, data: userUpdate });
+      const revoke = userUpdate.emailVerifiedAt === null || userUpdate.isActive === false;
+      await tx.user.update({
+        where: { id: linkedUserId },
+        data: { ...userUpdate, ...(revoke ? { sessionVersion: { increment: 1 } } : {}) },
+      });
+      if (revoke) {
+        await tx.refreshToken.deleteMany({ where: { userId: linkedUserId } });
+        await tx.staffEmailAction.deleteMany({ where: { userId: linkedUserId } });
+      }
     }
     return tx.teacher.update({ where: { id, schoolId }, data: profile, include: teacherListInclude });
   });
 }
 
 export function updatePassword(userId: string, password: string) {
-  return prisma.user.update({ where: { id: userId }, data: { password }, select: { id: true } });
+  return prisma.user.update({
+    where: { id: userId, staffPasswordSetupPending: false },
+    data: { password, sessionVersion: { increment: 1 } },
+    select: { id: true },
+  });
 }
 
 export function provisionAccount(schoolId: string, id: string, account: TeacherAccount, syncEmail: boolean) {
   return prisma.$transaction(async tx => {
-    await createAccount(tx, schoolId, id, account);
+    const user = await createAccount(tx, schoolId, id, account);
     if (syncEmail) await tx.teacher.update({ where: { id, schoolId }, data: { email: account.email } });
+    return user.id;
   });
 }
 
@@ -90,7 +105,12 @@ export function deactivate(schoolId: string, id: string, linkedUser?: { id: stri
   return prisma.$transaction(async tx => {
     await tx.teacher.update({ where: { id, schoolId }, data: { isActive: false } });
     if (linkedUser) {
-      await tx.user.update({ where: { id: linkedUser.id }, data: { isActive: false, email: linkedUser.email } });
+      await tx.user.update({
+        where: { id: linkedUser.id },
+        data: { isActive: false, email: linkedUser.email, emailVerifiedAt: null, sessionVersion: { increment: 1 } },
+      });
+      await tx.refreshToken.deleteMany({ where: { userId: linkedUser.id } });
+      await tx.staffEmailAction.deleteMany({ where: { userId: linkedUser.id } });
     }
   });
 }

@@ -1,0 +1,43 @@
+import request from "supertest";
+import { app, fixturePrisma, cleanDatabase, disconnectDatabase, seedSchoolContext, createTestUser, loginAs, authHeader } from "../helpers";
+
+beforeAll(cleanDatabase);
+afterAll(async()=>{await cleanDatabase();await disconnectDatabase();});
+
+it("exports only the authenticated accountant's selected academic year, scalar fields, and historical placement",async()=>{
+  const a=await seedSchoolContext({schoolName:"Backup QA A",schoolCode:"BQAA",yearBS:"2082",studentName:"Historical synthetic A",adminEmail:"a-admin@backup.test"});
+  const b=await seedSchoolContext({schoolName:"Backup QA B",schoolCode:"BQAB",yearBS:"2082",studentName:"Foreign synthetic B",adminEmail:"b-admin@backup.test"});
+  await createTestUser(a.school.id,"ACCOUNTANT",{email:"accountant@backup.test"});
+  const token=(await loginAs("accountant@backup.test")).token;
+  const adminToken=(await loginAs("a-admin@backup.test")).token;
+  const future=await fixturePrisma.academicYear.create({data:{schoolId:a.school.id,yearBS:"2083"}});
+  const futureGrade=await fixturePrisma.grade.create({data:{academicYearId:future.id,name:"New grade",displayOrder:1}});
+  const futureSection=await fixturePrisma.section.create({data:{gradeId:futureGrade.id,name:"New section"}});
+  await fixturePrisma.student.update({where:{id:a.student.id},data:{rollNo:7}});
+  await fixturePrisma.student.update({where:{id:a.student.id},data:{sectionId:futureSection.id,rollNo:9,photo:"private-photo-not-exported"}});
+  await fixturePrisma.feeNotice.create({data:{schoolId:a.school.id,academicYearId:a.year.id,studentId:a.student.id,month:"Baisakh",sequence:1,reference:"SYNTHETIC-OWN-NOTICE",issuedBy:a.admin.id,snapshot:{hidden:"PRIVATE-SNAPSHOT"}}});
+  await fixturePrisma.feeNotice.create({data:{schoolId:b.school.id,academicYearId:b.year.id,studentId:b.student.id,month:"Baisakh",sequence:1,reference:"SYNTHETIC-FOREIGN-NOTICE",issuedBy:b.admin.id,snapshot:{}}});
+  const url="/accountant-reports/academic-year-backup?academicYearId=";
+  await request(app).get(url+a.year.id).expect(401);
+  await request(app).get(url+a.year.id).set("Authorization",authHeader(adminToken)).expect(403);
+  await request(app).get(url+b.year.id).set("Authorization",authHeader(token)).expect(404);
+  const res=await request(app).get(url+a.year.id).set("Authorization",authHeader(token)).expect(200);
+  expect(res.headers["cache-control"]).toBe("no-store");
+  expect(res.body.data.schoolId).toBe(a.school.id);
+  expect(res.body.data.academicYearId).toBe(a.year.id);
+  const sheets=res.body.data.sheets as {name:string;headers:string[];rows:(string|number|boolean|null)[][]}[];
+  const students=sheets.find(s=>s.name==="Students")!;
+  const row=students.rows.find(r=>r[0]===a.student.id)!;
+  expect(row[students.headers.indexOf("rollNo")]).toBe(7);
+  expect(row[students.headers.indexOf("sectionId")]).toBe(a.section.id);
+  expect(JSON.stringify(sheets.find(s=>s.name==="Fee notices"))).toContain("SYNTHETIC-OWN-NOTICE");
+  expect(JSON.stringify(sheets)).not.toContain("SYNTHETIC-FOREIGN-NOTICE");
+  expect(JSON.stringify(sheets)).not.toContain("PRIVATE-SNAPSHOT");
+  expect(JSON.stringify(sheets)).not.toContain("private-photo-not-exported");
+  expect(JSON.stringify(sheets)).not.toContain("Foreign synthetic B");
+  expect(sheets.every(s=>s.rows.every(r=>r.every(v=>v===null||["string","number","boolean"].includes(typeof v))))).toBe(true);
+  expect(JSON.stringify(sheets.map(s=>s.headers))).not.toMatch(/password|token|photo|evidence|proof/i);
+  const next=await request(app).get(url+future.id).set("Authorization",authHeader(token)).expect(200);
+  const nextStudents=next.body.data.sheets.find((s:{name:string})=>s.name==="Students");
+  expect(nextStudents.rows[0][nextStudents.headers.indexOf("rollNo")]).toBe(9);
+});

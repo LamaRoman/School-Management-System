@@ -1,1 +1,5 @@
-export { default } from "@/features/dashboards/SuperAdminDashboard";
+import { redirect } from "next/navigation";
+
+export default function SuperAdminPage() {
+  redirect("/super-admin/schools");
+}

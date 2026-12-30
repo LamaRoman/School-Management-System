@@ -7,7 +7,7 @@ import { clearAfterAdminPasswordReset } from "./auth.repository";
  * and five failures lock the email for 15 minutes — so without clearing that, the fresh
  * password is refused until the lock runs out. And any session the old password opened (a lost
  * phone, a shared computer) must not survive the reset, so their refresh tokens go too.
- * Access tokens are short-lived and expire on their own.
+ * The password update increments the session version to invalidate access tokens.
  *
  * `LoginAttempt` is keyed by the lower-cased address the sign-in form sends, but older accounts
  * may be stored with capitals, so match case-insensitively.

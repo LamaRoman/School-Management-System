@@ -48,7 +48,7 @@ export async function create(schoolId: string, input: CreateAdmission) {
       status: "PENDING",
     });
   } catch (error) {
-    if (upload) await deleteStudentPhoto(upload.url);
+    if (upload) await deleteStudentPhoto(upload.url, schoolId);
     throw error;
   }
 }
@@ -130,5 +130,5 @@ export async function remove(schoolId: string, id: string) {
   if (admission.status === "ENROLLED") throw new BusinessRuleError("Cannot delete an enrolled admission");
 
   const deleted = await admissions.remove(schoolId, id);
-  if (deleted.pendingPhoto) await deleteStudentPhoto(deleted.pendingPhoto.photo);
+  if (deleted.pendingPhoto) await deleteStudentPhoto(deleted.pendingPhoto.photo, schoolId);
 }

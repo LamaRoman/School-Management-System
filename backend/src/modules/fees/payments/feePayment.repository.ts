@@ -186,3 +186,10 @@ export function recordCorrectionAudit(tx: Prisma.TransactionClient, data: Prisma
     data: data,
   });
 }
+
+
+export const canonicalBankReference = (reference: string) => reference.normalize("NFKC").trim().toUpperCase().replace(/\s+/g, "");
+export async function findSchoolBankReference(tx: Prisma.TransactionClient, schoolId:string, reference:string) {
+  const rows=await tx.$queryRaw<{receiptNumber:string|null}[]>`SELECT fp.receipt_number AS "receiptNumber" FROM fee_payments fp JOIN academic_years ay ON ay.id=fp.academic_year_id WHERE ay.school_id=${schoolId} AND fp.deleted_at IS NULL AND fp.external_receipt IS NOT NULL AND regexp_replace(upper(normalize(fp.external_receipt,NFKC)),'[[:space:]]+','','g')=${canonicalBankReference(reference)} LIMIT 1`;
+  return rows[0];
+}

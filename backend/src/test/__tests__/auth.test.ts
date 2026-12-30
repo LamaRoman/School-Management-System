@@ -24,7 +24,6 @@ import {
 // before any route module is evaluated. Importing a route module first leaves its async
 // handlers unpatched, so a thrown AppError hangs the request instead of returning 401.
 import { REFRESH_GRACE_MS } from "../../modules/auth/auth.routes";
-import { signPdfLink } from "../../modules/pdf/pdfLink.service";
 import { cleanupExpiredAuthRecords } from "../../modules/auth/auth";
 
 beforeAll(async () => {
@@ -81,8 +80,6 @@ describe("POST /auth/login", () => {
     await request(app).get("/auth/me").set("Authorization", authHeader(token)).expect(401);
     await request(app).get("/auth/me").set("Cookie", `zs_access_token=${token}`).expect(401);
     await request(app).post("/auth/refresh").send({ refreshToken }).expect(401);
-    const oldPdfLink = signPdfLink(user.id, "/term/legacy-student/legacy-exam", "color");
-    await request(app).get(`/pdf/dl/${oldPdfLink}`).expect(401);
     expect(await fixturePrisma.refreshToken.count({ where: { userId: user.id } })).toBe(0);
   });
 

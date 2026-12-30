@@ -1,7 +1,7 @@
 import type { RequestHandler } from "express";
 import type { ZodTypeAny } from "zod";
 
-export function validateBody(schema: ZodTypeAny): RequestHandler {
+export function validateBody(schema: Pick<ZodTypeAny, "parse">): RequestHandler {
   return (req, _res, next) => {
     req.body = schema.parse(req.body);
     next();

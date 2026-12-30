@@ -1,6 +1,8 @@
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { View, Text, StyleSheet, ScrollView, TouchableOpacity, RefreshControl, Alert } from 'react-native';
 import { api, getErrorMessage } from '../../api/client';
+import { useSubscription } from '../../hooks/useSubscription';
 import { Button, Card, EmptyState, ErrorState, LoadingScreen } from '../../components/ui';
 import { Colors, Spacing, Radius, FontSize, FontWeight } from '../../theme';
 import {
@@ -17,6 +19,9 @@ interface Category { id: string; name: string }
 interface ResultData { categories: Category[]; students: ObsStudent[] }
 
 export default function ObservationsScreen() {
+  const { bottom: bottomInset } = useSafeAreaInsets();
+  const { canWrite } = useSubscription();
+  const canEdit = canWrite('OBSERVATIONS');
   const [sections, setSections] = useState<ClassSection[]>([]);
   const [examTypes, setExamTypes] = useState<ExamType[]>([]);
   const [sectionId, setSectionId] = useState('');
@@ -34,7 +39,8 @@ export default function ObservationsScreen() {
   const requestId = useRef(0);
 
   const section = sections.find(s => s.sectionId === sectionId);
-  const unsaved = unsavedCount(edits);
+  const effectiveEdits = canEdit ? edits : {};
+  const unsaved = unsavedCount(effectiveEdits);
 
   const init = async () => {
     setInitLoading(true);
@@ -89,7 +95,7 @@ export default function ObservationsScreen() {
   };
 
   const save = async () => {
-    if (!section || !examId || !data || unsaved === 0) return;
+    if (!canEdit || !section || !examId || !data || unsaved === 0) return;
     setSaving(true);
     try {
       const entries = toEntries(edits);
@@ -115,7 +121,7 @@ export default function ObservationsScreen() {
   return (
     <View style={styles.container}>
       <ScrollView
-        contentContainerStyle={styles.content}
+        contentContainerStyle={[styles.content, { paddingBottom: 100 + bottomInset }]}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => guarded(() => { setRefreshing(true); load(); })} />}
       >
         {sections.length > 1 && (
@@ -133,15 +139,15 @@ export default function ObservationsScreen() {
         {data && category && (
           <>
             <Pills
-              items={data.categories.map(c => ({ id: c.id, label: `${c.name} ${gradedCount(students, edits, c.id)}/${students.length}` }))}
+              items={data.categories.map(c => ({ id: c.id, label: `${c.name} ${gradedCount(students, effectiveEdits, c.id)}/${students.length}` }))}
               value={categoryId}
               onPick={setCategoryId}
             />
 
-            <TouchableOpacity onPress={() => setFillOpen(o => !o)} style={styles.fillToggle}>
+            {canEdit && <TouchableOpacity onPress={() => setFillOpen(o => !o)} style={styles.fillToggle}>
               <Text style={styles.fillToggleText}>{fillOpen ? 'Hide' : 'Fill all empty with…'}</Text>
-            </TouchableOpacity>
-            {fillOpen && (
+            </TouchableOpacity>}
+            {canEdit && fillOpen && (
               <View style={styles.chips}>
                 {GRADE_OPTIONS.map(g => (
                   <TouchableOpacity key={g} style={styles.fillChip} onPress={() => setEdits(e => fillBlank(students, e, category.id, g))}>
@@ -152,8 +158,8 @@ export default function ObservationsScreen() {
             )}
 
             {students.map(s => {
-              const current = gradeOf(s, edits, category.id);
-              const changed = edits[s.id]?.[category.id] !== undefined;
+              const current = gradeOf(s, effectiveEdits, category.id);
+              const changed = effectiveEdits[s.id]?.[category.id] !== undefined;
               return (
                 <Card key={s.id} style={styles.card}>
                   <Text style={styles.name}>{s.rollNo != null ? `${s.rollNo}. ` : ''}{s.name}{changed ? '  •' : ''}</Text>
@@ -163,6 +169,7 @@ export default function ObservationsScreen() {
                         key={g}
                         style={[styles.chip, current === g && styles.chipActive]}
                         onPress={() => setEdits(e => setGrade(e, s, category.id, g))}
+                        disabled={!canEdit}
                         accessibilityLabel={`${s.name} ${category.name} ${g}`}
                       >
                         <Text style={[styles.chipText, current === g && styles.chipTextActive]}>{g}</Text>
@@ -176,8 +183,8 @@ export default function ObservationsScreen() {
         )}
       </ScrollView>
 
-      {unsaved > 0 && (
-        <View style={styles.saveBar}>
+      {canEdit && unsaved > 0 && (
+        <View style={[styles.saveBar, { bottom: bottomInset }]}>
           <Text style={styles.saveInfo}>{unsaved} unsaved</Text>
           <Button title="Save" onPress={save} loading={saving} style={styles.saveBtn} />
         </View>
@@ -203,10 +210,10 @@ const styles = StyleSheet.create({
   content: { padding: Spacing.lg, paddingBottom: 100 },
   pills: { marginBottom: Spacing.md },
   pillRow: { gap: Spacing.sm, flexDirection: 'row' },
-  pill: { paddingHorizontal: Spacing.lg, paddingVertical: Spacing.xs, borderRadius: Radius.full, backgroundColor: Colors.white, borderWidth: 1, borderColor: Colors.border },
-  pillActive: { backgroundColor: Colors.primary, borderColor: Colors.primary },
+  pill: { minHeight: 44, justifyContent: 'center', paddingHorizontal: Spacing.lg, paddingVertical: Spacing.xs, borderRadius: Radius.full, backgroundColor: Colors.white, borderWidth: 1, borderColor: Colors.border },
+  pillActive: { backgroundColor: Colors.primaryTint, borderColor: Colors.primary },
   pillText: { fontSize: FontSize.sm, color: Colors.textMuted },
-  pillTextActive: { color: Colors.white, fontWeight: FontWeight.medium },
+  pillTextActive: { color: Colors.primaryDark, fontWeight: FontWeight.medium },
   muted: { color: Colors.textMuted, textAlign: 'center', padding: Spacing.lg, fontSize: FontSize.sm },
   fillToggle: { alignSelf: 'flex-start', paddingVertical: Spacing.xs, marginBottom: Spacing.sm },
   fillToggleText: { color: Colors.primary, fontSize: FontSize.sm, fontWeight: FontWeight.medium },
@@ -214,9 +221,9 @@ const styles = StyleSheet.create({
   name: { fontSize: FontSize.md, fontWeight: FontWeight.semibold, color: Colors.text, marginBottom: Spacing.sm },
   chips: { flexDirection: 'row', flexWrap: 'wrap', gap: Spacing.sm, marginBottom: Spacing.sm },
   chip: { minWidth: 48, height: 44, borderRadius: Radius.md, borderWidth: 1, borderColor: Colors.border, backgroundColor: Colors.white, alignItems: 'center', justifyContent: 'center', paddingHorizontal: Spacing.sm },
-  chipActive: { backgroundColor: Colors.primary, borderColor: Colors.primary },
+  chipActive: { backgroundColor: Colors.primaryTint, borderColor: Colors.primary },
   chipText: { fontSize: FontSize.md, color: Colors.text, fontWeight: FontWeight.medium },
-  chipTextActive: { color: Colors.white, fontWeight: FontWeight.bold },
+  chipTextActive: { color: Colors.primaryDark, fontWeight: FontWeight.bold },
   fillChip: { minWidth: 48, height: 40, borderRadius: Radius.md, borderWidth: 1, borderColor: Colors.primary, alignItems: 'center', justifyContent: 'center', paddingHorizontal: Spacing.sm },
   fillChipText: { color: Colors.primary, fontWeight: FontWeight.semibold },
   saveBar: { position: 'absolute', left: 0, right: 0, bottom: 0, flexDirection: 'row', alignItems: 'center', gap: Spacing.md, padding: Spacing.md, backgroundColor: Colors.white, borderTopWidth: 1, borderTopColor: Colors.border },

@@ -6,7 +6,7 @@ import {
 import { useAuth } from '../../hooks/useAuth';
 import { Input, Button } from '../../components/ui';
 import { Colors, Spacing, Radius, FontSize, FontWeight } from '../../theme';
-import { getErrorMessage } from '../../api/client';
+import { api, getErrorMessage } from '../../api/client';
 import { Ionicons } from '@expo/vector-icons';
 
 export default function LoginScreen() {
@@ -15,6 +15,8 @@ export default function LoginScreen() {
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
+  const [forgotPassword, setForgotPassword] = useState(false);
+  const [resetNotice, setResetNotice] = useState('');
 
   const handleLogin = async () => {
     if (!email.trim() || !password.trim()) {
@@ -26,6 +28,23 @@ export default function LoginScreen() {
       await login(email.trim().toLowerCase(), password);
     } catch (err) {
       Alert.alert('Login failed', getErrorMessage(err));
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const requestReset = async () => {
+    if (!email.trim()) {
+      Alert.alert('Email required', 'Enter your staff email address.');
+      return;
+    }
+    setLoading(true);
+    setResetNotice('');
+    try {
+      const response = await api.post<{ message: string }>('/auth/staff/forgot-password', { email: email.trim() });
+      setResetNotice(`${response.message} The link expires after 10 minutes.`);
+    } catch (error) {
+      setResetNotice(getErrorMessage(error));
     } finally {
       setLoading(false);
     }
@@ -57,7 +76,7 @@ export default function LoginScreen() {
             autoCorrect={false}
           />
 
-          <View style={styles.passwordWrapper}>
+          {!forgotPassword && <View style={styles.passwordWrapper}>
             <Input
               label="Password"
               value={password}
@@ -77,16 +96,33 @@ export default function LoginScreen() {
               style={styles.eyeBtn}
               onPress={() => setShowPassword(!showPassword)}
             >
-              <Ionicons name={showPassword ? 'eye-off' : 'eye'} size={20} color="#aaa" />
+              <Ionicons name={showPassword ? 'eye-off' : 'eye'} size={20} color={Colors.textMuted} />
             </TouchableOpacity>
-          </View>
+          </View>}
 
+          {forgotPassword && (
+            <Text accessibilityLiveRegion="polite" style={styles.resetNotice}>
+              {resetNotice || 'Teachers and accountants can request a reset link. School admins should contact Zentara Labs.'}
+            </Text>
+          )}
           <Button
-            title="Sign In"
-            onPress={handleLogin}
+            title={forgotPassword ? 'Send reset link' : 'Sign In'}
+            onPress={forgotPassword ? requestReset : handleLogin}
             loading={loading}
             style={styles.loginBtn}
           />
+          <TouchableOpacity
+            accessibilityRole="button"
+            accessibilityState={{ disabled: loading }}
+            disabled={loading}
+            style={[styles.authLink, loading && styles.authLinkDisabled]}
+            onPress={() => {
+              setForgotPassword(!forgotPassword);
+              setResetNotice('');
+            }}
+          >
+            <Text style={styles.authLinkText}>{forgotPassword ? 'Back to sign in' : 'Forgot password?'}</Text>
+          </TouchableOpacity>
         </View>
 
         <Text style={styles.footer}>A product of Zentara Labs Pvt Ltd</Text>
@@ -96,24 +132,28 @@ export default function LoginScreen() {
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: Colors.surfaceAlt },
+  container: { flex: 1, backgroundColor: Colors.surface },
   scroll: { flexGrow: 1, justifyContent: 'center', padding: Spacing.xl },
 
   logoArea: { alignItems: 'center', marginBottom: Spacing.xxxl },
-  appName: { fontSize: FontSize.xxl, fontWeight: FontWeight.bold, color: Colors.primary },
+  appName: { fontSize: FontSize.xxl, fontWeight: FontWeight.bold, color: Colors.brandNavy },
   appNameAccent: { color: Colors.accent },
-  appSub: { fontSize: FontSize.sm, color: Colors.textMuted, marginTop: 4 },
+  appSub: { fontSize: FontSize.sm, color: Colors.textMuted, marginTop: 4, textAlign: 'center' },
 
   formCard: {
     backgroundColor: Colors.white, borderRadius: Radius.xl,
-    padding: Spacing.xl, shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.08,
-    shadowRadius: 8, elevation: 4,
+    padding: Spacing.xl, borderWidth: 1, borderColor: Colors.border, shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.03,
+    shadowRadius: 4, elevation: 1,
   },
 
   passwordWrapper: { position: 'relative', marginBottom: Spacing.md },
   eyeBtn: { position: 'absolute', right: Spacing.md, bottom: Spacing.md },
 
   loginBtn: { marginTop: Spacing.sm },
+  authLink: { minHeight: 48, justifyContent: 'center', alignItems: 'center', backgroundColor: 'transparent' },
+  authLinkText: { color: Colors.primaryDark, fontSize: FontSize.md, fontWeight: FontWeight.semibold },
+  authLinkDisabled: { opacity: 0.5 },
+  resetNotice: { color: Colors.textMuted, fontSize: FontSize.sm, marginVertical: Spacing.sm },
   footer: { textAlign: 'center', color: Colors.textLight, fontSize: FontSize.xs, marginTop: Spacing.xxl },
 });

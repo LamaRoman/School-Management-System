@@ -28,11 +28,11 @@ export async function listStructure(req: Request, res: Response) {
 }
 
 export async function saveStructure(req: Request, res: Response) {
-  sendSuccess(res, await feeConfig.saveStructure(getSchoolId(req), validation.parseStructure(req.body)), 201);
+  sendSuccess(res, await feeConfig.saveStructure(getSchoolId(req), req.body), 201);
 }
 
 export async function replaceStructure(req: Request, res: Response) {
-  sendSuccess(res, await feeConfig.replaceStructure(getSchoolId(req), validation.parseReplacementStructure(req.body)), 201);
+  sendSuccess(res, await feeConfig.replaceStructure(getSchoolId(req), req.body), 201);
 }
 
 export async function removeStructure(req: Request, res: Response) {
@@ -72,7 +72,7 @@ export async function issueNotices(req: Request, res: Response) {
 }
 
 export async function changeNotice(req: Request, res: Response) {
-  sendSuccess(res, await feeNoticeRegister.changeNotice(getSchoolId(req), req.user!, { id: req.params.id }, validation.changeNoticeSchema.parse(req.body)));
+  sendSuccess(res, await feeNoticeRegister.changeNotice(getSchoolId(req), req.user!, { id: req.params.id }, req.body));
 }
 
 export async function noticeHistory(req: Request, res: Response) {
@@ -88,7 +88,7 @@ export async function listNotices(req: Request, res: Response) {
 }
 
 export async function correctFeeStart(req: Request, res: Response) {
-  const data = await feePayment.correctFeeStart(getSchoolId(req), req.user!, { studentId: req.params.studentId }, validation.correctFeeStartSchema.parse(req.body));
+  const data = await feePayment.correctFeeStart(getSchoolId(req), req.user!, { studentId: req.params.studentId }, req.body);
   res.json({ success: true, data });
 }
 
@@ -126,6 +126,7 @@ export async function months(_req: Request, res: Response) {
 }
 
 export async function invoice(req: Request, res: Response) {
+  res.set("Cache-Control", "private, no-store");
   sendSuccess(res, await feeLedger.invoice(getSchoolId(req), { studentId: req.params.studentId }, validation.invoiceQuery(req.query)));
 }
 

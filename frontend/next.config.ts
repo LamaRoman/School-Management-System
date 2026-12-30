@@ -4,7 +4,6 @@ const nextConfig: NextConfig = {
   async redirects() {
     return [
       { source: "/student/:path*", destination: "/", permanent: false },
-      { source: "/parent/:path*", destination: "/", permanent: false },
       { source: "/admin/parents/:path*", destination: "/admin/students", permanent: false },
       { source: "/admin/results", destination: "/admin/report-reprint", permanent: false },
     ];

@@ -4,11 +4,15 @@ import { sendSuccess } from "../../../shared/http/response";
 import { getSchoolId } from "../../auth/auth";
 import * as promotions from "./promotion.service";
 import {
-  promotionQuerySchema, type CopyStructure, type PromoteStudents, type TransferStudent,
+  promotionQuerySchema, transferRollsSchema, type CopyStructure, type PromoteStudents, type TransferStudent,
 } from "./promotion.validation";
 
 export async function transfer(req: Request<{}, unknown, TransferStudent>, res: Response) {
   sendSuccess(res, await promotions.transfer(getSchoolId(req), req.body));
+}
+
+export async function transferRolls(req: Request, res: Response) {
+  sendSuccess(res, await promotions.transferRolls(getSchoolId(req), transferRollsSchema.parse(req.query)));
 }
 
 export async function copyStructure(req: Request<{}, unknown, CopyStructure>, res: Response) {

@@ -142,7 +142,7 @@ export async function reopen(schoolId: string, actor: AuthPayload, body: z.infer
 }
 
 export async function saveAttendance(schoolId: string, actor: AuthPayload, body: z.infer<typeof validation.saveAttendanceSchema>) {
-  const { sectionId, examTypeId, startDate: requestedStart, endDate: requestedEnd } = body;
+  const { sectionId, examTypeId, startDate: requestedStart, endDate: requestedEnd, expectedSavedAt } = body;
   const { exam, year } = await examForSection(sectionId, examTypeId, schoolId);
   await assertMayMarkReady(actor.userId, actor.role, sectionId, "save its report-card attendance");
 
@@ -155,15 +155,19 @@ export async function saveAttendance(schoolId: string, actor: AuthPayload, body:
     const saved = await repository.findAttendancePeriod(tx, examTypeId, sectionId);
     const savedStart = saved?.attendanceStartDate;
     const savedEnd = saved?.attendanceEndDate;
-    const startDate = savedStart ?? requestedStart;
-    const endDate = savedEnd ?? requestedEnd;
-    if (savedStart && savedEnd && ((requestedStart && requestedStart !== savedStart) || (requestedEnd && requestedEnd !== savedEnd))) {
-      throw new ConflictError("This terminal already has a saved attendance period. Refresh and update using its saved dates.");
+    if (expectedSavedAt && (!savedStart || !savedEnd || saved?.attendanceSavedAt?.getTime() !== Date.parse(expectedSavedAt))) {
+      throw new ConflictError("Saved attendance has changed. Refresh Results before editing the dates.");
+    }
+    const startDate = expectedSavedAt ? requestedStart : savedStart ?? requestedStart;
+    const endDate = expectedSavedAt ? requestedEnd : savedEnd ?? requestedEnd;
+    if (!expectedSavedAt && savedStart && savedEnd && ((requestedStart && requestedStart !== savedStart) || (requestedEnd && requestedEnd !== savedEnd))) {
+      throw new ConflictError("This terminal already has a saved attendance period. Refresh Results to use the saved dates.");
     }
     if (!startDate || !endDate || startDate > endDate || addDaysBS(startDate, 0) !== startDate || addDaysBS(endDate, 0) !== endDate) {
       throw new BusinessRuleError("Enter a valid BS date range for this terminal");
     }
-    if ((!savedStart || !savedEnd) && ((yearStart && startDate < yearStart) || (yearEnd && endDate > yearEnd))) {
+    const datesChanged = startDate !== savedStart || endDate !== savedEnd;
+    if (datesChanged && ((yearStart && startDate < yearStart) || (yearEnd && endDate > yearEnd))) {
       throw new BusinessRuleError("Attendance dates must be within the academic year");
     }
     const overlap = await repository.findOverlappingAttendance(tx, examTypeId, sectionId, startDate, endDate, year.id);

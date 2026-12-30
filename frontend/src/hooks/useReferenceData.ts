@@ -40,11 +40,11 @@ export interface AcademicYear {
 const REFERENCE = { dedupingInterval: 5 * 60_000 };
 
 export function useActiveYear() {
-  const { data, isLoading, mutate } = useSWR<AcademicYear | null>(
+  const { data, isLoading, mutate, error } = useSWR<AcademicYear | null>(
     "/academic-years/active",
     REFERENCE
   );
-  return { activeYear: data ?? null, loading: isLoading, mutate };
+  return { activeYear: data ?? null, loading: isLoading, mutate, error };
 }
 
 /**
@@ -79,15 +79,15 @@ interface SubjectAssignment extends ClassTeacherSection {
   expiresAt: string | null;
 }
 
-export function useMyAssignments() {
-  const { data, isLoading } = useSWR<{
+export function useMyAssignments(enabled = true) {
+  const { data, isLoading, error, mutate } = useSWR<{
     classTeacherSections?: ClassTeacherSection[];
     subjectAssignments?: SubjectAssignment[];
-  }>("/teacher-assignments/my", REFERENCE);
+  }>(enabled ? "/teacher-assignments/my" : null, REFERENCE);
   return {
     classTeacherSections: data?.classTeacherSections ?? [],
     subjectAssignments: data?.subjectAssignments ?? [],
-    loading: isLoading,
+    loading: isLoading, error, mutate,
   };
 }
 
@@ -106,14 +106,16 @@ export function useExamTypes() {
 }
 
 export function useGrades() {
-  const { activeYear, loading: yearLoading } = useActiveYear();
-  const { data, isLoading, mutate } = useSWR<Grade[]>(
+  const { activeYear, loading: yearLoading, error: yearError, mutate: reloadYear } = useActiveYear();
+  const { data, isLoading, mutate, error } = useSWR<Grade[]>(
     activeYear ? `/grades?academicYearId=${activeYear.id}` : null,
     REFERENCE
   );
   return {
     activeYear,
     grades: data ?? [],
+    error: yearError || error,
+    retry: () => { if (yearError) void reloadYear(); if (error) void mutate(); },
     loading: yearLoading || (!!activeYear && isLoading),
     mutate,
   };

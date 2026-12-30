@@ -65,6 +65,9 @@ export async function cleanDatabase(): Promise<void> {
     fixturePrisma.receiptCounter.deleteMany(),
     fixturePrisma.feeCategory.deleteMany(),
 
+    fixturePrisma.parentPaymentProof.deleteMany(),
+    fixturePrisma.parentReportOverride.deleteMany(),
+    fixturePrisma.parentPortalConfig.deleteMany(),
     // Parent-student links
     fixturePrisma.parentStudent.deleteMany(),
 
@@ -131,6 +134,7 @@ export async function createTestUser(
     email: string;
     password: string;
     isActive: boolean;
+    emailVerifiedAt: Date | null;
     studentId: string;
     teacherId: string;
   }> = {},
@@ -146,6 +150,9 @@ export async function createTestUser(
       role,
       schoolId,
       isActive: overrides.isActive ?? true,
+      emailVerifiedAt: overrides.emailVerifiedAt === undefined && (role === "TEACHER" || role === "ACCOUNTANT")
+        ? new Date()
+        : overrides.emailVerifiedAt,
       studentId: overrides.studentId ?? undefined,
       teacherId: overrides.teacherId ?? undefined,
     },

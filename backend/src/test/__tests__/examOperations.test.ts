@@ -1,5 +1,5 @@
 import request from "supertest";
-import { app, authHeader, cleanDatabase, disconnectDatabase, loginAs, fixturePrisma, seedSchoolContext } from "../helpers";
+import { app, authHeader, cleanDatabase, createTestAcademicYear, createTestGrade, createTestSection, disconnectDatabase, loginAs, fixturePrisma, seedSchoolContext } from "../helpers";
 
 beforeAll(cleanDatabase);
 afterAll(async () => {
@@ -49,6 +49,33 @@ it("keeps the old exam routine when a replacement fails and preserves seating re
   expect(allocations).toMatchObject([{
     room: { id: room.id, capacity: 2 }, students: [{ id: school.student.id, seatNumber: 1 }], filled: 1,
   }]);
+});
+
+it("preserves an exam seat's original grade, section and roll after transfer and promotion", async () => {
+  const { school, admin, year, grade, section, student } = await seedSchoolContext({ schoolCode: "SEATQA" });
+  const auth = authHeader((await loginAs(admin.email)).token);
+  const exam = await fixturePrisma.examType.create({ data: { academicYearId: year.id, name: "First Terminal" } });
+  const room = (await request(app).post("/seating/rooms").set("Authorization", auth)
+    .send({ name: "Historic Room", capacity: 4 }).expect(201)).body.data;
+  await request(app).post("/seating/generate").set("Authorization", auth)
+    .send({ examTypeId: exam.id, academicYearId: year.id, gradeIds: [grade.id], method: "sequential" }).expect(200);
+  const original = { id: student.id, className: grade.name, section: section.name, rollNo: student.rollNo, seatNumber: 1 };
+  const allocated = async () => (await request(app).get("/seating/allocations").set("Authorization", auth)
+    .query({ examTypeId: exam.id, academicYearId: year.id }).expect(200)).body.data;
+
+  const moved = await createTestSection(grade.id, { name: "Moved" });
+  await request(app).post("/promotion/transfer").set("Authorization", auth)
+    .send({ studentId: student.id, newSectionId: moved.id, rollNo: 12 }).expect(200);
+  expect(await allocated()).toMatchObject([{ students: [original] }]);
+  const nextYear = await createTestAcademicYear(school.id, { yearBS: "2084" });
+  const nextGrade = await createTestGrade(nextYear.id, { name: "Next Grade", displayOrder: grade.displayOrder + 1 });
+  const nextSection = await createTestSection(nextGrade.id);
+  await request(app).post("/promotion/promote").set("Authorization", auth).send({
+    sourceYearId: year.id, targetYearId: nextYear.id, sourceGradeId: grade.id,
+    promotions: [{ studentId: student.id, action: "PROMOTE", targetSectionId: nextSection.id }],
+  }).expect(200);
+  await request(app).delete(`/seating/rooms/${room.id}`).set("Authorization", auth).expect(200);
+  expect(await allocated()).toMatchObject([{ room: { id: room.id }, students: [original] }]);
 });
 
 it("scopes exam routines and grading policies with and without optional filters", async () => {

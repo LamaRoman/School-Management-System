@@ -16,11 +16,11 @@ export function createDefaults(schoolId: string) {
   return prisma.reportCardSettings.create({
     data: {
       schoolId: schoolId,
+      design: "MODERN_ACADEMIC",
       showTheoryPrac: true,
       showGrade: true,
       showGpa: true,
       showAttendance: true,
-      showRemarks: true,
       showPromotion: true,
       showNepaliName: false,
       logoPosition: "center",
@@ -35,6 +35,7 @@ export function upsertSettings(schoolId: string, data: z.infer<typeof validation
     update: data,
     create: {
       schoolId: schoolId,
+      design: "MODERN_ACADEMIC",
       ...data,
     },
   });

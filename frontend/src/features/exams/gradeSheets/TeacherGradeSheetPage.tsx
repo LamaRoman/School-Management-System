@@ -29,7 +29,7 @@ export default function TeacherGradeSheetPage() {
     return (
       <div className="max-w-6xl mx-auto p-4 sm:p-6">
         <div className="mb-6">
-          <h1 className="text-2xl font-display font-bold text-primary">Grade Sheet</h1>
+          <h1 className="text-3xl font-sans font-bold tracking-tight text-slate-900">Grade Sheet</h1>
         </div>
         <div className="card p-8 text-center text-gray-400">
           You are not assigned as a class teacher.
@@ -40,10 +40,10 @@ export default function TeacherGradeSheetPage() {
 
   return (
     <div className="max-w-6xl mx-auto p-4 sm:p-6">
-      <div className="flex items-center justify-between mb-6 no-print">
+      <div className="flex flex-wrap items-center justify-between gap-3 mb-6 no-print">
         <div>
-          <h1 className="text-2xl font-display font-bold text-primary">Grade Sheet</h1>
-          <p className="text-sm text-gray-500">
+          <h1 className="text-3xl font-sans font-bold tracking-tight text-slate-900">Grade Sheet</h1>
+          <p className="mt-1 text-sm text-slate-600">
             {selectedSection ? formatGradeSection(selectedSection.gradeName, selectedSection.sectionName) : ""}
           </p>
         </div>

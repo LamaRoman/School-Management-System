@@ -83,3 +83,19 @@ export function appendPage<T extends { id: string }>(existing: T[], next: T[]): 
   const seen = new Set(existing.map(x => x.id));
   return [...existing, ...next.filter(x => !seen.has(x.id))];
 }
+
+export interface DashboardCashCollections {
+  today: string;
+  current: { amount: number; receipts: number };
+  methodsByMonth: Record<string, Record<string, number>>;
+}
+/** Same receipt-date, school-wide amount and whole-paisa aggregation as web dashboard. */
+export function currentMonthCash(data: DashboardCashCollections | null): number | null {
+  if (!data || !/^\d{4}\/\d{2}\/\d{2}$/.test(data.today) || !data.methodsByMonth) return null;
+  const values = Object.values(data.methodsByMonth[data.today.slice(0, 7)] ?? {});
+  if (!values.every(Number.isFinite)) return null;
+  return values.reduce((paisa, amount) => paisa + Math.round(amount * 100), 0) / 100;
+}
+export function remainingAppliedFees(expected: number, applied: number): number {
+  return Math.max(0, Math.round(expected * 100) - Math.round(applied * 100)) / 100;
+}

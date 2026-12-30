@@ -12,8 +12,6 @@ const MAX_YEAR = 10;
  *   - empty string (logo cleared)
  *   - data:image/... base64 URI (dev fallback from upload.service)
  *   - https URL on our own S3 bucket
- * Rejects arbitrary URLs that would trigger SSRF when Puppeteer fetches them
- * for PDF rendering (see pdf.service.ts isSafeLogoUrl).
  */
 function logoIsAllowed(value: string): boolean {
   if (!value) return true;
@@ -34,7 +32,7 @@ export const schoolSchema = z.object({
   code: z.string().min(2).max(6).toUpperCase().optional(),
   address: z.string().max(MAX_ADDRESS).optional(),
   phone: z.string().max(MAX_PHONE).optional(),
-  email: z.string().email().max(320).optional(),
+  email: z.string().email().max(320).or(z.literal("")).optional(),
   logo: z.string().max(2_000_000).refine(logoIsAllowed, {
     message: "Logo must be uploaded via POST /school/logo (S3 or data URI).",
   }).optional(),

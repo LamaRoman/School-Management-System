@@ -23,8 +23,14 @@ export default function GradeSheet({ sectionId, academicYearId, examTypes }: Gra
     if (!data) return;
     setExporting(true);
     try {
-      const { exportGradeSheetToExcel } = await import("./gradeSheetExcel");
-      await exportGradeSheetToExcel(data);
+      const [{ exportGradeSheetToExcel }, school, years] = await Promise.all([
+        import("./gradeSheetExcel"),
+        api.get<{name:string}>("/school"),
+        api.get<{id:string;yearBS:string}[]>("/academic-years"),
+      ]);
+      const year=years.find(y=>y.id===academicYearId);
+      if(!school?.name||!year?.yearBS) throw new Error("School or academic year information unavailable");
+      await exportGradeSheetToExcel(data,{schoolName:school.name,academicYearBS:year.yearBS});
     } catch (err) {
       console.error(err);
       toast.error("Could not build the Excel file");
@@ -66,21 +72,23 @@ export default function GradeSheet({ sectionId, academicYearId, examTypes }: Gra
           <button
             key={et.id}
             onClick={() => loadSheet(et.id)}
-            className={`px-4 py-2 rounded-lg text-sm font-medium transition-all ${
+            aria-pressed={selectedExam === et.id}
+            style={selectedExam===et.id?{backgroundColor:"#0f766e",color:"#fff",borderColor:"#0f766e"}:undefined}
+            className={`px-4 py-2.5 rounded-lg text-sm font-semibold transition-all ${
               selectedExam === et.id
-                ? "bg-primary text-white"
-                : "bg-white border border-gray-200 text-gray-600 hover:border-primary"
+                ? "bg-teal-700 text-white"
+                : "bg-white border border-slate-200 text-slate-700 hover:bg-[#e4f2ee] hover:border-teal-200"
             }`}
           >
             {et.name}
           </button>
         ))}
         {data && (
-          <div className="flex gap-2 ml-auto">
-            <button onClick={downloadExcel} disabled={exporting} className="btn-outline text-xs">
+          <div className="flex flex-wrap gap-2 sm:ml-auto">
+            <button onClick={downloadExcel} disabled={exporting} className="inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-sm font-semibold text-slate-700 hover:bg-[#e4f2ee] disabled:opacity-50">
               <FileSpreadsheet size={14} /> {exporting ? "Building..." : "Excel"}
             </button>
-            <button onClick={() => printGradeSheet(data)} className="btn-primary text-xs">
+            <button onClick={() => printGradeSheet(data)} className="inline-flex items-center gap-2 rounded-lg bg-teal-700 px-3 py-2.5 text-sm font-semibold text-white hover:bg-teal-800">
               <Printer size={14} /> Print
             </button>
           </div>
@@ -88,62 +96,62 @@ export default function GradeSheet({ sectionId, academicYearId, examTypes }: Gra
       </div>
 
       {loading && (
-        <div className="card p-8 text-center text-gray-400">Loading grade sheet...</div>
+        <div className="card p-8 text-center text-slate-500">Loading grade sheet...</div>
       )}
 
       {!loading && selectedExam && !data && (
-        <div className="card p-8 text-center text-gray-400">No data available for this exam.</div>
+        <div className="card p-8 text-center text-slate-500">No data available for this exam.</div>
       )}
 
       {data && (
         <>
           {/* Title */}
           <div className="text-center mb-4">
-            <h2 className="text-lg font-display font-bold text-primary">
+            <h2 className="text-xl font-sans font-bold text-slate-900">
               {data.gradeName} — Section {data.sectionName}
             </h2>
-            <p className="text-sm text-gray-500">{data.examType} · {data.totalStudents} students</p>
+            <p className="text-sm text-slate-600">{data.examType} · {data.totalStudents} students</p>
           </div>
 
           {/* Table */}
-          <div className="card overflow-x-auto">
-            <table className="w-full text-xs" style={{ borderCollapse: "collapse", minWidth: "800px" }}>
+          <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
+            <table className="w-full text-sm tabular-nums" style={{ borderCollapse: "collapse", minWidth: Math.max(500, 230 + data.subjects.length * 84 + (hasTotal(data) ? 90 : 0)) }}>
               <thead>
-                <tr className="bg-primary text-white">
-                  <th className="p-2 border border-primary text-center w-10">Roll</th>
-                  <th className="p-2 border border-primary text-left min-w-[120px] sticky left-0 z-10 bg-primary">Student Name</th>
+                <tr className="bg-[#edf6f3] text-slate-800">
+                  <th className="px-3 py-2.5 border border-slate-200 text-center w-10">Roll</th>
+                  <th className="px-3 py-2.5 border border-slate-200 text-left min-w-[120px] sticky left-0 z-10 bg-[#edf6f3] text-slate-800">Student Name</th>
                   {data.subjects.map((s) => (
-                    <th key={s.id} className="p-2 border border-primary text-center min-w-[60px]">
+                    <th key={s.id} className="px-3 py-2.5 border border-slate-200 text-center min-w-[60px]">
                       <div>{s.name}</div>
-                      <div className="text-[10px] font-normal opacity-70">({s.fullMarks})</div>
+                      <div className="text-xs font-normal text-slate-600">({s.fullMarks})</div>
                     </th>
                   ))}
                   {hasTotal(data) && (
-                    <th className="p-2 border border-primary text-center bg-accent min-w-[50px]">
+                    <th className="px-3 py-2.5 border border-slate-200 text-center bg-[#deefea] text-teal-900 min-w-[64px]">
                       <div>Total</div>
-                      <div className="text-[10px] font-normal opacity-70">({sheetFullMarks(data)})</div>
+                      <div className="text-xs font-normal text-slate-600">({sheetFullMarks(data)})</div>
                     </th>
                   )}
-                  <th className="p-2 border border-primary text-center bg-accent min-w-[50px]">GPA</th>
+                  <th className="px-3 py-2.5 border border-slate-200 text-center bg-[#deefea] text-teal-900 min-w-[64px]">GPA</th>
                 </tr>
               </thead>
               <tbody>
-                {data.rows.map((row, i) => (
-                  <tr key={row.studentId} className={i % 2 === 0 ? "bg-white" : "bg-gray-50"}>
-                    <td className="p-2 border border-gray-200 text-center text-gray-400">{row.rollNo || "—"}</td>
-                    <td className={`p-2 border border-gray-200 font-medium sticky left-0 z-10 ${i % 2 === 0 ? "bg-white" : "bg-gray-50"}`}>{row.studentName}</td>
+                {data.rows.map((row) => (
+                  <tr key={row.studentId} className="group bg-white hover:bg-[#edf6f3]">
+                    <td className="px-3 py-2.5 border border-slate-200 text-center text-slate-500">{row.rollNo || "—"}</td>
+                    <td className="px-3 py-2.5 border border-slate-200 font-medium sticky left-0 z-10 bg-white group-hover:bg-[#edf6f3] text-slate-800">{row.studentName}</td>
                     {row.subjects.map((s, j) => {
                       const value = isFinal ? s.weightedPercentage : s.obtained;
                       return (
-                        <td key={j} className="p-2 border border-gray-200 text-center">
+                        <td key={j} className="px-3 py-2.5 border border-slate-200 text-center">
                           {s.isAbsent ? "Ab" : s.notEntered ? "—" : (value ?? "—")}
                         </td>
                       );
                     })}
                     {hasTotal(data) && (
-                      <td className="p-2 border border-gray-200 text-center font-semibold">{totalCell(row, data)}</td>
+                      <td className="px-3 py-2.5 border border-slate-200 text-center font-semibold">{totalCell(row, data)}</td>
                     )}
-                    <td className="p-2 border border-gray-200 text-center font-bold text-primary">{row.incomplete ? "—" : row.gpa ?? "—"}</td>
+                    <td className="px-3 py-2.5 border border-slate-200 text-center font-bold text-teal-800">{row.incomplete ? "—" : row.gpa ?? "—"}</td>
                   </tr>
                 ))}
               </tbody>
@@ -151,7 +159,7 @@ export default function GradeSheet({ sectionId, academicYearId, examTypes }: Gra
           </div>
 
           {/* Legend */}
-          <div className="mt-3 text-xs text-gray-400 no-print">
+          <div className="mt-3 text-xs text-slate-600 no-print">
             Ab = absent · GPA is credit-weighted, as on the report card; &quot;—&quot; while a paper is absent or not entered
             {isFinal && " · Values show weighted percentage per subject"}
           </div>

@@ -200,6 +200,18 @@ describe("POST /promotion/promote — happy path", () => {
     const graduated = await fixturePrisma.student.findUniqueOrThrow({ where: { id: graduateMe.id } });
     expect(graduated.status).toBe("GRADUATED");
     expect(graduated.isActive).toBe(false);
+    expect(await fixturePrisma.consolidatedResult.findUnique({where:{studentId_academicYearId:{studentId:promoteMe.id,academicYearId:sourceYearId}}})).toMatchObject({gradeId:srcGradeId,promoted:true,promotedTo:"Grade II",totalGpa:null,totalPercentage:null});
+    expect(await fixturePrisma.consolidatedResult.count({where:{studentId:{in:[retainMe.id,graduateMe.id]}}})).toBe(0);
+  });
+  it("rejects repeated concurrent promotion and preserves preexisting academic data", async () => {
+    const student=await createTestStudent(srcSectionId,{name:"Concurrent Promotion"});
+    await fixturePrisma.consolidatedResult.create({data:{studentId:student.id,academicYearId:sourceYearId,gradeId:srcGradeId,totalGpa:3.2,totalPercentage:81,remarks:"Legacy note"}});
+    const payload={sourceYearId,targetYearId,sourceGradeId:srcGradeId,promotions:[{studentId:student.id,action:"PROMOTE"}]};
+    const results=await Promise.all([promote(payload),promote(payload)]);
+    expect(results.filter(r=>r.status===200)).toHaveLength(1);
+    expect(results.filter(r=>[400,409].includes(r.status))).toHaveLength(1);
+    await promote(payload).expect(400);
+    expect(await fixturePrisma.consolidatedResult.findUnique({where:{studentId_academicYearId:{studentId:student.id,academicYearId:sourceYearId}}})).toMatchObject({promoted:true,promotedTo:"Grade II",totalGpa:3.2,totalPercentage:81,remarks:"Legacy note"});
   });
 });
 
@@ -269,4 +281,26 @@ it("preserves student listing and transfer response contracts", async () => {
     student: { id: student.id, rollNo: 19, sectionId: nextSectionId, section: { grade: { name: "Grade II" } } },
     message: "Transfer student transferred from Grade I Section A to Grade II Section A",
   });
+});
+
+it("provides free rolls, rejects collisions, and moves only the student who wins a concurrent roll selection", async () => {
+  const auth = authHeader(adminToken);
+  const destination = await fixturePrisma.section.create({ data: { name: "QA Transfer", gradeId: srcGradeId } });
+  const first = await createTestStudent(srcSectionId, { name: "First transfer", rollNo: 91 });
+  const second = await createTestStudent(srcSectionId, { name: "Second transfer", rollNo: 92 });
+  await createTestStudent(destination.id, { name: "Existing destination student", rollNo: 91 });
+  const newSectionId = destination.id;
+  const { body } = await request(app).get("/promotion/transfer-rolls").set("Authorization", auth)
+    .query({ studentId: first.id, newSectionId }).expect(200);
+  expect(body.data).toMatchObject({ currentRoll: 91, currentRollAvailable: false });
+  expect(body.data.availableRolls).not.toContain(91);
+  const transfer = (studentId: string, rollNo?: number) => request(app).post("/promotion/transfer").set("Authorization", auth)
+    .send({ studentId, newSectionId, rollNo });
+  await transfer(first.id).expect(409, { error: "Roll number 91 is already assigned in Grade I Section QA Transfer. Choose an available roll number." });
+  const nextRoll = body.data.availableRolls[0];
+  const results = await Promise.all([transfer(first.id, nextRoll), transfer(second.id, nextRoll)]);
+  expect(results.map(result => result.status).sort()).toEqual([200, 409]);
+  const changed = await fixturePrisma.student.findMany({ where: { id: { in: [first.id, second.id] } } });
+  expect(changed.filter(student => student.sectionId === destination.id).map(student => student.rollNo)).toEqual([nextRoll]);
+  expect(changed.filter(student => student.sectionId === srcSectionId)).toHaveLength(1);
 });

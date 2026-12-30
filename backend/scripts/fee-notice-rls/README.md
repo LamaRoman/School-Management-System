@@ -20,7 +20,7 @@ psql -X "$STAGING_MIGRATION_DATABASE_URL" \
 
 The script checks cross-school associations on existing notices and linked payments before activation. Investigate any mismatch before retrying. It enables and forces the policies in one transaction.
 
-Run the Chrome-backed backend suite on a **separate disposable test database** with the same policies and grants. The [CI job](../../../.github/workflows/pull-request-checks.yml) demonstrates provisioning. Set `NODE_ENV=test`, `TEST_FEE_NOTICE_RLS=1`, a test JWT secret, and URLs for the restricted app, restricted purge, and privileged test fixture clients. The fixture role needs to own test tables used for direct setup and be able to clear both protected tables while RLS is forced. Keep this role and its credentials confined to the disposable test environment. The suite deletes fixture data and should never target staging or production.
+Run the backend suite on a **separate disposable test database** with the same policies and grants. The [CI job](../../../.github/workflows/pull-request-checks.yml) demonstrates provisioning. Set `NODE_ENV=test`, `TEST_FEE_NOTICE_RLS=1`, a test JWT secret, and URLs for the restricted app, restricted purge, and privileged test fixture clients. The fixture role needs to own test tables used for direct setup and be able to clear both protected tables while RLS is forced. Keep this role and its credentials confined to the disposable test environment. The suite deletes fixture data and should never target staging or production.
 
 On staging, smoke-test notice issuance, revision and history, payment posting, fee-start correction, ledger and report search, and a scheduled purge with two synthetic schools. The worker discovers due schools, then sets the selected school's context in each purge transaction. Repeat the baseline workload with RLS enabled and check the recorded limits.
 
@@ -34,21 +34,30 @@ psql -X "$STAGING_MIGRATION_DATABASE_URL" -f scripts/fee-notice-rls/disable.sql
 
 Keep the transaction-aware build, the existing app filters, and both restricted credentials. The rollback only removes RLS from the pilot tables. Rerun the existing app-level isolation and fee tests with `TEST_FEE_NOTICE_RLS` unset. Re-enable the policies using the same activation procedure after the rehearsal.
 
-## Production migration automation
+## Production migration automation (manual release gate)
 
-The production API starts with `node dist/server.js` and keeps its restricted database credentials. The Production migrations workflow compares the candidate commit with the serving Railway deployment. Releases with the same migration history skip the sandbox. Releases with changes run `npm run migrate:prod` in a temporary private Railway sandbox and remove it after the run. If deployment metadata is unavailable, the workflow checks the database directly. The owner URL resolves from the Postgres service inside the sandbox.
+No production database migration may run merely because someone pushes or merges main. The current release workflow is manual-only and must be dispatched from the explicitly reviewed current main commit, with the exact authorization phrase, backup checksum and independently verified runtime/purge identities. The GitHub environment must require an authorized reviewer and the production-specific project token must remain confined to it. Never put owner database credentials into GitHub or an API deployment.
 
-Configure this once for production:
+**Do not push or merge main before the owner has approved the production release, and before every production hosting auto-deploy trigger (API, frontend, public websites) is independently verified and controlled.** A manual workflow does not disable hosting Git auto-deploys. A safer release is a reviewed release branch and explicitly controlled deployment, with temporary hosting deployment controls approved by the owner before merging the workflow to main. Main must not be advanced while the reviewed migration is running. Keep the previous compatible API and frontend serving until database checks pass.
 
-1. Create the GitHub environment `railway-production-migrations` and restrict deployments to the `main` branch. Save an environment-scoped Railway **project token** for production as the environment secret `RAILWAY_PRODUCTION_MIGRATION_TOKEN`. This token can operate on the production environment. Keep it confined to this workflow.
-2. Enable **Wait for CI** on the production API's GitHub deployment trigger. A failed migration workflow blocks that release.
-3. Using the database owner, allow the API role to read the three migration status columns. The release check needs no migration write access.
+The production API should run `node dist/server.js` and retain its separate restricted credentials. Its read-only pre-deploy gate should run `node scripts/verify-migrations.cjs --runtime-grants`, with a suitable timeout, and health check `/health`. Never invoke Prisma migrate on API startup. Railway announced Config as Code retirement on 1 January 2027 ([official documentation](https://docs.railway.com/config-as-code)); verify dashboard/Infrastructure as Code settings separately before authorizing release, even if legacy railway.json contains the safe fallback configuration.
 
-   ```sql
-   GRANT SELECT (migration_name, finished_at, rolled_back_at)
-   ON public._prisma_migrations TO zentara_production_app;
-   ```
+The production workflow verifies exact scope, the reviewed SHA and a supplied backup checksum (operator must already have verified restore privately), resolves database references only inside a temporary private sandbox, checks actual owner/app/purge endpoint and role identity, runs the read-only role preflight, applies pending migrations as owner, applies explicit grants even on a retry, checks migrations, and verifies role permissions. No automatic API/frontend deployment is part of the workflow. Do not disable gates after failure; diagnose the exact mismatch. Rollback of code is separate from database restoration; an earlier compatible binary can serve additive schema changes only if verified. Restoring a pre-change backup can discard every legitimate write since that backup and requires explicit approval after pausing writes and confirming recovery impact.
 
-4. After this workflow and checker are on `main`, set the production API's **Pre-deploy Command** to `node scripts/verify-migrations.cjs` with a 30-second timeout. This independently blocks a deploy when any bundled migration is missing or a migration has failed. It also covers a manual redeploy or a CI run that did not complete.
+### Restricted-role grants for the 29 December 2026 release
 
-Use additive migrations when the previous API needs to stay compatible during rollout. If a migration fails, check the failed migration and then rerun the workflow from `main`. After a successful retry, redeploy the intended commit if Railway already skipped it. A failed check leaves the prior API version serving. Schema changes applied by an earlier successful migration are still present.
+The new subscription, staff email-action, and parent-portal migrations intentionally do not hard-code environment-specific runtime roles. Existing least-privilege Railway users do not automatically receive access to the new tables. A schema-owner migration alone can succeed while the app fails to authenticate or operate. **Do not start the API until the post-migration grant script has succeeded.**
+
+For each explicitly verified isolated target, first obtain a database backup, run and verify all Prisma migrations as schema owner, confirm the existing app and separate purge roles refer to that same database, then run the idempotent explicit grants:
+
+```sh
+psql -X "$VERIFIED_OWNER_DATABASE_URL" \
+  -v expected_db="$VERIFIED_DATABASE_NAME" \
+  -v app_role="$VERIFIED_RUNTIME_ROLE" \
+  -v purge_role="$VERIFIED_PURGE_ROLE" \
+  -f scripts/fee-notice-rls/grant-release-20261229.sql
+```
+
+The script does not create users, change passwords, grant superuser/BYPASSRLS, disable RLS, or grant broad default schema permissions. It adds only the operations used by the runtime, keeping subscription events append-only and parent payment proof deletion restricted to the scoped purge worker. It also grants the readiness check's three migration metadata columns. A failed guard rolls back the script; diagnose inherited role privileges rather than weakening policy. New tables do not use sequence-backed IDs. For the separate test/production environment use its verified role configuration, never copy Staging credentials or target automatically. For production, running and validating this step requires explicit release authorization; no production connection was used to develop or test this script.
+
+The original fee-notice RLS pilot does not need to be re-enabled to apply these additive privileges; its policy-creating script is not an idempotent substitute. After applying the grants, verify actual restricted-role auth, subscription reads/updates and parent-portal writes, denied app proof deletion and audit-event update, and scoped purge behavior. Keep backups of the target and record checks before any subsequent deployment.

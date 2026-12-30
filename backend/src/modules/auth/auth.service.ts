@@ -3,12 +3,15 @@ import { randomUUID, randomBytes, createHash } from "crypto";
 import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
 import type { UserRole } from "@prisma/client";
+import { getEntitlements, type Entitlements } from "../subscriptions/subscription.policy";
 import { AuthenticationError } from "../../errors/AuthenticationError";
+import { BusinessRuleError } from "../../errors/BusinessRuleError";
 import { NotFoundError } from "../../errors/NotFoundError";
 import logger from "../../utils/logger";
 import { ACCESS_TOKEN_EXPIRY, REFRESH_CLEANUP_MS, REFRESH_GRACE_MS, REFRESH_TOKEN_MS } from "./auth.config";
 import { AccountLockedError } from "./auth.errors";
 import * as accounts from "./auth.repository";
+import { isStaffRole } from "./staffEmailActions";
 import type { ChangePasswordInput, LoginInput } from "./auth.validation";
 
 const MAX_LOGIN_ATTEMPTS = 5;
@@ -22,11 +25,14 @@ export interface AuthPayload {
   schoolId: string | null;
   jti?: string;
   sessionVersion?: number;
+  emailVerified?: boolean;
+  subscriptionAccess?: Entitlements;
+  parentPasswordPending?: boolean;
   exp?: number;
   iat?: number;
 }
 
-type SessionUser = { id: string; email: string; role: UserRole; schoolId: string | null; sessionVersion: number };
+type SessionUser = { id: string; email: string; role: UserRole; schoolId: string | null; sessionVersion: number; emailVerifiedAt: Date | null };
 
 export function isRetiredLoginRole(role: UserRole): boolean {
   return role === "STUDENT" || role === "PARENT";
@@ -37,7 +43,10 @@ function hashToken(raw: string): string {
 }
 
 async function issueSession(user: SessionUser) {
-  const profile = { id: user.id, email: user.email, role: user.role, schoolId: user.schoolId || null };
+  const profile = {
+    id: user.id, email: user.email, role: user.role, schoolId: user.schoolId || null,
+    ...(isStaffRole(user.role) ? { emailVerified: !!user.emailVerifiedAt } : {}),
+  };
   const token = jwt.sign({
     jti: randomUUID(), sessionVersion: user.sessionVersion, userId: user.id,
     email: profile.email, role: profile.role, schoolId: profile.schoolId,
@@ -77,7 +86,7 @@ export async function login({ email, password }: LoginInput) {
   }
 
   const user = await findUserForLogin(email);
-  if (!user || !user.isActive || user.school?.isActive === false || isRetiredLoginRole(user.role)) {
+  if (!user || !user.isActive || user.staffPasswordSetupPending || user.school?.isActive === false || (isRetiredLoginRole(user.role) && !(user.role === "PARENT" && user.parentPortalEnabled))) {
     // Match the password-check cost and count failures for unknown and inactive accounts.
     await bcrypt.compare(password, DUMMY_PASSWORD_HASH);
     await recordFailedAttempt(email);
@@ -108,7 +117,7 @@ export async function refresh(raw: string) {
   }
 
   const user = await accounts.findRefreshUser(stored.userId);
-  if (!user || !user.isActive || user.school?.isActive === false || isRetiredLoginRole(user.role)) {
+  if (!user || !user.isActive || user.staffPasswordSetupPending || user.school?.isActive === false || (isRetiredLoginRole(user.role) && !(user.role === "PARENT" && user.parentPortalEnabled))) {
     await accounts.deleteUserRefreshTokens(stored.userId);
     throw new AuthenticationError("Account has been deactivated");
   }
@@ -132,7 +141,7 @@ export async function authenticateAccessToken(token: string): Promise<AuthPayloa
 
   // Re-read the account on each request so permission and revocation changes take effect.
   const account = await accounts.findSessionAccount(payload.userId);
-  if (!account?.isActive || isRetiredLoginRole(account.role)) {
+  if (!account?.isActive || account.staffPasswordSetupPending || (isRetiredLoginRole(account.role) && !(account.role === "PARENT" && account.parentPortalEnabled))) {
     throw new AuthenticationError("Account has been deactivated");
   }
   if (
@@ -147,22 +156,26 @@ export async function authenticateAccessToken(token: string): Promise<AuthPayloa
   if (payload.sessionVersion === undefined && payload.jti && await accounts.findLegacyRevocation(payload.jti)) {
     throw new AuthenticationError("Token has been revoked");
   }
-  return { ...payload, email: account.email, sessionVersion: account.sessionVersion };
+  return { ...payload, email: account.email, sessionVersion: account.sessionVersion, emailVerified: !!account.emailVerifiedAt, parentPasswordPending: account.role === "PARENT" && account.needsManualPasswordSetup, subscriptionAccess: account.schoolId ? getEntitlements(account.school?.subscription ?? null) : undefined };
 }
 
 export async function getProfile(userId: string) {
   const user = await accounts.findProfile(userId);
   if (!user) throw new NotFoundError("User not found");
-  return user;
+  const { emailVerifiedAt, ...profile } = user;
+  return isStaffRole(user.role) ? { ...profile, emailVerified: !!emailVerifiedAt } : profile;
 }
 
 export async function changePassword(userId: string, { currentPassword, newPassword }: ChangePasswordInput) {
   const user = await accounts.findPassword(userId);
   if (!user) throw new NotFoundError("User not found");
   if (!await bcrypt.compare(currentPassword, user.password)) throw new AuthenticationError("Current password is incorrect");
+  if(user.role==="PARENT"&&(newPassword.length<10||newPassword===currentPassword))throw new BusinessRuleError("Use a new password of at least 10 characters.");
 
   const hashed = await bcrypt.hash(newPassword, 10);
-  await accounts.updatePassword(userId, hashed);
+  if (!await accounts.updatePassword(userId, user.password, hashed)) {
+    throw new AuthenticationError("Current password has changed. Sign in again.");
+  }
 }
 
 export function logout(userId: string, sessionVersion: number) {
@@ -175,4 +188,5 @@ export async function cleanupExpiredAuthRecords() {
   await accounts.deleteExpiredRefreshTokens(now);
   await accounts.deleteRotatedRefreshTokens(new Date(Date.now() - REFRESH_CLEANUP_MS));
   await accounts.deleteOldLoginAttempts(new Date(Date.now() - 60 * 60 * 1000));
+  await accounts.deleteExpiredStaffEmailActions(now);
 }

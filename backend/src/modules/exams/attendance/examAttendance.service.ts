@@ -23,7 +23,9 @@ export async function suggestAttendancePeriod(
     .map(({ resultStatuses }) => resultStatuses[0]?.attendanceStartDate)
     .filter((date): date is string => !!date)
     .sort()[0];
-  const { _min, _max } = await repository.findAttendanceDateBounds(sectionId, exam.academicYearId, yearStart, yearEnd, previousEnd, nextStart);
+  const terminalEnd = exams[index].examRoutines[0]?.examDate;
+  const latestAllowed = [yearEnd, terminalEnd].flatMap(date => date ? [date.replace(/-/g, "/")] : []).sort()[0];
+  const { _min, _max } = await repository.findAttendanceDateBounds(sectionId, exam.academicYearId, yearStart, latestAllowed, previousEnd, nextStart);
   return _min.date && _max.date ? { startDate: _min.date, endDate: _max.date } : null;
 }
 

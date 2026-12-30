@@ -203,6 +203,8 @@ export function countPayments(tx: Prisma.TransactionClient, studentId: string) {
   return tx.feePayment.count({ where: { studentId } });
 }
 
+export function countParentPaymentProofs(tx: Prisma.TransactionClient, schoolId:string, studentId:string) { return tx.parentPaymentProof.count({where:{schoolId,studentId}}); }
+
 export async function remove(tx: Prisma.TransactionClient, schoolId: string, id: string) {
   await tx.user.deleteMany({ where: { studentId: id } });
   await tx.student.delete({ where: scopedStudent(schoolId, id) });

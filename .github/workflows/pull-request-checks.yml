@@ -30,7 +30,6 @@ jobs:
       DATABASE_URL: postgresql://ci_test:ci_test@127.0.0.1:55432/zentara_ci_test
       JWT_SECRET: pull-request-test-key-for-ci-only-8f34cb60
       NODE_ENV: test
-      PUPPETEER_SKIP_DOWNLOAD: 'true'
 
     defaults:
       run:
@@ -50,9 +49,7 @@ jobs:
       - name: Apply migrations to the disposable database
         run: npx --no-install prisma migrate deploy
       - name: Run backend tests
-        run: |
-          chrome_path=$(command -v google-chrome)
-          PUPPETEER_EXECUTABLE_PATH="$chrome_path" npm test
+        run: npm test
       - name: Run backend tests with fee notice row-level security
         run: |
           psql -X "$DATABASE_URL" -v ON_ERROR_STOP=1 <<'SQL'
@@ -63,11 +60,10 @@ jobs:
           SQL
           psql -X "$DATABASE_URL" -v app_role=ci_notice_app -v purge_role=ci_notice_purge \
             -f scripts/fee-notice-rls/enable.sql
-          chrome_path=$(command -v google-chrome)
           TEST_FIXTURE_DATABASE_URL="$DATABASE_URL" \
           DATABASE_URL=postgresql://ci_notice_app:ci_notice_app@127.0.0.1:55432/zentara_ci_test \
           SCHOOL_PURGE_DATABASE_URL='postgresql://ci_notice_purge:ci_notice_purge@127.0.0.1:55432/zentara_ci_test?connection_limit=1' \
-          TEST_FEE_NOTICE_RLS=1 PUPPETEER_EXECUTABLE_PATH="$chrome_path" npm test
+          TEST_FEE_NOTICE_RLS=1 npm test
 
   frontend:
     name: Frontend build

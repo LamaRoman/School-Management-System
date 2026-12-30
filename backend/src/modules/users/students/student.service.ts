@@ -5,8 +5,9 @@ import { ForbiddenError } from "../../../errors/ForbiddenError";
 import logger from "../../../utils/logger";
 import { lockBooks } from "../../accounting/accounting.service";
 import type { AuthPayload } from "../../auth/auth";
+import { inSchoolTransaction } from "../../schools/schoolTransaction";
 import { verifySection, verifyStudent, verifySubject } from "../../schools/schoolScope";
-import { deleteStudentPhoto, uploadStudentPhoto, validateStudentPhoto } from "../../upload/upload.service";
+import { deleteStudentPhoto, uploadStudentPhoto, validateStudentPhoto, privateMediaDataUri } from "../../upload/upload.service";
 import * as students from "./student.repository";
 import type { AssignRolls, BulkStudents, CreateStudent, StudentQuery, UpdateStudent } from "./student.validation";
 
@@ -72,7 +73,7 @@ export async function get(schoolId: string, user: Actor, id: string) {
   await requireStudent(schoolId, id);
   const student = await students.findDetail(schoolId, id);
   await authorizeStudentRead(user, student.sectionId);
-  return student;
+  return { ...student, photo: await privateMediaDataUri(student.photo, schoolId, "students") };
 }
 
 export async function listOptionalSubjects(schoolId: string, user: Actor, id: string) {
@@ -132,7 +133,7 @@ export async function create(schoolId: string, userId: string, { photo, ...input
   } catch (err) {
     logger.error({ err }, "Failed to auto-create admission record");
   }
-  return student;
+  return { ...student, photo: photo || await privateMediaDataUri(student.photo, schoolId, "students") };
 }
 
 export async function createBulk(schoolId: string, user: Actor, input: BulkStudents) {
@@ -163,9 +164,9 @@ export async function update(schoolId: string, user: Actor, id: string, input: U
   }
   const updated = await students.update(schoolId, id, { ...fields, sectionId: destination, photo: replacement });
   if (replacement !== undefined && student.photo && student.photo !== replacement) {
-    await deleteStudentPhoto(student.photo);
+    await deleteStudentPhoto(student.photo, schoolId);
   }
-  return updated;
+  return { ...updated, photo: replacement !== undefined ? photo || null : await privateMediaDataUri(updated.photo, schoolId, "students") };
 }
 
 export async function assignRolls(schoolId: string, user: Actor, { sectionId, assignments }: AssignRolls) {
@@ -205,7 +206,8 @@ export async function deactivate(schoolId: string, id: string) {
 
 export async function getDeleteImpact(schoolId: string, id: string) {
   await requireStudent(schoolId, id);
-  return students.deleteImpact(id);
+  const [impact, parentPaymentProofs] = await Promise.all([students.deleteImpact(id), inSchoolTransaction(schoolId, tx=>students.countParentPaymentProofs(tx,schoolId,id))]);
+  return {...impact,parentPaymentProofs};
 }
 
 export async function remove(schoolId: string, userId: string, id: string, confirm: string) {
@@ -213,18 +215,19 @@ export async function remove(schoolId: string, userId: string, id: string, confi
     throw new BusinessRuleError(`Type "${permanentDeletePhrase}" to confirm`);
   }
 
-  const student = await students.inTransaction(async tx => {
+  const student = await inSchoolTransaction(schoolId,async tx => {
     await lockBooks(tx, schoolId);
     const student = await students.findForDeletion(tx, schoolId, id);
     if (student.isActive) throw new BusinessRuleError("Deactivate the student first, then delete permanently");
     if (await students.countPayments(tx, student.id)) {
       throw new ConflictError("This student has fee history and must remain deactivated to preserve their receipts.");
     }
+    if (await students.countParentPaymentProofs(tx, schoolId, id)) throw new ConflictError("This student has parent payment evidence and must remain deactivated to preserve the financial audit trail.");
     await students.remove(tx, schoolId, id);
     return student;
   });
 
-  if (student.photo) await deleteStudentPhoto(student.photo).catch(err => logger.warn({ err }, "Photo cleanup failed"));
+  if (student.photo) await deleteStudentPhoto(student.photo, schoolId).catch(err => logger.warn({ err }, "Photo cleanup failed"));
   logger.info({ studentId: student.id, by: userId }, "Student permanently deleted");
   return student.name;
 }
