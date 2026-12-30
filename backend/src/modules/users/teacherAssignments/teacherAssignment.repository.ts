@@ -106,6 +106,16 @@ export function createClassWithSubjects(schoolId: string, input: {
   ]);
 }
 
+// All grants are explicit subject-only rows, committed or rolled back together.
+export function createSubjects(schoolId: string, input: {
+  teacherId: string;
+  sectionId: string;
+  isTemporary: boolean;
+  expiresAt: Date | null;
+}, subjectIds: string[]) {
+  return prisma.$transaction(subjectIds.map(subjectId => create(schoolId, { ...input, subjectId, isClassTeacher: false })));
+}
+
 export function findAnySubjectAssignment(teacherId: string, sectionId: string, subjectIds: string[]) {
   return prisma.teacherAssignment.findFirst({
     where: { teacherId, sectionId, subjectId: { in: subjectIds } },
