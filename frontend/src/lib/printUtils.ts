@@ -285,7 +285,7 @@ export async function printGradeSheet(data: {
       <td class="bold">${row.studentName}</td>
       ${subjectCells}
       ${showTotal ? `<td class="summary-cell text-center bold">${totalCell(row, data)}</td>` : ""}
-      <td class="summary-cell text-center bold">${row.incomplete ? "—" : row.gpa ?? "—"}</td>
+      <td class="summary-cell text-center bold">${row.incomplete ? "—" : row.gpa?.toFixed(2) ?? "—"}</td>
     </tr>`;
   }).join("");
 

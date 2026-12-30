@@ -27,7 +27,8 @@ function logoIsAllowed(value: string): boolean {
 }
 
 export const schoolSchema = z.object({
-  name: z.string().min(1).max(MAX_NAME),
+  // Older clients may still submit the unchanged name. The service never writes it.
+  name: z.string().min(1).max(MAX_NAME).optional(),
   nameNp: z.string().max(MAX_NAME).optional(),
   code: z.string().min(2).max(6).toUpperCase().optional(),
   address: z.string().max(MAX_ADDRESS).optional(),

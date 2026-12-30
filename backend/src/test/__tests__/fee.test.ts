@@ -373,7 +373,42 @@ describe("Bulk Payments + Receipts", () => {
     }));
 
     const line = await fixturePrisma.feePayment.findFirstOrThrow({ where: { receiptNumber, paidMonth: "Magh" } });
-    await request(app).delete(`/fees/payments/${line.id}`).set("Authorization", auth).expect(200);
+    const otherLine = await fixturePrisma.feePayment.findFirstOrThrow({ where: { receiptNumber, paidMonth: "Falgun" } });
+    expect(receipt.body.data.correctionOptions).toEqual(expect.arrayContaining([
+      { paymentId: line.id, category: "Payment Test Fee", amount: 1000, paidMonth: "Magh" },
+      { paymentId: otherLine.id, category: "Payment Test Fee", amount: 1250, paidMonth: "Falgun" },
+    ]));
+    const adminReceipt = await request(app).get(`/fees/receipt/${receiptNumber}`).set("Authorization", authHeader(adminToken)).expect(200);
+    expect(adminReceipt.body.data.correctionOptions).toEqual([]);
+    await request(app).delete(`/fees/payments/${line.id}`).set("Authorization", authHeader(adminToken)).send({ reason: "Forbidden attempt" }).expect(403);
+    await request(app).delete(`/fees/payments/${line.id}`).expect(401);
+    await request(app).delete(`/fees/payments/${line.id}`).set("Authorization", auth).expect(400);
+    await request(app).delete(`/fees/payments/${line.id}`).set("Authorization", auth).send({ reason: "   " }).expect(400);
+    await request(app).delete(`/fees/payments/${line.id}`).set("Authorization", auth).send({ reason: "Test", amount: 1 }).expect(400);
+    expect((await fixturePrisma.feePayment.findUniqueOrThrow({ where: { id: line.id } })).deletedAt).toBeNull();
+
+    const correct = () => request(app).delete(`/fees/payments/${line.id}`).set("Authorization", auth).send({ reason: "  Incorrect payment recorded  " });
+    const corrections = await Promise.all([correct(), correct()]);
+    expect(corrections.map(result => result.status).sort()).toEqual([200, 400]);
+    const corrected = await fixturePrisma.feePayment.findUniqueOrThrow({ where: { id: line.id } });
+    expect(corrected.deletedAt).not.toBeNull();
+    expect((await fixturePrisma.feePayment.findUniqueOrThrow({ where: { id: otherLine.id } })).deletedAt).toBeNull();
+    const audit = await fixturePrisma.auditLog.findMany({ where: { entityId: line.id, action: "PAYMENT_DELETED" } });
+    expect(audit).toHaveLength(1);
+    expect(audit[0].detail).toMatchObject({ reason: "Incorrect payment recorded", correctedByEmail: "finance@feetest.com", receiptNumber });
+    const [correctedAccountant, correctedAdmin] = await Promise.all([
+      request(app).get(`/fees/receipt/${receiptNumber}`).set("Authorization", auth).expect(200),
+      request(app).get(`/fees/receipt/${receiptNumber}`).set("Authorization", authHeader(adminToken)).expect(200),
+    ]);
+    expect(correctedAccountant.body.data.correctionHistory).toMatchObject([{
+      category: "Payment Test Fee", amount: 1000, paidMonth: "Magh", date: corrected.correctionDate,
+      correctedAt: corrected.deletedAt!.toISOString(), correctedBy: "finance@feetest.com", reason: "Incorrect payment recorded",
+    }]);
+    expect(correctedAdmin.body.data.correctionHistory).toEqual(correctedAccountant.body.data.correctionHistory);
+    expect(correctedAccountant.body.data.correctionOptions).toMatchObject([{paymentId: otherLine.id, amount: 1250}]);
+    expect(correctedAdmin.body.data.correctionOptions).toEqual([]);
+    expect(correctedAccountant.body.data.totalAmount).toBe(2250);
+
     const correction = await fixturePrisma.accountingJournal.findUniqueOrThrow({
       where: { schoolId_requestKey: { schoolId: ctx.school.id, requestKey: `school-fee-reversal:${line.id}` } },
       include: { lines: { include: { ledger: true } } },
@@ -522,7 +557,7 @@ describe("Payment listing and soft delete", () => {
 
     const res = await request(app)
       .delete(`/fees/payments/${payments[0].id}`)
-      .set("Authorization", authHeader(financeToken))
+      .set("Authorization", authHeader(financeToken)).send({ reason: "Synthetic correction test" })
       .expect(200);
 
     expect(res.body.data.message).toMatch(/original receipt is preserved/i);
@@ -558,6 +593,16 @@ describe("Multi-tenancy isolation", () => {
     const response = await request(app).get("/fees/payments")
       .set("Authorization", authHeader(otherSchoolAccountantToken)).expect(200);
     expect(response.body).toMatchObject({ data: [], total: 0 });
+  });
+
+  it("cannot load or correct a foreign school's receipt allocation", async () => {
+    const payment = await fixturePrisma.feePayment.findFirstOrThrow({
+      where: { academicYear: { schoolId: ctx.school.id }, deletedAt: null, receiptNumber: { not: null } },
+    });
+    const other = authHeader(otherSchoolAccountantToken);
+    await request(app).get(`/fees/receipt/${payment.receiptNumber}`).set("Authorization", other).expect(404);
+    await request(app).delete(`/fees/payments/${payment.id}`).set("Authorization", other).send({ reason: "Cross-school attempt" }).expect(404);
+    expect((await fixturePrisma.feePayment.findUniqueOrThrow({ where: { id: payment.id } })).deletedAt).toBeNull();
   });
 
   it("should not see other school's fee categories", async () => {
@@ -887,7 +932,7 @@ it("preserves an issued receipt and historical Cash Book after a category rename
   await request(app).put(`/fees/categories/${category.id}`).set("Authorization", auth)
     .send({ name: "New Annual Fee Name" }).expect(200);
   const payment = await fixturePrisma.feePayment.findFirstOrThrow({ where: { receiptNumber, academicYearId: ctx.year.id } });
-  await request(app).delete(`/fees/payments/${payment.id}`).set("Authorization", auth).expect(200);
+  await request(app).delete(`/fees/payments/${payment.id}`).set("Authorization", auth).send({ reason: "Synthetic correction test" }).expect(200);
 
   const [reprint, thenBook, nowBook] = await Promise.all([
     request(app).get(`/fees/receipt/${receiptNumber}`).set("Authorization", auth).expect(200),

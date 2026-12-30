@@ -50,7 +50,7 @@ it.each([true, false])("a missing mark blanks the GPA and explains why (term rep
 
 it("a complete card prints its GPA, even with an E — there is no pass / fail", () => {
   const html = buildReportCardHtml(card([subject("English", "E", 0.8), subject("Nepali", "B", 2.8)], 1.8), "color");
-  expect(summaryCell(html, "Grade Points Average")).toBe("1.8");
+  expect(summaryCell(html, "Grade Points Average")).toBe("1.80");
   expect(html).not.toContain("GPA pending until required marks are entered");
   expect(html).not.toContain(">Result<");
   for (const gone of ["Pass", "Fail", "Incomplete", "Rank", "Pass Marks"]) expect(html).not.toContain(gone);
@@ -62,7 +62,7 @@ describe("attendance on the summary line, as on the school's printed sheet", () 
   it("prints present / total next to the GPA", () => {
     const html = buildReportCardHtml({ ...complete(), attendance: { presentDays: 54, totalDays: 58 } }, "color");
     expect(summaryCell(html, "Attendance")).toBe("54 / 58");
-    expect(summaryCell(html, "Grade Points Average")).toBe("2.8");
+    expect(summaryCell(html, "Grade Points Average")).toBe("2.80");
   });
 
   it("leaves it off when no attendance was taken, or the school turned it off", () => {

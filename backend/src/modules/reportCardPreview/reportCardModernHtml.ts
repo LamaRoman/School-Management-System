@@ -155,7 +155,10 @@ export function buildAdditionalReportCardHtml(report: any, mode: "color" | "bw",
   const gradeValue = (s: any, value: unknown) => s.isAbsent ? "Ab" : s.notEntered ? "—" : esc(value);
   const rows = subjects.map((s: any, i: number) => `<tr><td>${i + 1}</td><td>${esc(s.subjectName)}</td><td>${esc(s.creditHour)}</td>${hasPractical ? `<td>${gradeValue(s,s.theoryGrade)}</td><td>${s.practicalGrade === null ? "—" : gradeValue(s,s.practicalGrade)}</td>` : ""}${cols.showGrade ? `<td class="rc-grade">${gradeValue(s,s.finalGrade)}</td>` : ""}${cols.showGpa ? `<td>${gradeValue(s,s.gradePoint)}</td>` : ""}</tr>`).join("");
   const metric = (label: string, value: string, note = "") => `<div class="rc-metric"><span>${esc(label)}${note ? `<small class="rc-pending">${esc(note)}</small>` : ""}</span><strong>${esc(value)}</strong></div>`;
-  const metrics = [metric("Grade Points Average",gpaPending ? "—" : String(report.overallGpa ?? "—"), missing ? "GPA pending until required marks are entered" : "")];
+  // Display precision only: the API and credit-weighted calculation stay numeric.
+  const rawGpa = report.overallGpa;
+  const gpa = typeof rawGpa === "number" || (typeof rawGpa === "string" && rawGpa.trim() !== "") ? Number(rawGpa) : NaN;
+  const metrics = [metric("Grade Points Average",gpaPending || !Number.isFinite(gpa) ? "—" : gpa.toFixed(2), missing ? "GPA pending until required marks are entered" : "")];
   const att = (label: string, value?: {presentDays:number;totalDays:number}) => metric(label, value ? `${value.presentDays} / ${value.totalDays}` : "Pending");
   if (cols.showAttendance) {
     if (report.isTermReport === false) {

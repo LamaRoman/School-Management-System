@@ -82,7 +82,7 @@ describe("Automatic monthly fee recognition",()=>{
       const journal=await db.accountingJournal.findUniqueOrThrow({where:{id:row.recognitionJournalId!}});
       expect(journal.postingDate).toBe("2083/09/10");
       expect(journal.narration).toBe("Automatically recognize school fees · Kartik 2083");
-      await request(app).delete("/fees/payments/"+row.id).set("Authorization",auth).expect(200);
+      await request(app).delete("/fees/payments/"+row.id).set("Authorization",auth).send({ reason: "Synthetic correction test" }).expect(200);
       expect(await db.feePayment.findUnique({where:{id:row.id}})).toMatchObject({deletedAt:expect.any(Date)});
       expect((await run(todayInNepalBS())).posted).toBe(0);
     }finally{

@@ -114,8 +114,13 @@ export default function TeacherAssignmentsPage() {
         }
     };
 
-    const handleDelete = async (id: string, isTemp: boolean) => {
-        const confirmed = await confirm({ title: isTemp ? "Revoke temporary access" : "Remove assignment", message: isTemp ? "This teacher's temporary access will be revoked." : "This teacher assignment will be removed.", confirmLabel: isTemp ? "Revoke" : "Remove", variant: "danger" });
+    const handleDelete = async (id: string, isTemp: boolean, subjectAssignment?: Assignment) => {
+        const detail = subjectAssignment ? `${subjectAssignment.teacher.name} · ${subjectAssignment.subject?.name ?? "Subject"} · ${subjectAssignment.section.grade.name} - ${subjectAssignment.section.name}` : null;
+        const confirmed = await confirm({
+            title: isTemp ? "Revoke temporary access" : "Remove assignment",
+            message: detail ? `${detail}. Only this subject assignment will be removed.` : isTemp ? "This teacher's temporary access will be revoked." : "This teacher assignment will be removed.",
+            confirmLabel: isTemp ? "Revoke" : "Remove", variant: "danger",
+        });
         if (!confirmed) return;
         try {
             if (isTemp) {
@@ -131,7 +136,21 @@ export default function TeacherAssignmentsPage() {
     };
 
     const classTeacherAssignments = assignments.filter((a) => a.isClassTeacher);
-    const subjectAssignments = assignments.filter((a) => !a.isClassTeacher);
+    // Group presentation only; every subject still has its original assignment ID,
+    // expiry and access type. Names may be identical, so group by IDs, never labels.
+    const subjectGroups = new Map<string, Assignment[]>();
+    for (const assignment of assignments) {
+        if (assignment.isClassTeacher) continue;
+        const key = JSON.stringify([assignment.teacher.id, assignment.section.id]);
+        const group = subjectGroups.get(key) ?? [];
+        group.push(assignment);
+        subjectGroups.set(key, group);
+    }
+    const groupedSubjects = [...subjectGroups.entries()].sort(([, a], [, b]) =>
+        a[0].teacher.name.localeCompare(b[0].teacher.name) ||
+        a[0].section.grade.name.localeCompare(b[0].section.grade.name, undefined, { numeric: true }) ||
+        a[0].section.name.localeCompare(b[0].section.name, undefined, { numeric: true })
+    );
 
     return (
         <div>
@@ -279,47 +298,54 @@ export default function TeacherAssignmentsPage() {
                         <h3 className="text-sm font-semibold text-gray-500 uppercase tracking-wider mb-3 flex items-center gap-2">
                             <BookOpen size={14} /> Subject Teachers
                         </h3>
-                        {subjectAssignments.length === 0 ? (
+                        {groupedSubjects.length === 0 ? (
                             <div className="card p-5 text-center text-sm text-gray-400">No subject teachers assigned{selectedSection ? " for this section" : ""}</div>
                         ) : (
                             <div className="card overflow-hidden">
-                                <div className="overflow-x-auto"><table className="w-full text-sm">
-                                    <thead>
-                                        <tr className="table-header">
-                                            <th className="text-left px-5 py-3">Teacher</th>
-                                            <th className="text-left px-5 py-3">Grade & Section</th>
-                                            <th className="text-left px-5 py-3">Subject</th>
-                                            <th className="text-center px-5 py-3">Status</th>
-                                            <th className="text-right px-5 py-3">Actions</th>
-                                        </tr>
-                                    </thead>
-                                    <tbody>
-                                        {subjectAssignments.map((a) => (
-                                            <tr key={a.id} className={`border-t border-gray-100 hover:bg-surface transition-colors ${a.isTemporary ? "bg-amber-50/30" : ""}`}>
-                                                <td className="px-5 py-3">
-                                                    <p className="font-medium text-primary">{a.teacher.name}</p>
-                                                    {a.teacher.email && <p className="text-xs text-gray-400">{a.teacher.email}</p>}
-                                                </td>
-                                                <td className="px-5 py-3 text-gray-600">{a.section.grade.name} - {a.section.name}</td>
-                                                <td className="px-5 py-3 font-medium">{a.subject?.name || "—"}</td>
-                                                <td className="px-5 py-3 text-center">
-                                                    {a.isTemporary ? (
-                                                        <span className="inline-flex items-center gap-1 text-xs text-amber-700 bg-amber-100 px-2 py-0.5 rounded-full">
-                                                            <Clock size={10} /> Temp{a.expiresAt ? ` · ${new Date(a.expiresAt).toLocaleDateString()}` : ""}
-                                                        </span>
-                                                    ) : (
-                                                        <span className="text-xs text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-full">Permanent</span>
-                                                    )}
-                                                </td>
-                                                <td className="px-5 py-3 text-right">
-                                                    <button onClick={() => handleDelete(a.id, a.isTemporary)} className="p-1.5 hover:bg-red-50 rounded-lg text-gray-400 hover:text-red-600 transition-all">
-                                                        <Trash2 size={14} />
-                                                    </button>
-                                                </td>
-                                            </tr>
-                                        ))}
-                                    </tbody>
-                                </table></div>
+                                <div className="hidden md:grid md:grid-cols-[minmax(0,1fr)_minmax(0,.75fr)_minmax(0,2.25fr)] gap-4 table-header px-5 py-3 text-sm">
+                                    <span>Teacher</span><span>Grade & Section</span><span>Subjects taught</span>
+                                </div>
+                                <ul aria-label="Subject teacher assignments" className="divide-y divide-gray-100">
+                                    {groupedSubjects.map(([key, group]) => {
+                                        const { teacher, section } = group[0];
+                                        return (
+                                            <li key={key} className="grid grid-cols-1 md:grid-cols-[minmax(0,1fr)_minmax(0,.75fr)_minmax(0,2.25fr)] gap-3 md:gap-4 px-4 sm:px-5 py-4 text-sm">
+                                                <div className="min-w-0">
+                                                    <p className="font-medium text-primary break-words">{teacher.name}</p>
+                                                    {teacher.email && <p className="text-xs text-gray-500 break-all">{teacher.email}</p>}
+                                                </div>
+                                                <div className="min-w-0 text-gray-600">
+                                                    <span className="md:hidden text-xs text-gray-500 mr-2">Grade & Section:</span>
+                                                    {section.grade.name} - {section.name}
+                                                </div>
+                                                <div className="min-w-0">
+                                                    <p className="mb-2 text-xs text-gray-500">{group.length} {group.length === 1 ? "subject" : "subjects"}</p>
+                                                    <div className="flex flex-wrap gap-2">
+                                                        {group.map(a => (
+                                                            <div key={a.id} className={`inline-flex max-w-full items-center gap-2 rounded-lg border pl-2.5 pr-1 py-1 text-sm ${a.isTemporary ? "border-amber-200 bg-amber-50" : "border-teal-100 bg-teal-50/60"}`}>
+                                                                <div className="min-w-0">
+                                                                    <p className="font-medium text-slate-800 break-words">{a.subject?.name || "—"}</p>
+                                                                    {a.isTemporary ? (
+                                                                        <span className="flex flex-wrap items-center gap-1 text-xs text-amber-800">
+                                                                            <Clock size={10} aria-hidden="true" /> Temporary{a.expiresAt ? ` · Until ${new Date(a.expiresAt).toLocaleDateString()}` : ""}
+                                                                        </span>
+                                                                    ) : <span className="block text-xs text-teal-800">Permanent</span>}
+                                                                </div>
+                                                                <button type="button"
+                                                                    onClick={() => handleDelete(a.id, a.isTemporary, a)}
+                                                                    aria-label={`${a.isTemporary ? "Revoke" : "Remove"} ${a.subject?.name ?? "subject"} assignment for ${teacher.name} in ${section.grade.name} - ${section.name}`}
+                                                                    title={a.isTemporary ? "Revoke this subject assignment" : "Remove this subject assignment"}
+                                                                    className="shrink-0 p-2 rounded-md text-gray-500 hover:bg-red-100 hover:text-red-700 focus-visible:outline-2 focus-visible:outline-red-600">
+                                                                    <Trash2 size={14} aria-hidden="true" />
+                                                                </button>
+                                                            </div>
+                                                        ))}
+                                                    </div>
+                                                </div>
+                                            </li>
+                                        );
+                                    })}
+                                </ul>
                             </div>
                         )}
                     </div>

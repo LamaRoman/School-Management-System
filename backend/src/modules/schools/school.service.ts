@@ -10,7 +10,13 @@ export async function getProfile(schoolId: string) {
 }
 
 export async function updateProfile(schoolId: string, profile: SchoolProfile) {
-  const { logo, ...fields } = profile;
+  const { name, logo, ...fields } = profile;
+  // Registered identity is managed through Super Admin only. Older clients
+  // may include the current name, but must never be able to overwrite it.
+  if (name !== undefined) {
+    const current = await schools.findSchool(schoolId);
+    if (name !== current?.name) throw new BusinessRuleError("School name is managed by Super Admin.");
+  }
   if (logo !== undefined) {
     const current = await schools.findLogo(schoolId);
     if (logo !== current?.logo && !(logo === "" && !current?.logo)) throw new BusinessRuleError("Use the dedicated school logo upload or removal action.");
