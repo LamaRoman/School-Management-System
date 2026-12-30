@@ -152,3 +152,29 @@ it("provisions school admins manually and restricts password reset to the scoped
     isActive: true, needsManualPasswordSetup: false,
   });
 });
+
+it("only lets Super Admin rename a registered school while preserving school profile edits", async () => {
+  const owner = await createTestUser(null, "SUPER_ADMIN", { password });
+  const ownerAuth = authHeader((await loginAs(owner.email, password)).token);
+  const email = "name-lock@setup.test";
+  const school = (await request(app).post("/super-admin/schools").set("Authorization", ownerAuth)
+    .send({ name: "Registered School", code: "LOCK", adminEmail: email, adminPassword: password })
+    .expect(201)).body.data.school;
+  const adminAuth = authHeader((await loginAs(email, password)).token);
+  await request(app).put(`/super-admin/schools/${school.id}/subscription`).set("Authorization", ownerAuth)
+    .send({ action: "set_plan", plan: "BASIC", startAt: new Date(Date.now()-1000), endAt: new Date(Date.now()+30*86400000), reason: "Synthetic lock QA" }).expect(200);
+  const update = (data: object) => request(app).put("/school").set("Authorization", adminAuth).send(data);
+  const profile = async () => (await request(app).get("/school").set("Authorization", adminAuth).expect(200)).body.data;
+  await update({ address: "Kathmandu", nameNp: "विद्यालय", motto: "Learn" }).expect(200);
+  await update({ name: "Registered School", phone: "012345678" }).expect(200);
+  await update({ name: "Unauthorized Rename", address: "Must not be applied" }).expect(400);
+  expect(await profile()).toMatchObject({ name: "Registered School", address: "Kathmandu", nameNp: "विद्यालय", phone: "012345678", motto: "Learn" });
+  await request(app).put(`/super-admin/schools/${school.id}`).set("Authorization", adminAuth).send({ name: "Bypass" }).expect(403);
+  const teacher = await createTestUser(school.id, "TEACHER", { password });
+  const teacherAuth = authHeader((await loginAs(teacher.email, password)).token);
+  await request(app).put("/school").set("Authorization", teacherAuth).send({ name: "Teacher Bypass" }).expect(403);
+  await request(app).put(`/super-admin/schools/${school.id}`).set("Authorization", ownerAuth).send({ name: "Official Rename" }).expect(200);
+  await update({ name: "Registered School", motto: "Stale" }).expect(400);
+  await update({ motto: "Keep learning" }).expect(200);
+  expect(await profile()).toMatchObject({ name: "Official Rename", address: "Kathmandu", motto: "Keep learning" });
+});

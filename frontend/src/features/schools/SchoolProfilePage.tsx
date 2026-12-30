@@ -7,7 +7,6 @@ import toast from "react-hot-toast";
 import { api, getErrorMessage } from "@/lib/api";
 
 const fields = [
-  { key: "name", label: "School name", type: "text", limit: 200 },
   { key: "nameNp", label: "School name in Nepali", type: "text", limit: 200 },
   { key: "address", label: "Address", type: "text", limit: 500 },
   { key: "phone", label: "Phone", type: "tel", limit: 30 },
@@ -17,7 +16,7 @@ const fields = [
 ] as const;
 
 type ProfileField = typeof fields[number]["key"];
-type SchoolProfile = { id: string; code?: string | null } & Record<ProfileField, string | null>;
+type SchoolProfile = { id: string; name: string; code?: string | null } & Record<ProfileField, string | null>;
 
 export default function SchoolProfilePage() {
   const { data: school, error, mutate } = useSWR<SchoolProfile>("/school");
@@ -48,10 +47,15 @@ export default function SchoolProfilePage() {
           <form method="post" onSubmit={save} key={school.id}>
             {school.code && <p className="mb-5 rounded-lg border border-teal-100 bg-[#edf6f3] p-3 text-sm text-slate-700">School code <strong>{school.code}</strong></p>}
             <div className="grid gap-4 sm:grid-cols-2 sm:gap-5 min-w-0">
+              <label className="block min-w-0 text-sm font-semibold text-slate-700">
+                School name
+                <input type="text" value={school.name} readOnly disabled className="mt-1.5 block min-h-[44px] w-full min-w-0 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm font-normal text-slate-700 cursor-not-allowed" />
+                <span className="mt-1.5 block text-xs font-normal text-slate-500">Managed by Super Admin.</span>
+              </label>
               {fields.map(({ key, label, type, limit }) => (
                 <label key={key} className={`block min-w-0 text-sm font-semibold text-slate-700 ${key === "motto" || key === "address" ? "sm:col-span-2" : ""}`}>
                   {label}
-                  <input name={key} type={type} maxLength={limit} required={key === "name"} defaultValue={school[key] ?? ""} className="mt-1.5 block min-h-[44px] w-full min-w-0 rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-sm font-normal text-slate-800 focus:outline-none focus:border-teal-700 focus:ring-2 focus:ring-teal-100" />
+                  <input name={key} type={type} maxLength={limit} defaultValue={school[key] ?? ""} className="mt-1.5 block min-h-[44px] w-full min-w-0 rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-sm font-normal text-slate-800 focus:outline-none focus:border-teal-700 focus:ring-2 focus:ring-teal-100" />
                 </label>
               ))}
             </div>
