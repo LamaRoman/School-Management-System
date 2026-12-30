@@ -15,10 +15,10 @@ type Candidate=FeeRecognitionPeriod & {yearBS:string;monthNumber:number};
 /** Select only linked, not-yet-recognized monthly allocations in closed periods.
  * No images, student names, amounts or unlinked historical payments are loaded.
  */
-async function candidates(today:string,from:string,scope?:Scope) {
+async function candidates(today:string,scope?:Scope) {
   const schoolScope=scope?Prisma.sql`AND s.id=${scope.schoolId}`:Prisma.empty;
   const receiptScope=scope?.receiptNumber?Prisma.sql`AND p.receipt_number=${scope.receiptNumber}`:Prisma.empty;
-  const currentMonth=today.slice(0,7),startMonth=from.slice(0,7);
+  const currentMonth=today.slice(0,7);
   return prisma.$queryRaw<Candidate[]>`
     WITH periods AS (
       SELECT DISTINCT ay.school_id AS "schoolId",ay.id AS "academicYearId",ay.year_bs AS "yearBS",
@@ -35,18 +35,17 @@ async function candidates(today:string,from:string,scope?:Scope) {
     )
     SELECT DISTINCT "schoolId","academicYearId","yearBS",month,"monthNumber" FROM periods
     WHERE "monthNumber" IS NOT NULL AND ("yearBS"||'/'||lpad("monthNumber"::text,2,'0'))<${currentMonth}
-      AND (("yearBS"||'/'||lpad("monthNumber"::text,2,'0'))>=${startMonth} OR "receiptDate">=${from})
     ORDER BY "schoolId","yearBS","monthNumber"
   `;
 }
 
 export async function runAutomaticFeeRecognition({config=autoRecognitionConfig(),today=todayInNepalBS(),scope}:{config?:AutoRecognitionConfig;today?:string;scope?:Scope}={}) {
   const result={posted:0,skipped:0,blocked:0};
-  if(!config.enabled||!config.from||today<config.from)return result;
-  // Only a closed month may post. The cutoff applies to EACH receipt's
-  // recognition date (later of month-end and receipt date), not when the job runs.
-  const options={today,notBefore:config.from,automatic:true,receiptNumber:scope?.receiptNumber};
-  for(const candidate of await candidates(today,config.from,scope)) {
+  if(!config.enabled)return result;
+  // Only closed months may post. Recognition uses the later of period end
+  // and actual receipt date, regardless of when the job runs.
+  const options={today,automatic:true,receiptNumber:scope?.receiptNumber};
+  for(const candidate of await candidates(today,scope)) {
     const period:FeeRecognitionPeriod={schoolId:candidate.schoolId,academicYearId:candidate.academicYearId,month:candidate.month};
     try {
       const posted=await inSchoolTransaction(period.schoolId,async tx=>{

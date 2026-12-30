@@ -9,7 +9,7 @@ import {todayInNepalBS} from "../../modules/fees/payments/feeReceiptDate.service
 
 describe("Automatic monthly fee recognition",()=>{
   let a:Awaited<ReturnType<typeof seedSchoolContext>>,b:typeof a,auth:string,otherAuth:string,cat:string,otherCat:string;
-  const config={enabled:true,from:"2083/07/01"};
+  const config={enabled:true};
   const oldEnd=addDaysBS("2083/08/01",-1),nextEnd=addDaysBS("2083/09/01",-1);
   const run=(today:string,enabled=true)=>runAutomaticFeeRecognition({today,config:{...config,enabled}});
   const autoJournals=(schoolId=a.school.id)=>db.accountingJournal.findMany({where:{schoolId,narration:{startsWith:"Automatically recognize school fees ·"}},include:{lines:{include:{ledger:true}}},orderBy:{postingDate:"asc"}});
@@ -29,10 +29,13 @@ describe("Automatic monthly fee recognition",()=>{
     const x=await setup("AUTOFEEA"),y=await setup("AUTOFEEB");a=x.ctx;auth=x.auth;cat=x.cat;b=y.ctx;otherAuth=y.auth;otherCat=y.cat;
   });
   afterAll(async()=>{await cleanDatabase();await disconnectDatabase()});
-  it("fails closed without opt-in/cutoff, schedules once daily Nepal time",()=>{
-    expect(autoRecognitionConfig({})).toEqual({enabled:false,from:null});
-    expect(autoRecognitionConfig({AUTO_FEE_RECOGNITION_ENABLED:"true",AUTO_FEE_RECOGNITION_START_BS:"2083/99/01"})).toEqual({enabled:false,from:null});
-    expect(autoRecognitionConfig({AUTO_FEE_RECOGNITION_ENABLED:"true",AUTO_FEE_RECOGNITION_START_BS:"2083/07/01"})).toEqual(config);
+  it("defaults to automatic without a cutoff, supports test/emergency pause, schedules Nepal time",()=>{
+    expect(autoRecognitionConfig({})).toEqual(config);
+    expect(autoRecognitionConfig({NODE_ENV:"production"})).toEqual(config);
+    expect(autoRecognitionConfig({NODE_ENV:"development"})).toEqual(config);
+    expect(autoRecognitionConfig({NODE_ENV:"test"})).toEqual({enabled:false});
+    expect(autoRecognitionConfig({AUTO_FEE_RECOGNITION_ENABLED:"false"})).toEqual({enabled:false});
+    expect(autoRecognitionConfig({NODE_ENV:"test",AUTO_FEE_RECOGNITION_ENABLED:"true"})).toEqual(config);
     // 18:25 UTC = next Nepal day 00:10.
     expect(msUntilNextRecognitionSweep(new Date("2026-12-29T18:24:00Z"))).toBe(60000);
     expect(msUntilNextRecognitionSweep(new Date("2026-12-29T18:25:00Z"))).toBe(86400000);
@@ -44,33 +47,34 @@ describe("Automatic monthly fee recognition",()=>{
     await pay(otherAuth,b,otherCat,b.student.id,["Kartik"],"2083/02/18");
     await db.school.update({where:{id:b.school.id},data:{isActive:false}});
     expect((await run("2083/08/01",false)).posted).toBe(0);
-    expect((await run(oldEnd)).posted).toBe(0);
+    expect((await run(oldEnd)).posted).toBe(1);
+    expect(await db.feePayment.findFirst({where:{academicYearId:a.year.id,paidMonth:"Baisakh"}})).toMatchObject({recognitionJournalId:expect.any(String)});
     const receipts=await db.accountingJournal.count({where:{schoolId:a.school.id,kind:"RECEIPT"}});
     const results=await Promise.all([run("2083/08/01"),run("2083/08/01")]);
     expect(results.reduce((n,r)=>n+r.posted,0)).toBe(1);
     const journals=await autoJournals();
-    expect(journals).toHaveLength(1);expect(journals[0].postingDate).toBe(oldEnd);
-    expect(journals[0].lines.map(l=>[l.ledger.name,l.debit.toString(),l.credit.toString()])).toEqual([["School Fee Receipts Clearing","100","0"],["Tuition Income","0","100"]]);
+    expect(journals).toHaveLength(2);expect(journals[0].postingDate).toBe("2083/02/18");expect(journals[1].postingDate).toBe(oldEnd);
+    expect(journals[1].lines.map(l=>[l.ledger.name,l.debit.toString(),l.credit.toString()])).toEqual([["School Fee Receipts Clearing","100","0"],["Tuition Income","0","100"]]);
     const linked=await db.feePayment.findMany({where:{receiptNumber:receipt.receiptNumber,academicYearId:a.year.id},orderBy:{paidMonth:"asc"}});
     expect(linked.filter(p=>p.recognitionJournalId).map(p=>p.paidMonth)).toEqual(["Kartik"]);
     expect(await db.accountingJournal.count({where:{schoolId:a.school.id,kind:"RECEIPT"}})).toBe(receipts);
-    expect(await db.auditLog.count({where:{action:"FEE_INCOME_AUTO_RECOGNIZED",entityId:journals[0].id}})).toBe(1);
+    expect(await db.auditLog.count({where:{action:"FEE_INCOME_AUTO_RECOGNIZED",entityId:journals[1].id}})).toBe(1);
     expect(await autoJournals(b.school.id)).toEqual([]);
     const response=await request(app).get("/accounting/fee-recognition").set("Authorization",auth).query({academicYearId:a.year.id,month:"Kartik"}).expect(200);
     expect(response.body.data).toMatchObject({recognized:"100.00",total:"0.00"});
   });
-  it("catches up subsequent month, keeps future tuition and pre-cutoff entries untouched",async()=>{
+  it("catches up each historical month automatically while leaving future tuition untouched",async()=>{
     expect((await run("2083/09/01")).posted).toBe(1);
     const journals=await autoJournals();
-    expect(journals.map(j=>j.postingDate)).toEqual([oldEnd,nextEnd]);
+    expect(journals.map(j=>j.postingDate)).toEqual(["2083/02/18",oldEnd,nextEnd]);
     expect(await db.feePayment.findFirst({where:{academicYearId:a.year.id,paidMonth:"Poush"}})).toMatchObject({recognitionJournalId:null});
-    expect(await db.feePayment.findFirst({where:{academicYearId:a.year.id,paidMonth:"Baisakh"}})).toMatchObject({recognitionJournalId:null});
+    expect(await db.feePayment.findFirst({where:{academicYearId:a.year.id,paidMonth:"Baisakh"}})).toMatchObject({recognitionJournalId:expect.any(String)});
     expect((await run("2083/09/01")).posted).toBe(0);
   });
   it("recognizes newly collected late tuition after receipt commit on its actual date, not the historical month",async()=>{
     const late=await createTestStudent(a.section.id,{name:"Late payer",rollNo:17});
-    const formerEnabled=process.env.AUTO_FEE_RECOGNITION_ENABLED,formerFrom=process.env.AUTO_FEE_RECOGNITION_START_BS;
-    process.env.AUTO_FEE_RECOGNITION_ENABLED="true";process.env.AUTO_FEE_RECOGNITION_START_BS=config.from;
+    const formerEnabled=process.env.AUTO_FEE_RECOGNITION_ENABLED;
+    process.env.AUTO_FEE_RECOGNITION_ENABLED="true";
     try{
       const result=await pay(auth,a,cat,late.id,["Kartik"],"2083/09/10");
       const row=await db.feePayment.findFirstOrThrow({where:{academicYearId:a.year.id,receiptNumber:result.receiptNumber}});
@@ -83,7 +87,6 @@ describe("Automatic monthly fee recognition",()=>{
       expect((await run(todayInNepalBS())).posted).toBe(0);
     }finally{
       if(formerEnabled===undefined)delete process.env.AUTO_FEE_RECOGNITION_ENABLED;else process.env.AUTO_FEE_RECOGNITION_ENABLED=formerEnabled;
-      if(formerFrom===undefined)delete process.env.AUTO_FEE_RECOGNITION_START_BS;else process.env.AUTO_FEE_RECOGNITION_START_BS=formerFrom;
     }
   });
   it("respects suspension and downgrade/read-only when automatic processing runs",async()=>{
@@ -103,8 +106,8 @@ describe("Automatic monthly fee recognition",()=>{
     const bytes=await sharp({create:{width:100,height:100,channels:3,background:"white"}}).png().toBuffer();
     const image="data:image/png;base64,"+bytes.toString("base64");
     await db.school.update({where:{id:a.school.id},data:{parentBankQr:image,parentBankLabel:"Synthetic bank"}});
-    const previous={enabled:process.env.AUTO_FEE_RECOGNITION_ENABLED,from:process.env.AUTO_FEE_RECOGNITION_START_BS};
-    process.env.AUTO_FEE_RECOGNITION_ENABLED="true";process.env.AUTO_FEE_RECOGNITION_START_BS=config.from;
+    const previous={enabled:process.env.AUTO_FEE_RECOGNITION_ENABLED};
+    process.env.AUTO_FEE_RECOGNITION_ENABLED="true";
     try {
       const p=await request(app).post("/parent-portal/family/"+student.id+"/proofs").set("Authorization",parent).send({reference:"AUTO-PARENT-QA",amount:100,image}).expect(200);
       expect(await db.feePayment.count({where:{studentId:student.id}})).toBe(0);
@@ -116,7 +119,6 @@ describe("Automatic monthly fee recognition",()=>{
       expect(await db.feePayment.count({where:{studentId:student.id}})).toBe(1);
     }finally{
       if(previous.enabled===undefined)delete process.env.AUTO_FEE_RECOGNITION_ENABLED;else process.env.AUTO_FEE_RECOGNITION_ENABLED=previous.enabled;
-      if(previous.from===undefined)delete process.env.AUTO_FEE_RECOGNITION_START_BS;else process.env.AUTO_FEE_RECOGNITION_START_BS=previous.from;
     }
   });
   it("catches up late payments for old billing periods on their distinct receipt dates",async()=>{

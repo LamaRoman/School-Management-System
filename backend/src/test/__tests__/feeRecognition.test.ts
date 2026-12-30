@@ -1,3 +1,4 @@
+import { runAutomaticFeeRecognition } from "../../modules/fees/accounting/autoFeeRecognition.service";
 import request from "supertest";
 import * as receiptCalendar from "../../modules/fees/payments/feeReceiptDate.service";
 import {
@@ -84,13 +85,15 @@ it("recognizes a Jestha advance for Kartik in Mangsir, and for Mangsir in Poush,
   await post("Kartik", kartik.fingerprint, admin).expect(403);
   await request(app).get(endpoint).set("Authorization", auth).query({ academicYearId: other.year.id, month: "Kartik" }).expect(404);
 
-  const submissions = await Promise.all([post("Kartik", kartik.fingerprint), post("Kartik", kartik.fingerprint)]);
-  expect(submissions.map(result => result.status).sort()).toEqual([200, 201]);
-  const recognized = submissions[0].body.data;
-  expect(submissions[1].body.data.id).toBe(recognized.id);
+  await post("Kartik", kartik.fingerprint).expect(409);
+  const run = () => runAutomaticFeeRecognition({config:{enabled:true},scope:{schoolId:demo.school.id}});
+  const sweeps = await Promise.all([run(),run()]);
+  expect(sweeps.reduce((n,r)=>n+r.posted,0)).toBe(1);
+  const recognized = await fixturePrisma.accountingJournal.findFirstOrThrow({where:{schoolId:demo.school.id,kind:"JOURNAL",postingDate:kartik.periodEnd},include:{lines:{include:{ledger:true}}}});
+  const recognizedLines=recognized.lines.map(l=>({...l,debit:l.debit.toString(),credit:l.credit.toString()}));
   expect(recognized).toMatchObject({ kind: "JOURNAL", feeReceiptNumber: null, postingDate: kartik.periodEnd });
   expect(recognized.lines).toHaveLength(3);
-  expect(recognized.lines).toEqual(expect.arrayContaining([
+  expect(recognizedLines).toEqual(expect.arrayContaining([
     expect.objectContaining({ ledger: expect.objectContaining({ name: "School Fee Receipts Clearing" }), debit: "1150.25" }),
     expect.objectContaining({ ledger: expect.objectContaining({ name: "Tuition Fee Income" }), credit: "1080" }),
     expect.objectContaining({ ledger: expect.objectContaining({ name: "Food Fee Income" }), credit: "70.25" }),
@@ -128,7 +131,8 @@ it("recognizes a Jestha advance for Kartik in Mangsir, and for Mangsir in Poush,
   clock.mockReturnValue("2083/09/01");
   const closedMangsir = await preview("Mangsir");
   expect(closedMangsir).toMatchObject({ closed: true, total: "1150.25" });
-  await post("Mangsir", closedMangsir.fingerprint).expect(201);
+  await post("Mangsir", closedMangsir.fingerprint).expect(409);
+  expect((await run()).posted).toBe(1);
   const end = { from: receiptDate, to: "2083/09/01" };
   const both = await get("/accounting/financial-statements", end);
   expect(both.profitAndLoss.totalIncome).toBe("2300.50");

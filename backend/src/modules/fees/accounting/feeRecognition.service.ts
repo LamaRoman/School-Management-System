@@ -16,7 +16,7 @@ export interface FeeRecognitionPeriod {
   month: string;
 }
 
-export type RecognitionOptions = { today?: string; notBefore?: string; postingDate?: string; receiptNumber?: string; automatic?: boolean };
+export type RecognitionOptions = { today?: string; postingDate?: string; receiptNumber?: string; automatic?: boolean };
 const zero = new Prisma.Decimal(0);
 const digest = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 const recognitionKey = (fingerprint: string) => `fee-recognition:${fingerprint}`;
@@ -60,7 +60,6 @@ export async function previewFeeRecognition(tx: Prisma.TransactionClient, period
     }
     // A late receipt is recognized no earlier than its recording date.
     const eligibleDate = receiptDate > periodEnd ? receiptDate : periodEnd;
-    if(options.notBefore && eligibleDate < options.notBefore) continue;
     if(options.postingDate && eligibleDate !== options.postingDate) continue;
     postingDates.add(eligibleDate);
     if (eligibleDate > postingDate) postingDate = eligibleDate;

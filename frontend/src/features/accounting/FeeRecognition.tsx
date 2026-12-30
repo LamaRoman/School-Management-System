@@ -2,8 +2,7 @@
 
 import Link from "next/link";
 import { useState } from "react";
-import useSWR, { useSWRConfig } from "swr";
-import { api } from "@/lib/api";
+import useSWR from "swr";
 import { BS_MONTH_NAMES, formatBSDateLong, getTodayBSParts } from "@/lib/bsDate";
 import type { AcademicYear } from "@/hooks/useReferenceData";
 import { FeeReceiptParties, type ReceiptParties } from "./FeeReceiptParties";
@@ -14,7 +13,6 @@ interface LinkedFeeReceipt extends ReceiptParties { paymentDate: string }
 interface Preview {
   closed: boolean;
   automaticEnabled?:boolean;
-  automaticFrom?:string|null;
   periodEnd: string;
   postingDate: string;
   total: string;
@@ -25,7 +23,6 @@ interface Preview {
   receiptNumbers: string[];
   receiptParties?: Record<string, LinkedFeeReceipt>;
   vouchers: { number: number; postingDate: string; receipts: string[] }[];
-  fingerprint: string;
 }
 
 const endpoint = "/accounting/fee-recognition";
@@ -51,14 +48,10 @@ function LinkedReceiptRows({ numbers, parties }: { numbers: string[]; parties?: 
   );
 }
 
-export function FeeRecognition({ readOnly }: { readOnly: boolean }) {
+export function FeeRecognition() {
   const years = useSWR<AcademicYear[]>("/academic-years");
   const [yearId, setYearId] = useState("");
   const [month, setMonth] = useState(() => BS_MONTH_NAMES[(getTodayBSParts().month + 10) % 12]);
-  const [saving, setSaving] = useState(false);
-  const [notice, setNotice] = useState("");
-  const [error, setError] = useState("");
-  const { mutate } = useSWRConfig();
   const today = getTodayBSParts();
   const defaultYear = String(today.year - (today.month === 1 ? 1 : 0));
   const selectedYear = yearId || years.data?.find(year => year.yearBS === defaultYear)?.id
@@ -66,30 +59,6 @@ export function FeeRecognition({ readOnly }: { readOnly: boolean }) {
   const query = new URLSearchParams({ academicYearId: selectedYear, month });
   const preview = useSWR<Preview>(selectedYear ? `${endpoint}?${query}` : null);
   const data = preview.data;
-
-  async function post() {
-    if (!data?.closed || data.total === "0.00" || saving) return;
-    setSaving(true);
-    setNotice("");
-    setError("");
-    try {
-      const journal = await api.post<{ kind: "JOURNAL"; number: number }>(endpoint, {
-        academicYearId: selectedYear, month, fingerprint: data.fingerprint,
-      });
-      setNotice(`Posted ${voucherReference(journal)} for ${month}.`);
-      void mutate(key => typeof key === "string" && key.startsWith("/accounting/"));
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Could not recognize fees.");
-      void preview.mutate();
-    } finally {
-      setSaving(false);
-    }
-  }
-
-  function resetMessages() {
-    setError("");
-    setNotice("");
-  }
 
   return (
     <section className="card space-y-4 p-4 sm:p-6">
@@ -99,21 +68,19 @@ export function FeeRecognition({ readOnly }: { readOnly: boolean }) {
         : years.isLoading ? <p role="status" className="text-sm text-slate-600">Loading academic years…</p>
         : !selectedYear ? <p className="text-sm text-slate-600">Set up an academic year to view fee recognition.</p>
         : <div className="grid max-w-lg gap-3 sm:grid-cols-2">
-          <label className="label">Academic year<select className="input mt-1" value={selectedYear} disabled={saving} onChange={event => {
+          <label className="label">Academic year<select className="input mt-1" value={selectedYear} onChange={event => {
             setYearId(event.target.value);
-            resetMessages();
           }}>{years.data?.map(year => <option key={year.id} value={year.id}>{year.yearBS}</option>)}</select></label>
-          <label className="label">Fee month<select className="input mt-1" value={month} disabled={saving} onChange={event => {
+          <label className="label">Fee month<select className="input mt-1" value={month} onChange={event => {
             setMonth(event.target.value);
-            resetMessages();
           }}>{BS_MONTH_NAMES.map(name => <option key={name}>{name}</option>)}</select></label>
         </div>}
       {preview.isLoading && <p role="status" className="text-sm text-slate-600">Loading fee receipts…</p>}
       {preview.error && <p role="alert" className="text-sm text-red-700">{preview.error.message} <button className="underline" onClick={() => void preview.mutate()}>Retry</button></p>}
       {data && (
         <>
-          {data.automaticEnabled ? <p className="rounded-lg bg-teal-50 p-3 text-sm text-teal-900"><strong>Automatic recognition enabled.</strong> The system posts eligible monthly collections after month-end and catches up on late payments. Effective from {data.automaticFrom} B.S. Older entries before this date are not automatically changed.</p>:<p className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900">Automatic recognition is not enabled in this environment. Existing manual review remains available.</p>}
-          {!data.closed && <p className="rounded bg-amber-50 p-3 text-sm text-amber-900">Posting opens after {formatBSDateLong(data.periodEnd)}.</p>}
+          {data.automaticEnabled ? <p className="rounded-lg bg-teal-50 p-3 text-sm text-teal-900"><strong>Automatic recognition enabled.</strong> Eligible monthly fees are recognized when the billed month closes, including late receipts. No manual posting is needed.</p> : <p role="status" className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900">Automatic recognition is temporarily unavailable. Contact support if this persists.</p>}
+          {!data.closed && <p className="rounded bg-slate-50 p-3 text-sm text-slate-700">This month is still open. Income will be recognized after {formatBSDateLong(data.periodEnd)}.</p>}
           <dl className="grid max-w-lg grid-cols-2 gap-3 text-sm">
             <div><dt className="text-slate-600">Collected to recognize</dt><dd className="font-semibold">{formatMoney(data.total)}</dd></div>
             <div><dt className="text-slate-600">Already recognized</dt><dd className="font-semibold">{formatMoney(data.recognized)}</dd></div>
@@ -141,21 +108,11 @@ export function FeeRecognition({ readOnly }: { readOnly: boolean }) {
               </details>
             </li>)}
           </ul>}
-          {data.legacyTotal !== "0.00" && <p className="text-sm text-amber-900">{formatMoney(data.legacyTotal)} has no linked accounting receipt and needs separate review.</p>}
+          {data.legacyTotal !== "0.00" && <p className="text-sm text-amber-900">{formatMoney(data.legacyTotal)} has no linked accounting receipt and is excluded from automatic recognition.</p>}
           {data.futureReceiptTotal !== "0.00" && <p className="text-sm text-slate-600">{formatMoney(data.futureReceiptTotal)} is on receipts dated after today.</p>}
-          {data.automaticEnabled&&data.closed&&data.total!=="0.00"&&<p className="text-sm text-slate-600">Eligible receipts are picked up automatically. If an amount remains after the next sweep, review the clearing balance or any pre-activation entries.</p>}
-          {!readOnly && data.closed && data.total !== "0.00" && (!data.automaticEnabled || (data.automaticFrom&&data.periodEnd<data.automaticFrom)) && (
-            <div className="flex flex-wrap items-center gap-3">
-              <button type="button" className="btn-primary text-sm" disabled={saving || preview.isValidating || Boolean(preview.error)} onClick={() => void post()}>
-                {saving ? "Posting…" : "Post Fee Income"}
-              </button>
-              <p className="text-sm text-slate-600">Posting date {formatBSDateLong(data.postingDate)}</p>
-            </div>
-          )}
+          {data.automaticEnabled && data.closed && data.total !== "0.00" && <p className="text-sm text-slate-600">Eligible receipts will be processed automatically. If the amount remains after the next sweep, contact support.</p>}
         </>
       )}
-      {notice && <p role="status" className="text-sm text-emerald-800">{notice}</p>}
-      {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
     </section>
   );
 }

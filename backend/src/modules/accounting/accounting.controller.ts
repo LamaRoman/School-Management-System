@@ -1,3 +1,4 @@
+import { ConflictError } from "../../errors/ConflictError";
 import type { Request,Response } from "express";
 import { sendSuccess } from "../../shared/http/response";
 import { getSchoolId } from "../auth/auth";
@@ -8,9 +9,8 @@ export async function previewRecognition(req: Request, res: Response) {
   sendSuccess(res, await service.previewRecognition(getSchoolId(req), validation.feeRecognitionPeriod.parse(req.query)));
 }
 
-export async function postRecognition(req: Request, res: Response) {
-  const result = await service.postRecognition(getSchoolId(req), req.user!, req.body);
-  sendSuccess(res, result.journal, result.created ? 201 : 200);
+export async function postRecognition(_req: Request, _res: Response) {
+  throw new ConflictError("Fee income is recognized automatically; manual posting is not available.");
 }
 
 export async function listLedgers(req: Request, res: Response) {

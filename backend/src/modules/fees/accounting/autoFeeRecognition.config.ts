@@ -1,12 +1,10 @@
-import { assertPostingDate } from "../../accounting/accounting.service";
-
-export type AutoRecognitionConfig = {enabled:boolean;from:string|null};
-/** Explicit opt-in and cutoff protect previously closed books during deployment. */
+export type AutoRecognitionConfig = {enabled:boolean};
+/** The ordinary workflow is automatic in development and production. The
+ * explicit false switch is for isolated tests and emergency operator recovery,
+ * not a user-facing setting. No date cutoff is required. */
 export function autoRecognitionConfig(environment:NodeJS.ProcessEnv=process.env):AutoRecognitionConfig {
-  if(environment.AUTO_FEE_RECOGNITION_ENABLED!=="true")return {enabled:false,from:null};
-  const from=environment.AUTO_FEE_RECOGNITION_START_BS?.trim();
-  if(!from)return {enabled:false,from:null};
-  try {assertPostingDate(from);return {enabled:true,from};} catch {return {enabled:false,from:null};}
+  return {enabled:environment.AUTO_FEE_RECOGNITION_ENABLED!=="false" &&
+    (environment.NODE_ENV!=="test" || environment.AUTO_FEE_RECOGNITION_ENABLED==="true")};
 }
 /** A single lightweight sweep each Nepal day, shortly after the date changes. */
 export function msUntilNextRecognitionSweep(now=new Date()) {

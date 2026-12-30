@@ -118,7 +118,7 @@ A Super Admin may withdraw a scheduled deletion before the exact deadline; recor
 
 ### Automatic monthly fee income recognition (local pending release)
 
-- `AUTO_FEE_RECOGNITION_ENABLED=true` **and** a valid `AUTO_FEE_RECOGNITION_START_BS=YYYY/MM/DD` are required. Leave both unset during local development and production migration verification; enable only after reviewing the intended cutoff.
+- Automatic monthly recognition is enabled by default in normal local and production runtime. No activation date is required. Explicit `AUTO_FEE_RECOGNITION_ENABLED=false` pauses the scheduler for isolated testing or emergency operator recovery; the accountant never sees a manual posting option.
 - At startup and once daily shortly after Nepal midnight, the existing API processes eligible accounting-backed monthly fee receipts after their billing month closes. Monthly income posts on the period's final day, or the actual receipt date if paid later. New late receipts also trigger a best-effort catch-up only after the payment/parent approval transaction commits.
-- The cutoff applies to each allocation's recognition date; earlier historical postings are not silently rewritten. Already linked, corrected, non-monthly, unlinked historical or future receipts are not automatically recognized.
+- Every eligible, unrecognized linked monthly payment is processed even when paid in a past period; existing recognized journals are never reposted. Corrected, non-monthly, unlinked historical or future receipts are excluded. The manual posting endpoint rejects requests.
 - Only active schools with writable accounting entitlement are processed. Books locking, existing recognition links, journal fingerprint and clearing balance validation prevent duplicate or overdrawn entries. A blocked batch remains pending for review. Automatic journals and audit actions are explicitly marked; the required creator reference points to the originating receipt's actor.
