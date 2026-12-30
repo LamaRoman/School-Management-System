@@ -166,7 +166,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
         {/* Logo */}
         <div className="px-5 py-4 border-b border-slate-100 flex items-start justify-between">
           <div>
-            <h1 className="font-display font-bold text-sm leading-tight text-primary">Zentara <span className="text-accent-light">शिक्षा</span></h1>
+            <h1 className="font-display font-bold text-xl leading-tight text-primary">Zentara <span className="text-accent-light">शिक्षा</span></h1>
             <p className="text-xs text-slate-600 font-medium mt-1">Admin Panel</p>
           </div>
           <button onClick={() => setNavOpen(false)} className="p-1 -m-1 hover:bg-[#f5f7fa] rounded-lg lg:hidden" aria-label="Close menu">
@@ -262,7 +262,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
           <button onClick={() => setNavOpen(true)} className="p-1 -m-1 hover:bg-[#f5f7fa] rounded-lg" aria-label="Open menu" aria-expanded={navOpen}>
             <Menu size={22} />
           </button>
-          <span className="font-display font-bold text-sm">Zentara <span className="text-accent-light">शिक्षा</span></span>
+          <span className="font-display font-bold text-lg">Zentara <span className="text-accent-light">शिक्षा</span></span>
         </div>
         <div className={`max-w-7xl mx-auto p-4 sm:p-6 ${pathname === "/admin" ? "lg:px-6" : "lg:px-8"} ${useWorkspaceStyle ? styles.workspace : ""}`}>
           {authorized ? subscription ? <>

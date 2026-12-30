@@ -1,5 +1,5 @@
 "use client";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import useSWR from "swr";
 import { api, getErrorMessage } from "@/lib/api";
 import toast from "react-hot-toast";
@@ -27,11 +27,14 @@ export default function TeacherAssignmentsPage() {
     const [selectedGrade, setSelectedGrade] = useState("");
     const [selectedSection, setSelectedSection] = useState("");
     const [showForm, setShowForm] = useState(false);
+    const [submitting, setSubmitting] = useState(false);
+    const submitLock = useRef(false);
 
     const [form, setForm] = useState({
         teacherId: "",
         sectionId: "",
         subjectId: "",
+        subjectIds: [] as string[],
         isClassTeacher: false,
         isTemporary: false,
         expiresAt: "",
@@ -54,11 +57,9 @@ export default function TeacherAssignmentsPage() {
     // whichever subjectId is picked from it, so a stale list is a route to a
     // cross-grade assignment — which then gates who may enter marks for what.
     // (The server refuses one since S4; this keeps it from being offered.)
-    const subjectsGradeId =
-        selectedGrade ||
-        grades.find((g) => g.sections.some((s) => s.id === form.sectionId))?.id ||
-        "";
-    const { data: subjectsData } = useSWR<Subject[]>(
+    const formSectionId = form.sectionId || selectedSection;
+    const subjectsGradeId = grades.find((g) => g.sections.some((s) => s.id === formSectionId))?.id || "";
+    const { data: subjectsData, isLoading: loadingSubjects, error: subjectsError } = useSWR<Subject[]>(
         subjectsGradeId ? `/subjects?gradeId=${subjectsGradeId}` : null
     );
     const subjects = subjectsData ?? [];
@@ -66,30 +67,49 @@ export default function TeacherAssignmentsPage() {
     const currentGrade = grades.find((g) => g.id === selectedGrade);
     const sections = currentGrade?.sections || [];
 
+    const handleSectionChange = (sectionId: string) => {
+        setSelectedSection(sectionId);
+        setForm(previous => ({ ...previous, sectionId, subjectId: "", subjectIds: [] }));
+    };
+
     const handleGradeChange = (gId: string) => {
         setSelectedGrade(gId);
-        setSelectedSection("");
         const g = grades.find((gr) => gr.id === gId);
-        if (g?.sections?.length) setSelectedSection(g.sections[0].id);
+        handleSectionChange(g?.sections?.[0]?.id || "");
     };
 
     const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault();
+        if (submitLock.current) return;
+        const selectedSubjects = form.isClassTeacher ? form.subjectIds : [form.subjectId];
+        if (selectedSubjects.length && (loadingSubjects || subjectsError || selectedSubjects.some(id => !subjects.some(s => s.id === id)))) {
+            toast.error("Choose subjects from the selected section's grade.");
+            return;
+        }
+        const combined = form.isClassTeacher && form.subjectIds.length > 0;
+        submitLock.current = true;
+        setSubmitting(true);
         try {
-            await api.post("/teacher-assignments", {
+            await api.post(combined ? "/teacher-assignments/class-with-subjects" : "/teacher-assignments", {
                 teacherId: form.teacherId,
-                sectionId: form.sectionId || selectedSection,
+                sectionId: formSectionId,
                 subjectId: form.isClassTeacher ? null : (form.subjectId || null),
+                ...(combined ? { subjectIds: form.subjectIds } : {}),
                 isClassTeacher: form.isClassTeacher,
                 isTemporary: form.isTemporary,
                 expiresAt: form.isTemporary && form.expiresAt ? form.expiresAt : null,
             });
-            toast.success(form.isClassTeacher ? "Class teacher assigned" : "Subject teacher assigned");
+            toast.success(combined ? "Class teacher and subjects assigned" : form.isClassTeacher ? "Class teacher assigned" : "Subject teacher assigned");
+            setSelectedGrade(subjectsGradeId);
+            setSelectedSection(formSectionId);
             setShowForm(false);
-            setForm({ teacherId: "", sectionId: "", subjectId: "", isClassTeacher: false, isTemporary: false, expiresAt: "" });
+            setForm({ teacherId: "", sectionId: "", subjectId: "", subjectIds: [], isClassTeacher: false, isTemporary: false, expiresAt: "" });
             fetchAssignments();
         } catch (err) {
             toast.error(getErrorMessage(err));
+        } finally {
+            submitLock.current = false;
+            setSubmitting(false);
         }
     };
 
@@ -119,7 +139,7 @@ export default function TeacherAssignmentsPage() {
                     <h1 className="text-2xl font-display font-bold text-primary">Teacher Assignments</h1>
                     <p className="text-sm text-gray-500 mt-1">Assign class teachers and subject teachers to sections</p>
                 </div>
-                <button onClick={() => setShowForm(!showForm)} className="btn-primary">
+                <button onClick={() => setShowForm(!showForm)} disabled={submitting} className="btn-primary">
                     <Plus size={16} /> Assign Teacher
                 </button>
             </div>
@@ -127,7 +147,7 @@ export default function TeacherAssignmentsPage() {
             {/* Grade + Section selector */}
             <div className="flex flex-wrap gap-2 mb-4">
                 {grades.map((g) => (
-                    <button key={g.id} onClick={() => handleGradeChange(g.id)}
+                    <button key={g.id} onClick={() => handleGradeChange(g.id)} disabled={submitting}
                         className={`px-3 py-1.5 rounded-lg text-sm font-medium transition-all ${selectedGrade === g.id ? "bg-primary text-white" : "bg-white border border-gray-200 text-gray-600 hover:border-primary"}`}>
                         {g.name}
                     </button>
@@ -136,7 +156,7 @@ export default function TeacherAssignmentsPage() {
             {sections.length > 0 && (
                 <div className="flex flex-wrap gap-2 mb-6">
                     {sections.map((sec) => (
-                        <button key={sec.id} onClick={() => setSelectedSection(sec.id)}
+                        <button key={sec.id} onClick={() => handleSectionChange(sec.id)} disabled={submitting}
                             className={`px-3 py-1 rounded-md text-xs font-medium transition-all ${selectedSection === sec.id ? "bg-accent text-white" : "bg-white border border-gray-200 text-gray-500 hover:border-accent"}`}>
                             Section {sec.name}
                         </button>
@@ -149,12 +169,13 @@ export default function TeacherAssignmentsPage() {
                 <div className="card p-5 mb-6">
                     <div className="flex items-center justify-between mb-4">
                         <h3 className="font-semibold text-primary">Assign Teacher</h3>
-                        <button onClick={() => setShowForm(false)} className="text-gray-400 hover:text-gray-600"><X size={18} /></button>
+                        <button onClick={() => setShowForm(false)} disabled={submitting} className="text-gray-400 hover:text-gray-600"><X size={18} /></button>
                     </div>
-                    <form onSubmit={handleSubmit} className="grid grid-cols-2 md:grid-cols-3 gap-4">
+                    <form onSubmit={handleSubmit}>
+                    <fieldset disabled={submitting} className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-4">
                         <div>
-                            <label className="label">Teacher</label>
-                            <select className="input" value={form.teacherId} onChange={(e) => setForm({ ...form, teacherId: e.target.value })} required>
+                            <label className="label" htmlFor="assignment-teacher">Teacher</label>
+                            <select id="assignment-teacher" className="input" value={form.teacherId} onChange={(e) => setForm({ ...form, teacherId: e.target.value })} required>
                                 <option value="">Select Teacher</option>
                                 {teachers.map((t) => (
                                     <option key={t.id} value={t.id}>{t.name}</option>
@@ -162,8 +183,8 @@ export default function TeacherAssignmentsPage() {
                             </select>
                         </div>
                         <div>
-                            <label className="label">Section</label>
-                            <select className="input" value={form.sectionId || selectedSection} onChange={(e) => setForm({ ...form, sectionId: e.target.value })} required>
+                            <label className="label" htmlFor="assignment-section">Section</label>
+                            <select id="assignment-section" className="input" value={formSectionId} onChange={(e) => setForm({ ...form, sectionId: e.target.value, subjectId: "", subjectIds: [] })} required>
                                 <option value="">Select Section</option>
                                 {grades.flatMap((g) =>
                                     (g.sections || []).map((s) => (
@@ -173,17 +194,33 @@ export default function TeacherAssignmentsPage() {
                             </select>
                         </div>
                         <div>
-                            <label className="label">Assignment Type</label>
-                            <select className="input" value={form.isClassTeacher ? "class" : "subject"}
-                                onChange={(e) => setForm({ ...form, isClassTeacher: e.target.value === "class", subjectId: "" })}>
+                            <label className="label" htmlFor="assignment-type">Assignment Type</label>
+                            <select id="assignment-type" className="input" value={form.isClassTeacher ? "class" : "subject"}
+                                onChange={(e) => setForm({ ...form, isClassTeacher: e.target.value === "class", subjectId: "", subjectIds: [] })}>
                                 <option value="subject">Subject Teacher</option>
                                 <option value="class">Class Teacher</option>
                             </select>
                         </div>
+                        {form.isClassTeacher && (
+                            <div className="col-span-full">
+                                <p className="label">Subjects taught (optional)</p>
+                                <p className="text-sm text-gray-500 mb-3">Select only the subjects this teacher teaches in the selected section.</p>
+                                {loadingSubjects ? <p className="text-sm text-gray-500">Loading subjects…</p> : subjectsError ? <p className="text-sm text-red-600">Subjects could not be loaded.</p> : subjects.length === 0 ? <p className="text-sm text-gray-500">No subjects configured for this grade.</p> : (
+                                    <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2">
+                                        {subjects.map(subject => (
+                                            <label key={subject.id} className={`flex items-center gap-2 rounded-lg border p-3 cursor-pointer ${form.subjectIds.includes(subject.id) ? "border-teal-600 bg-teal-50" : "border-gray-200"}`}>
+                                                <input type="checkbox" checked={form.subjectIds.includes(subject.id)} onChange={e => setForm(previous => ({ ...previous, subjectIds: e.target.checked ? [...previous.subjectIds, subject.id] : previous.subjectIds.filter(id => id !== subject.id) }))} />
+                                                {subject.name}
+                                            </label>
+                                        ))}
+                                    </div>
+                                )}
+                            </div>
+                        )}
                         {!form.isClassTeacher && (
                             <div>
-                                <label className="label">Subject</label>
-                                <select className="input" value={form.subjectId} onChange={(e) => setForm({ ...form, subjectId: e.target.value })} required={!form.isClassTeacher}>
+                                <label className="label" htmlFor="assignment-subject">Subject</label>
+                                <select id="assignment-subject" className="input" value={form.subjectId} onChange={(e) => setForm({ ...form, subjectId: e.target.value })} disabled={loadingSubjects || Boolean(subjectsError)} required={!form.isClassTeacher}>
                                     <option value="">Select Subject</option>
                                     {subjects.map((s) => (
                                         <option key={s.id} value={s.id}>{s.name}</option>
@@ -199,13 +236,14 @@ export default function TeacherAssignmentsPage() {
                         </div>
                         {form.isTemporary && (
                             <div>
-                                <label className="label">Expires On</label>
-                                <input type="date" className="input" value={form.expiresAt} onChange={(e) => setForm({ ...form, expiresAt: e.target.value })} />
+                                <label className="label" htmlFor="assignment-expires">Expires On</label>
+                                <input id="assignment-expires" type="date" className="input" value={form.expiresAt} onChange={(e) => setForm({ ...form, expiresAt: e.target.value })} />
                             </div>
                         )}
                         <div className="col-span-full flex justify-end">
-                            <button type="submit" className="btn-primary">Assign</button>
+                            <button type="submit" className="btn-primary" disabled={submitting || Boolean(!form.teacherId || !formSectionId || (!form.isClassTeacher && (!form.subjectId || loadingSubjects || subjectsError)))}>{submitting ? "Assigning…" : "Assign"}</button>
                         </div>
+                    </fieldset>
                     </form>
                 </div>
             )}

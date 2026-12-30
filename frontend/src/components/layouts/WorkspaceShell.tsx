@@ -32,7 +32,7 @@ export default function WorkspaceShell({
       <aside className={`fixed inset-y-0 left-0 z-40 flex w-60 shrink-0 flex-col border-r border-slate-200 bg-white font-sans text-slate-700 transition-transform duration-200 lg:sticky lg:top-0 lg:h-screen lg:translate-x-0 print:hidden ${navOpen ? "translate-x-0" : "-translate-x-full invisible lg:visible"}`}>
         <div className="flex items-start justify-between border-b border-slate-100 px-5 py-4">
           <div>
-            <div className="font-display text-sm font-bold leading-tight text-primary">Zentara <span className="text-accent-light">शिक्षा</span></div>
+            <div className="font-display text-xl font-bold leading-tight text-primary">Zentara <span className="text-accent-light">शिक्षा</span></div>
             <p className="mt-1 text-xs font-medium text-slate-600">{roleLabel}</p>
           </div>
           <button type="button" onClick={() => setNavOpen(false)} aria-label="Close menu" className="rounded-lg p-1 hover:bg-[#e4f2ee] lg:hidden"><X size={18}/></button>
@@ -61,7 +61,7 @@ export default function WorkspaceShell({
       <div className="min-w-0 flex-1 overflow-auto print:overflow-visible">
         <div className="sticky top-0 z-20 flex items-center gap-3 border-b border-slate-200 bg-white px-4 py-3 text-primary lg:hidden print:hidden">
           <button type="button" onClick={() => setNavOpen(true)} aria-label="Open menu" aria-expanded={navOpen} className="rounded-lg p-1 hover:bg-[#e4f2ee]"><Menu size={22}/></button>
-          <span className="font-display text-sm font-bold">Zentara <span className="text-accent-light">शिक्षा</span></span>
+          <span className="font-display text-lg font-bold">Zentara <span className="text-accent-light">शिक्षा</span></span>
           <span className="ml-auto text-xs font-medium text-slate-600">{roleLabel}</span>
         </div>
         <div className={`${padded ? "mx-auto max-w-7xl p-4 sm:p-6" : ""} ${useWorkspaceStyle ? styles.workspace : ""}`}>{children}</div>

@@ -92,6 +92,27 @@ export function create(schoolId: string, {
   });
 }
 
+// The existing scoped relation connects and database constraints apply to every row.
+// A single transaction means a failed subject grant cannot leave behind class access.
+export function createClassWithSubjects(schoolId: string, input: {
+  teacherId: string;
+  sectionId: string;
+  isTemporary: boolean;
+  expiresAt: Date | null;
+}, subjectIds: string[]) {
+  return prisma.$transaction([
+    create(schoolId, { ...input, subjectId: null, isClassTeacher: true }),
+    ...subjectIds.map(subjectId => create(schoolId, { ...input, subjectId, isClassTeacher: false })),
+  ]);
+}
+
+export function findAnySubjectAssignment(teacherId: string, sectionId: string, subjectIds: string[]) {
+  return prisma.teacherAssignment.findFirst({
+    where: { teacherId, sectionId, subjectId: { in: subjectIds } },
+    select: { id: true },
+  });
+}
+
 export function isUniqueConstraintError(error: unknown) {
   return error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002";
 }

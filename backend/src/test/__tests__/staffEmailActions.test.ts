@@ -21,6 +21,10 @@ function linkFor(email: string, pathname: string) {
   const url = new URL(mail[2].split("\n").find(line => line.startsWith("http"))!);
   expect(url.pathname).toBe(pathname);
   expect(url.search).toBe("");
+  expect(mail[3]).toContain(`href="${url.href}"`);
+  expect(mail[3]).toContain("Zentara शिक्षा".split(" ")[0]);
+  expect(mail[3]).toContain("शिक्षा");
+  expect(mail[3]).toContain(pathname === "/set-up-staff-account" ? "48 hours" : "10 minutes");
   return new URLSearchParams(url.hash.slice(1)).get("token")!;
 }
 
