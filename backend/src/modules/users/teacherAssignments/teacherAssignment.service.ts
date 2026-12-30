@@ -1,7 +1,7 @@
 import { BusinessRuleError } from "../../../errors/BusinessRuleError";
 import { ForbiddenError } from "../../../errors/ForbiddenError";
 import { NotFoundError } from "../../../errors/NotFoundError";
-import { verifySection, verifySubjectInSection, verifyTeacher } from "../../schools/schoolScope";
+import { verifySection, verifySubjectInSection, verifySubjectsInGrade, verifyTeacher } from "../../schools/schoolScope";
 import * as assignmentsRepository from "./teacherAssignment.repository";
 import type { CreateTeacherAssignment, TeacherAssignmentQuery } from "./teacherAssignment.validation";
 
@@ -67,9 +67,9 @@ export async function listMine(schoolId: string, teacherId: string) {
 }
 
 export async function create(schoolId: string, input: CreateTeacherAssignment) {
-  const { teacherId, sectionId, subjectId, isClassTeacher, isTemporary, expiresAt } = input;
+  const { teacherId, sectionId, subjectId, subjectIds = [], isClassTeacher, isTemporary, expiresAt } = input;
   await verifyTeacher(teacherId, schoolId);
-  await verifySection(sectionId, schoolId);
+  const section = await verifySection(sectionId, schoolId);
 
   if (isClassTeacher) {
     const existing = await assignmentsRepository.findSectionClassTeacher(sectionId);
@@ -77,6 +77,12 @@ export async function create(schoolId: string, input: CreateTeacherAssignment) {
       throw new BusinessRuleError("This teacher is already the class teacher for this section.");
     }
     if (existing) throw new BusinessRuleError(classTeacherTaken);
+    if (subjectIds.length) {
+      await verifySubjectsInGrade(subjectIds, section.gradeId);
+      if (await assignmentsRepository.findAnySubjectAssignment(teacherId, sectionId, subjectIds)) {
+        throw new BusinessRuleError("This teacher is already assigned to one of the selected subjects. No assignments were saved.");
+      }
+    }
   } else if (subjectId) {
     await verifySubjectInSection(subjectId, sectionId);
     if (await assignmentsRepository.findSubjectAssignment(teacherId, sectionId, subjectId)) {
@@ -85,6 +91,12 @@ export async function create(schoolId: string, input: CreateTeacherAssignment) {
   }
 
   try {
+    if (isClassTeacher && subjectIds.length) {
+      const [classAssignment] = await assignmentsRepository.createClassWithSubjects(schoolId, {
+        teacherId, sectionId, isTemporary, expiresAt: expiresAt ? new Date(expiresAt) : null,
+      }, subjectIds);
+      return classAssignment;
+    }
     return await assignmentsRepository.create(schoolId, {
       teacherId, sectionId, subjectId: isClassTeacher ? null : subjectId || null, isClassTeacher, isTemporary,
       expiresAt: expiresAt ? new Date(expiresAt) : null,
@@ -92,7 +104,7 @@ export async function create(schoolId: string, input: CreateTeacherAssignment) {
   } catch (error) {
     // The partial unique index also guards against concurrent class-teacher requests.
     if (isClassTeacher && assignmentsRepository.isUniqueConstraintError(error)) {
-      throw new BusinessRuleError(classTeacherTaken);
+      throw new BusinessRuleError(subjectIds.length ? "A class or selected subject assignment already exists. No assignments were saved." : classTeacherTaken);
     }
     throw error;
   }
