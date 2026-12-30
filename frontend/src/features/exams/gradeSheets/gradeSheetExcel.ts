@@ -162,7 +162,7 @@ export async function buildGradeSheetWorkbook(data: SheetData, context?: GradeSh
       cell.font={name:"Calibri",size:11,bold:isTrailing,color:{argb:TEXT}};
       if(isTrailing) cell.fill=fill(PALE);
       cell.alignment={horizontal:col===2?"left":"center",vertical:"middle",wrapText:col===2||typeof cell.value==="string"};
-      if(typeof cell.value==="number") cell.numFmt=Number.isInteger(cell.value)?"0":"0.00########";
+      if(typeof cell.value==="number") cell.numFmt=col===width?"0.00":Number.isInteger(cell.value)?"0":"0.00########";
     });
   }
   // Responsive Excel column widths: users can horizontally scroll dense sheets while names wrap.

@@ -151,7 +151,7 @@ export default function GradeSheet({ sectionId, academicYearId, examTypes }: Gra
                     {hasTotal(data) && (
                       <td className="px-3 py-2.5 border border-slate-200 text-center font-semibold">{totalCell(row, data)}</td>
                     )}
-                    <td className="px-3 py-2.5 border border-slate-200 text-center font-bold text-teal-800">{row.incomplete ? "—" : row.gpa ?? "—"}</td>
+                    <td className="px-3 py-2.5 border border-slate-200 text-center font-bold text-teal-800">{row.incomplete ? "—" : row.gpa?.toFixed(2) ?? "—"}</td>
                   </tr>
                 ))}
               </tbody>
