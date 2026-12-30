@@ -51,6 +51,7 @@ export default function MarksEntryPage() {
     setLoadedStatus("loading");
   }
   const marksStatus = marksPath ? loadedStatus : "idle";
+  const marksEditable = marksStatus === "ready" && !saving;
 
   useEffect(() => {
     if (!marksPath || !studentData) return;
@@ -79,6 +80,7 @@ export default function MarksEntryPage() {
   const hasPractical = currentAssignment ? currentAssignment.fullPracticalMarks > 0 : false;
 
   const updateMark = <K extends Exclude<keyof MarkEntry, "studentId">>(studentId: string, field: K, value: MarkEntry[K]) => {
+    if (!marksEditable) return;
     setMarks((prev) => ({
       ...prev,
       [studentId]: { ...prev[studentId], [field]: value },
@@ -86,7 +88,7 @@ export default function MarksEntryPage() {
   };
 
   const handleSave = async () => {
-    if (!currentAssignment || !selectedExam || marksStatus !== "ready") return;
+    if (!currentAssignment || !selectedExam || !marksEditable) return;
     setSaving(true);
     try {
       // Validate marks don't exceed full marks
@@ -170,7 +172,7 @@ export default function MarksEntryPage() {
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           <div>
             <label className="label">Class & Subject</label>
-            <select className="input" value={selectedAssignment} onChange={(e) => setSelectedAssignment(e.target.value)}>
+            <select className="input" disabled={saving} value={selectedAssignment} onChange={(e) => setSelectedAssignment(e.target.value)}>
               <option value="">Select Class & Subject</option>
               {Object.entries(groupedByGrade).map(([group, items]) => (
                 <optgroup key={group} label={group}>
@@ -185,7 +187,7 @@ export default function MarksEntryPage() {
           </div>
           <div>
             <label className="label">Exam</label>
-            <select className="input" value={selectedExam} onChange={(e) => setSelectedExam(e.target.value)}>
+            <select className="input" disabled={saving} value={selectedExam} onChange={(e) => setSelectedExam(e.target.value)}>
               <option value="">Select Exam</option>
               {examTypes.map((e) => (
                 <option key={e.id} value={e.id}>{e.name}</option>
@@ -211,10 +213,12 @@ export default function MarksEntryPage() {
             <div className="text-sm text-gray-500">
               {students.length} students
             </div>
-            <button onClick={handleSave} disabled={saving || marksStatus !== "ready"} className="btn-primary">
+            <button onClick={handleSave} disabled={!marksEditable} className="btn-primary">
               <Save size={16} /> {saving ? "Saving..." : "Save Marks"}
             </button>
           </div>
+
+          {marksStatus === "loading" && <p role="status" className="mb-3 text-sm text-slate-600">Loading existing marks… Editing is available once they are ready.</p>}
 
           {marksStatus === "error" && (
             <div className="card p-4 mb-4 border-red-200 bg-red-50 text-sm text-red-700 flex items-center justify-between gap-3">
@@ -238,7 +242,7 @@ export default function MarksEntryPage() {
                       <span className="font-medium text-gray-700">{s.name}</span>
                     </div>
                     <label className="flex items-center gap-2 text-xs text-gray-500 shrink-0 py-1 pl-2 cursor-pointer">
-                      <input type="checkbox" checked={m.isAbsent} className="rounded h-5 w-5"
+                      <input type="checkbox" checked={m.isAbsent} disabled={!marksEditable} className="rounded h-5 w-5"
                         onChange={(e) => updateMark(s.id, "isAbsent", e.target.checked)} />
                       Absent
                     </label>
@@ -248,7 +252,7 @@ export default function MarksEntryPage() {
                       <label className="text-[11px] text-gray-500">Theory (/{currentAssignment?.fullTheoryMarks})</label>
                       <input type="number" inputMode="decimal" min={0} max={currentAssignment?.fullTheoryMarks}
                         className={inputCls(over(m.theoryMarks, currentAssignment?.fullTheoryMarks))}
-                        value={m.theoryMarks ?? ""} disabled={m.isAbsent}
+                        value={m.theoryMarks ?? ""} disabled={!marksEditable || m.isAbsent}
                         onChange={(e) => updateMark(s.id, "theoryMarks", e.target.value ? parseFloat(e.target.value) : null)} />
                     </div>
                     {hasPractical && (
@@ -256,7 +260,7 @@ export default function MarksEntryPage() {
                         <label className="text-[11px] text-gray-500">Practical (/{currentAssignment?.fullPracticalMarks})</label>
                         <input type="number" inputMode="decimal" min={0} max={currentAssignment?.fullPracticalMarks}
                           className={inputCls(over(m.practicalMarks, currentAssignment?.fullPracticalMarks))}
-                          value={m.practicalMarks ?? ""} disabled={m.isAbsent}
+                          value={m.practicalMarks ?? ""} disabled={!marksEditable || m.isAbsent}
                           onChange={(e) => updateMark(s.id, "practicalMarks", e.target.value ? parseFloat(e.target.value) : null)} />
                       </div>
                     )}
@@ -295,7 +299,7 @@ export default function MarksEntryPage() {
                           type="number" min={0} max={currentAssignment?.fullTheoryMarks}
                           className={`input w-20 text-center py-1 mx-auto ${!m.isAbsent && m.theoryMarks !== null && currentAssignment && m.theoryMarks > currentAssignment.fullTheoryMarks ? "border-red-400 bg-red-50 focus:ring-red-300" : ""}`}
                           value={m.theoryMarks ?? ""}
-                          disabled={m.isAbsent}
+                          disabled={!marksEditable || m.isAbsent}
                           onChange={(e) => updateMark(s.id, "theoryMarks", e.target.value ? parseFloat(e.target.value) : null)}
                         />
                       </td>
@@ -305,7 +309,7 @@ export default function MarksEntryPage() {
                             type="number" min={0} max={currentAssignment?.fullPracticalMarks}
                             className={`input w-20 text-center py-1 mx-auto ${!m.isAbsent && m.practicalMarks !== null && currentAssignment && m.practicalMarks > currentAssignment.fullPracticalMarks ? "border-red-400 bg-red-50 focus:ring-red-300" : ""}`}
                             value={m.practicalMarks ?? ""}
-                            disabled={m.isAbsent}
+                            disabled={!marksEditable || m.isAbsent}
                             onChange={(e) => updateMark(s.id, "practicalMarks", e.target.value ? parseFloat(e.target.value) : null)}
                           />
                         </td>
@@ -314,7 +318,7 @@ export default function MarksEntryPage() {
                         {m.isAbsent ? "—" : total || "—"}
                       </td>
                       <td className="px-4 py-2 text-center">
-                        <input type="checkbox" checked={m.isAbsent}
+                        <input type="checkbox" checked={m.isAbsent} disabled={!marksEditable}
                           onChange={(e) => updateMark(s.id, "isAbsent", e.target.checked)}
                           className="rounded cursor-pointer"
                         />

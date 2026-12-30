@@ -1,93 +1,65 @@
 "use client";
+import DataState from "@/components/ui/DataState";
 import useSWR from "swr";
+import { useAuth } from "@/hooks/useAuth";
+import { api } from "@/lib/api";
 import Link from "next/link";
-import { formatGradeSection } from "@/lib/bsDate";
+import { formatGradeSection, formatBSDateLong, getTodayBS } from "@/lib/bsDate";
 import { useMyAssignments } from "@/hooks/useReferenceData";
-import { FileText, CalendarCheck, Table, ClipboardList, Users, BookOpen, Megaphone, CalendarDays } from "lucide-react";
+import { useSchoolSubscription } from "@/hooks/useSchoolSubscription";
+import { canRead, featureForPath } from "@/features/subscriptions/subscriptionTypes";
+import { FileText, CalendarCheck, Table, ClipboardList, Users, BookOpen, Megaphone, CalendarDays, ChevronRight, GraduationCap, type LucideIcon } from "lucide-react";
 
-interface Student {
-  id: string;
-  sectionId: string;
-}
+interface Student { id:string; sectionId:string }
+interface Attendance { studentId:string; status:"PRESENT"|"ABSENT"|null; isMarked:boolean }
+interface SectionSummary { present:number; absent:number; total:number; marked:number }
+interface Notice { id:string; title:string; publishDate:string }
 
 export default function TeacherDashboardPage() {
-  const { classTeacherSections, subjectAssignments, loading: loadingAssignments } = useMyAssignments();
-  const { data: students, isLoading: loadingStudents } = useSWR<Student[]>("/students");
-  const loading = loadingAssignments || loadingStudents;
-
-  const studentCounts: Record<string, number> = {};
-  for (const stu of students ?? []) {
-    studentCounts[stu.sectionId] = (studentCounts[stu.sectionId] || 0) + 1;
-  }
-
-  if (loading) return <div className="card p-8 text-center text-gray-400">Loading...</div>;
-
-  const hasNothing = classTeacherSections.length === 0 && subjectAssignments.length === 0;
-
-  return (
-    <div className="max-w-6xl mx-auto p-4 sm:p-6">
-      {hasNothing && (
-        <div className="card p-8 text-center text-gray-400">
-          You have no class or subject assignments yet.
-        </div>
-      )}
-
-      {classTeacherSections.length > 0 && (
-        <div className="mb-6">
-          <h2 className="text-sm font-semibold text-gray-500 uppercase tracking-wide mb-3">Your Class</h2>
-          <div className="grid gap-4 sm:grid-cols-2">
-            {classTeacherSections.map((sec) => (
-              <div key={sec.assignmentId} className="card p-5">
-                <div className="flex items-center justify-between mb-4">
-                  <h3 className="font-display font-bold text-primary text-lg">
-                    {formatGradeSection(sec.gradeName, sec.sectionName)}
-                  </h3>
-                  <span className="flex items-center gap-1.5 text-xs text-gray-400">
-                    <Users size={14} /> {studentCounts[sec.sectionId] ?? 0} Students
-                  </span>
-                </div>
-                <div className="flex flex-wrap gap-2">
-                  <Link href="/teacher/my-class" className="btn-ghost text-xs border border-gray-200">
-                    <FileText size={14} /> Report Card
-                  </Link>
-                  <Link href="/teacher/attendance" className="btn-ghost text-xs border border-gray-200">
-                    <CalendarCheck size={14} /> Attendance
-                  </Link>
-                  <Link href="/teacher/grade-sheet" className="btn-ghost text-xs border border-gray-200">
-                    <Table size={14} /> Grade Sheet
-                  </Link>
-                  <Link href="/teacher/observations" className="btn-ghost text-xs border border-gray-200">
-                    <ClipboardList size={14} /> Observations
-                  </Link>
-                  <Link href="/teacher/marks" className="btn-ghost text-xs border border-gray-200">
-                    <BookOpen size={14} /> Marks Entry
-                  </Link>
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
-
-      {classTeacherSections.length === 0 && subjectAssignments.length > 0 && (
-        <div>
-          <h2 className="text-sm font-semibold text-gray-500 uppercase tracking-wide mb-3">Your Subjects</h2>
-          <div className="card p-5 flex flex-wrap gap-2">
-            <Link href="/teacher/marks" className="btn-ghost text-xs border border-gray-200">
-              <ClipboardList size={14} /> Marks Entry
-            </Link>
-            <Link href="/teacher/homework" className="btn-ghost text-xs border border-gray-200">
-              <BookOpen size={14} /> Homework
-            </Link>
-            <Link href="/teacher/exam-routine" className="btn-ghost text-xs border border-gray-200">
-              <CalendarDays size={14} /> Exam Routine
-            </Link>
-            <Link href="/teacher/notices" className="btn-ghost text-xs border border-gray-200">
-              <Megaphone size={14} /> Notices
-            </Link>
-          </div>
-        </div>
-      )}
+  const {user}=useAuth();const {data:subscription}=useSchoolSubscription();
+  const {classTeacherSections,subjectAssignments,loading:loadingAssignments,error:assignmentsError,mutate:reloadAssignments}=useMyAssignments();
+  const {data:students,isLoading:loadingStudents,error:studentsError,mutate:reloadStudents}=useSWR<Student[]>("/students");
+  const {data:school}=useSWR<{name:string}>("/school");
+  const {data:year}=useSWR<{yearBS:string}|null>("/academic-years/active");
+  const {data:notices,error:noticeError,isLoading:noticeLoading}=useSWR<Notice[]>("/notices");
+  const today=getTodayBS();
+  const uniqueSections=[...new Map(classTeacherSections.map(sec=>[`${sec.academicYearId}:${sec.sectionId}`,sec])).values()];
+  // Fetch only the authenticated teacher's class assignments. Key by exact section/year/date,
+  // so a changed assignment cannot retain another class's prior dashboard figures.
+  const attendance=useSWR<Record<string,SectionSummary|null>>(uniqueSections.length?`teacher-dashboard-attendance:${today}:${uniqueSections.map(sec=>`${sec.academicYearId}:${sec.sectionId}`).sort().join(",")}`:null,async()=>Object.fromEntries(await Promise.all(uniqueSections.map(async sec=>{
+    try{const rows=await api.get<Attendance[]>(`/daily-attendance?sectionId=${encodeURIComponent(sec.sectionId)}&date=${encodeURIComponent(today)}&academicYearId=${encodeURIComponent(sec.academicYearId)}`);
+      if(!Array.isArray(rows))return [sec.sectionId,null] as const;
+      const present=rows.filter(r=>r.isMarked&&r.status==="PRESENT").length;const absent=rows.filter(r=>r.isMarked&&r.status==="ABSENT").length;
+      return [sec.sectionId,{present,absent,total:rows.length,marked:present+absent}] as const;
+    }catch{return [sec.sectionId,null] as const;}
+  }))),{revalidateOnFocus:true});
+  const studentCounts:Record<string,number>={};for(const stu of students??[])studentCounts[stu.sectionId]=(studentCounts[stu.sectionId]||0)+1;
+  if(assignmentsError||studentsError)return <div className="card"><DataState kind="error" title="Could not load your teaching dashboard" retry={()=>{void reloadAssignments();void reloadStudents();}}/></div>;
+  if(loadingAssignments||loadingStudents)return <div className="card"><DataState kind="loading" title="Loading teaching dashboard…"/></div>;
+  const classStudentCount=uniqueSections.reduce((n,sec)=>n+(studentCounts[sec.sectionId]??0),0);
+  const sums=uniqueSections.map(sec=>attendance.data?.[sec.sectionId]);
+  const ready=uniqueSections.length>0&&sums.every(Boolean);
+  const totals=ready?sums.reduce<SectionSummary>((sum,value)=>({total:sum.total+(value?.total??0),present:sum.present+(value?.present??0),absent:sum.absent+(value?.absent??0),marked:sum.marked+(value?.marked??0)}),{total:0,present:0,absent:0,marked:0}):null;
+  const pct=totals&&totals.total>0?Math.round(100*totals.present/totals.total):null;
+  const quick:{href:string;label:string;icon:LucideIcon}[]=[
+    ...(uniqueSections.length?[{href:"/teacher/attendance",label:"Attendance",icon:CalendarCheck}]:[]),
+    {href:"/teacher/marks",label:"Enter marks",icon:ClipboardList},{href:"/teacher/homework",label:"Homework",icon:BookOpen},
+    ...(uniqueSections.length?[{href:"/teacher/results",label:"Results",icon:GraduationCap},{href:"/teacher/my-class",label:"Report cards",icon:FileText}]:[]),
+    {href:"/teacher/exam-routine",label:"Exam routine",icon:CalendarDays},
+  ];
+  const linkClass="inline-flex items-center gap-1 text-sm font-semibold text-teal-700 hover:underline";
+  const actionClass="flex min-h-12 items-center gap-2.5 rounded-lg border border-slate-200 px-2.5 py-2 text-sm font-semibold text-slate-700 hover:bg-[#e4f2ee]";
+  return <main className="mx-auto max-w-[96rem] space-y-4 px-4 py-5 sm:px-6 xl:px-8">
+    <header className="flex flex-wrap items-end justify-between gap-3"><div>{school?.name&&<p className="text-sm font-semibold text-slate-600">{school.name}</p>}<h1 className="mt-1 font-sans text-3xl font-bold tracking-tight text-slate-900">Welcome, {user?.teacher?.name?.trim()||"Teacher"}</h1><p className="mt-1.5 text-sm text-slate-600">{year&&`Academic year ${year.yearBS} B.S. · `}{formatBSDateLong(today)}</p></div></header>
+    <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-[minmax(0,1.8fr)_minmax(0,1fr)_minmax(0,1fr)]">
+      <section className="flex min-w-0 flex-wrap items-center gap-4 rounded-xl border border-[#115e59] bg-[#115e59] p-5 text-white sm:col-span-2 xl:col-span-1"><div className="min-w-0 flex-1"><p className="flex items-center gap-2 text-sm font-semibold text-[#d5f2ed]"><CalendarDays size={18}/> Today’s attendance{uniqueSections.length===1?` · ${formatGradeSection(uniqueSections[0].gradeName,uniqueSections[0].sectionName)}`:""}</p><p className="mt-2 text-3xl font-bold tracking-tight text-white tabular-nums">{totals?`${totals.present} / ${totals.total} present`:uniqueSections.length?"—":"No assigned classes"}</p><div className="mt-4 flex justify-between gap-3 border-t border-white/20 pt-3"><div><p className="text-sm text-[#d5f2ed]">Absent</p><p className="mt-1 text-xl font-bold text-white tabular-nums">{totals?.absent??"—"}</p></div><div className="text-right"><p className="text-sm text-[#d5f2ed]">Attendance recorded</p><p className="mt-1 text-xl font-bold text-white tabular-nums">{totals?`${totals.marked} / ${totals.total}`:"—"}</p></div></div>{uniqueSections.length>0&&!ready&&<p className="mt-2 text-xs text-[#d5f2ed]">{attendance.isLoading?"Loading attendance…":"Some attendance records are unavailable."} {!attendance.isLoading&&<button className="underline" onClick={()=>void attendance.mutate()}>Retry</button>}</p>}</div>{pct!==null&&<div className="grid size-24 shrink-0 place-items-center rounded-full p-2.5 sm:size-28" role="img" aria-label={`${pct}% present`} style={{background:`conic-gradient(#c4eee5 0 ${pct}%, #4e958b ${pct}% 100%)`}}><div className="grid size-full content-center rounded-full bg-[#115e59] text-center"><strong className="text-2xl text-white">{pct}%</strong><span className="text-xs text-[#d5f2ed]">present</span></div></div>}</section>
+      <section className="min-w-0 rounded-xl border border-slate-200 bg-white p-5"><p className="flex items-center gap-2.5 text-sm font-semibold text-slate-700"><span className="rounded-lg bg-teal-50 p-2 text-teal-700"><Users size={19}/></span>Classes assigned</p><p className="mt-3 text-3xl font-bold tabular-nums text-slate-900">{uniqueSections.length}</p><p className="mt-2 text-sm text-slate-600">{uniqueSections.length===1?formatGradeSection(uniqueSections[0].gradeName,uniqueSections[0].sectionName):`${classStudentCount} enrolled students`}</p>{uniqueSections.length>0&&<Link href="/teacher/students" className={`${linkClass} mt-3`}>View assigned students <ChevronRight size={15}/></Link>}</section>
+      <section className="min-w-0 rounded-xl border border-slate-200 bg-white p-5"><p className="flex items-center gap-2.5 text-sm font-semibold text-slate-700"><span className="rounded-lg bg-teal-50 p-2 text-teal-700"><GraduationCap size={19}/></span>Subject assignments</p><p className="mt-3 text-3xl font-bold tabular-nums text-slate-900">{subjectAssignments.length}</p><p className="mt-2 text-sm text-slate-600">{subjectAssignments.length===1?`${subjectAssignments[0].subjectName} · ${formatGradeSection(subjectAssignments[0].gradeName,subjectAssignments[0].sectionName)}`:"Teaching assignments"}</p><Link href="/teacher/marks" className={`${linkClass} mt-3`}>Open marks entry <ChevronRight size={15}/></Link></section>
     </div>
-  );
+    {!uniqueSections.length&&!subjectAssignments.length&&<section className="rounded-xl border border-slate-200 bg-white p-5"><h2 className="text-lg font-bold text-slate-900">No teaching assignments yet</h2><p className="mt-1 text-sm text-slate-600">Your school administrator can assign classes and subjects to your account.</p></section>}
+    <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)]"><section className="min-w-0 rounded-xl border border-slate-200 bg-white p-4 sm:p-5"><h2 className="font-sans text-lg font-bold text-slate-900">My classes today</h2><p className="mt-1 text-sm text-slate-600">Your assigned classrooms at a glance</p>{uniqueSections.length?<div className="mt-4 space-y-4">{uniqueSections.map(sec=>{const v=attendance.data?.[sec.sectionId];const total=v?.total??0;const marked=v?.marked??0;return <div key={sec.assignmentId} className="rounded-lg border border-slate-200 p-3.5"><div className="flex flex-wrap items-center gap-3"><span className="rounded-lg bg-teal-50 p-2.5 text-teal-700"><GraduationCap size={22}/></span><div className="min-w-0 flex-1"><h3 className="font-sans text-base font-bold text-slate-900">{formatGradeSection(sec.gradeName,sec.sectionName)}</h3><p className="mt-1 text-sm text-slate-600">{studentCounts[sec.sectionId]??0} enrolled students · Class teacher</p></div><span className={`rounded-md px-2.5 py-1 text-xs font-semibold ${v&&total>0&&marked===total?"bg-teal-50 text-teal-800":"bg-slate-100 text-slate-700"}`}>{v?(total===0?"No students":marked===total?"All marked":`${marked}/${total} marked`):"Unavailable"}</span></div><p className="mt-4 text-xs text-slate-600">Attendance · {formatBSDateLong(today)}</p>{v&&total>0?<><div className="mt-2 flex h-2.5 overflow-hidden rounded-full bg-slate-200" aria-label={`${v.present} present, ${v.absent} absent, ${total-marked} unmarked`}><div className="bg-teal-700" style={{width:`${100*v.present/total}%`}}/><div className="bg-rose-400" style={{width:`${100*v.absent/total}%`}}/></div><div className="mt-3 flex flex-wrap justify-between gap-2 text-sm text-slate-600">{[["Present",v.present,"bg-teal-700"],["Absent",v.absent,"bg-rose-400"],["Unmarked",total-marked,"bg-slate-300"]].map(([label,n,tone])=><span key={label} className="flex items-center gap-1.5"><i className={`size-2 rounded-full ${tone}`}/><strong className="text-slate-900 tabular-nums">{n}</strong>{label}</span>)}</div></>:<p className="mt-2 text-sm text-slate-600">{attendance.isLoading?"Loading…":v?"No enrolled students.":"Attendance data unavailable."}</p>}<div className="mt-4 flex flex-wrap justify-between gap-2 border-t border-slate-100 pt-3"><Link href="/teacher/students" className={linkClass}>View students <ChevronRight size={15}/></Link><Link href="/teacher/attendance" className={linkClass}>View attendance <ChevronRight size={15}/></Link></div><div className="mt-2 flex flex-wrap justify-between gap-2"><Link href="/teacher/grade-sheet" className={linkClass}><Table size={15}/> Grade sheet <ChevronRight size={15}/></Link>{canRead(subscription,"OBSERVATIONS")&&<Link href="/teacher/observations" className={linkClass}><ClipboardList size={15}/> Observations <ChevronRight size={15}/></Link>}</div></div>})}</div>:<p className="mt-4 text-sm text-slate-600">You are not assigned as a class teacher. Use the teaching tools to manage your subjects.</p>}</section>
+      <section className="min-w-0 rounded-xl border border-slate-200 bg-white p-4 sm:p-5"><h2 className="font-sans text-lg font-bold text-slate-900">Quick actions</h2><p className="mt-1 text-sm text-slate-600">Classroom and academic work</p><div className="mt-4 grid gap-2 sm:grid-cols-2">{quick.filter(item=>canRead(subscription,featureForPath(item.href))).map(item=><Link key={item.href} href={item.href} className={actionClass}><span className="shrink-0 rounded-md bg-teal-50 p-2 text-teal-700"><item.icon size={18}/></span><span className="min-w-0 flex-1">{item.label}</span><ChevronRight size={15} className="shrink-0 text-slate-400"/></Link>)}</div></section>
+    </div>
+    <div className="grid items-start gap-4 xl:grid-cols-2"><section className="overflow-hidden rounded-xl border border-slate-200 bg-white"><div className="px-4 py-4 sm:px-5"><h2 className="font-sans text-lg font-bold text-slate-900">My teaching assignments</h2><p className="mt-1 text-sm text-slate-600">Current academic year</p></div>{subjectAssignments.length?<div className="divide-y divide-slate-100 border-t border-slate-100">{subjectAssignments.map(a=><div key={a.assignmentId} className="flex flex-wrap items-center gap-3 px-4 py-3 sm:px-5"><span className="rounded-lg bg-teal-50 p-2 text-teal-700"><GraduationCap size={19}/></span><div className="min-w-0 flex-1"><p className="font-semibold text-slate-800">{a.subjectName}</p><p className="mt-1 text-xs text-slate-600">{formatGradeSection(a.gradeName,a.sectionName)} · Theory {a.fullTheoryMarks} / Practical {a.fullPracticalMarks}</p></div><Link href="/teacher/marks" className={linkClass}>Marks entry <ChevronRight size={15}/></Link></div>)}</div>:<p className="px-5 pb-4 text-sm text-slate-600">No subject assignments yet.</p>}</section><section className="overflow-hidden rounded-xl border border-slate-200 bg-white"><div className="flex flex-wrap justify-between gap-2 px-4 py-4 sm:px-5"><div><h2 className="font-sans text-lg font-bold text-slate-900">Recent notices</h2><p className="mt-1 text-sm text-slate-600">Latest school announcements</p></div><Link href="/teacher/notices" className={linkClass}>All notices <ChevronRight size={15}/></Link></div>{notices?.length?<div className="divide-y divide-slate-100 border-t border-slate-100">{notices.slice(0,2).map(n=><div key={n.id} className="flex items-center gap-3 px-4 py-3 sm:px-5"><span className="shrink-0 rounded-lg bg-teal-50 p-2 text-teal-700"><Megaphone size={19}/></span><div className="min-w-0 flex-1"><p className="break-words font-semibold text-slate-800">{n.title}</p><p className="mt-1 text-xs text-slate-600">{n.publishDate?formatBSDateLong(n.publishDate):""}</p></div><Link href="/teacher/notices" className={linkClass}>View <ChevronRight size={15}/></Link></div>)}</div>:<p className="px-5 pb-4 text-sm text-slate-600">{noticeError?"Notices unavailable.":noticeLoading?"Loading notices…":"No recent notices."}</p>}</section></div>
+  </main>;
 }

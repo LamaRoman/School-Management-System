@@ -1,4 +1,5 @@
 "use client";
+import DataState from "@/components/ui/DataState";
 import { BS_MONTH_NAMES, getCurrentBSMonthName } from "@/lib/bsDate";
 import { Suspense, useState } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
@@ -211,16 +212,14 @@ function Admissions() {
     ? admissions
     : admissions.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE);
 
-  if (loading || loadingAdmissions) return <div className="card p-8 text-center text-gray-400">Loading admissions…</div>;
+  if (loading || loadingAdmissions) return <div className="card"><DataState kind="loading" title="Loading admissions…"/></div>;
   if (admissionsError && !admissionsData) return (
-    <p role="alert" className="card p-5 text-sm text-red-700">
-      Could not load admissions. <button onClick={() => void reloadAdmissions()} className="underline">Retry</button>
-    </p>
+    <div className="card"><DataState kind="error" title="Could not load admissions" retry={() => void reloadAdmissions()}/></div>
   );
 
   return (
     <div>
-      <div className="flex items-center justify-between mb-6">
+      <div className="flex flex-wrap items-end justify-between gap-3 mb-6">
         <div>
           <h1 className="text-2xl font-display font-bold text-primary">Admissions</h1>
           <p className="text-sm text-gray-500 mt-1">Manage new student admission applications</p>
@@ -247,7 +246,7 @@ function Admissions() {
       )}
 
       {/* Status filter */}
-      <div className="flex items-center gap-2 mb-4 flex-wrap">
+      <div className="card flex items-center gap-2 mb-4 p-3 flex-wrap">
         {[
           { key: "", label: `All (${counts.all})` },
           { key: "PENDING", label: `Pending (${counts.pending})` },
@@ -256,7 +255,7 @@ function Admissions() {
           { key: "REJECTED", label: `Rejected (${counts.rejected})` },
         ].map((f) => (
           <button key={f.key} aria-pressed={filterStatus === f.key} onClick={() => handleFilterChange(f.key)}
-            className={`px-3 py-1 rounded-md text-xs font-medium transition-all ${filterStatus === f.key ? "bg-primary text-white" : "bg-white border border-gray-200 text-gray-600 hover:border-primary"}`}>
+            className={`px-3 py-2 rounded-lg text-sm font-semibold transition-colors ${filterStatus === f.key ? "bg-[#e4f2ee] text-teal-800 border border-teal-200" : "bg-white border border-slate-200 text-slate-700 hover:bg-[#e4f2ee]"}`}>
             {f.label}
           </button>
         ))}
@@ -298,7 +297,7 @@ function Admissions() {
         // Grade-wise grouped view for enrolled students
         <div className="space-y-4">
           {Object.keys(enrolledByGrade).length === 0 ? (
-            <div className="card p-8 text-center text-gray-400 text-sm">No enrolled students found.</div>
+            <div className="card"><DataState kind="empty" title="No enrolled students found"/></div>
           ) : (
             Object.entries(enrolledByGrade).map(([gradeName, students]) => (
               <div key={gradeName} className="card overflow-hidden">
@@ -442,7 +441,7 @@ function Admissions() {
               </tbody>
             </table></div>
             {paginatedAdmissions.length === 0 && (
-              <div className="p-8 text-center text-gray-400 text-sm">No admission applications found.</div>
+              <DataState kind="empty" title="No admission applications found" detail="Choose another status or create a new application."/>
             )}
           </div>
 

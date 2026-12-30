@@ -52,7 +52,7 @@ const baseStyles = `
 // ─── Shared invoice slip builder ────────────────────────
 // Single source of truth for the invoice slip HTML used in all 3 print modes.
 
-interface PrintLine { category: string; amount: number; paidMonth?: string | null }
+interface PrintLine { category: string; amount: number; paidMonth?: string | null; carriedFromMonth?: string }
 interface Header {
   school?: { phone?: string; address?: string; name?: string; nameNp?: string };
   student?: { name?: string; rollNo?: number | null; className?: string; section?: string };
@@ -83,7 +83,9 @@ function buildInvoiceSlipHtml(inv: PrintableNotice): string {
       ? `<table>
           <colgroup><col style="width:70%"><col style="width:30%"></colgroup>
           <thead><tr><th>Description</th><th class="text-right">Amount</th></tr></thead>
-          <tbody>${items.map((item: PrintLine) => `<tr><td>${escapePrintText(item.category)}</td><td class="text-right">Rs ${formatFeeAmount(item.amount)}</td></tr>`).join("")}</tbody>
+          <tbody>${items.map((item: PrintLine) => `<tr><td>${escapePrintText(item.category)}${item.carriedFromMonth
+            ? `<br><span class="muted">Carried forward from ${escapePrintText(item.carriedFromMonth)}</span>`
+            : ""}</td><td class="text-right">Rs ${formatFeeAmount(item.amount)}</td></tr>`).join("")}</tbody>
         </table>`
       : `<div style="text-align:center;color:#15803d;font-weight:600;font-size:11px;padding:8px 0;">All dues cleared for this month.</div>`;
 

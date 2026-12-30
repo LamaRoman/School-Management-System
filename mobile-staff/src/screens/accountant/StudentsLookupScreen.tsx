@@ -8,6 +8,7 @@ import { BS_MONTH_NAMES, getTodayBS } from '../../utils/bsDate';
 import { RosterStudent, detailRows, dialable, sortRoster } from '../../utils/studentList';
 import { InvoiceTotals, searchReady, statusLabel, summariseDues } from '../../utils/studentLookup';
 import { formatRs } from '../../utils/accountantReports';
+import { activeGradeQuery } from '../../utils/activeAcademicYear';
 
 // Accountant: find a student (search the whole school, or browse class -> section), see their
 // details and what they currently owe. Collecting the fee stays in the Collect tab.
@@ -19,7 +20,7 @@ interface Section { id: string; name: string }
 const currentMonth = () => BS_MONTH_NAMES[Math.max(0, parseInt(getTodayBS().split('/')[1], 10) - 1)] ?? BS_MONTH_NAMES[0];
 
 export default function StudentsLookupScreen() {
-  const { year } = useActiveYear();
+  const { year, loading: yearLoading, error: yearError, reload: reloadYear } = useActiveYear();
   const [query, setQuery] = useState('');
   const [grades, setGrades] = useState<Grade[]>([]);
   const [sections, setSections] = useState<Section[]>([]);
@@ -31,11 +32,24 @@ export default function StudentsLookupScreen() {
   const [openId, setOpenId] = useState<string | null>(null);
   const requestId = useRef(0);
 
-  useEffect(() => { api.get<Grade[]>('/grades').then(g => setGrades(Array.isArray(g) ? g : [])).catch(() => {}); }, []);
+  const [gradeError, setGradeError] = useState<string | null>(null);
+  const loadGrades = useCallback(async () => {
+    setGradeError(null);
+    const params = activeGradeQuery(year);
+    if (!params) { setGrades([]); return; }
+    try {
+      const g = await api.get<Grade[]>('/grades', params);
+      setGrades(Array.isArray(g) ? g : []);
+    } catch (err) { setGrades([]); setGradeError(getErrorMessage(err)); }
+  }, [year]);
+  useEffect(() => { setGradeId(''); setSectionId(''); setGrades([]); void loadGrades(); }, [loadGrades]);
   useEffect(() => {
     setSectionId('');
-    if (!gradeId) { setSections([]); return; }
-    api.get<Section[]>('/sections', { gradeId }).then(s => setSections(Array.isArray(s) ? s : [])).catch(() => setSections([]));
+    setSections([]);
+    if (!gradeId) return;
+    let mounted = true;
+    api.get<Section[]>('/sections', { gradeId }).then(s => { if (mounted) setSections(Array.isArray(s) ? s : []); }).catch(() => { if (mounted) setSections([]); });
+    return () => { mounted = false; };
   }, [gradeId]);
 
   const searching = searchReady(query);
@@ -66,7 +80,11 @@ export default function StudentsLookupScreen() {
 
       {!searching && (
         <>
-          <Text style={st.label}>Or browse by class</Text>
+          <Text style={st.label}>Or browse by class{year?.isActive ? ` · ${year.yearBS} B.S.` : ''}</Text>
+          {yearLoading && <ActivityIndicator color={Colors.primary} />}
+          {yearError && <ErrorState message={yearError} onRetry={reloadYear} />}
+          {gradeError && <ErrorState message={gradeError} onRetry={loadGrades} />}
+          {!yearLoading && !yearError && !year?.isActive && <Text style={st.muted}>No active academic year. Contact admin.</Text>}
           <Pills items={grades.map(g => ({ id: g.id, label: g.name }))} value={gradeId} onPick={id => setGradeId(id === gradeId ? '' : id)} />
           {sections.length > 0 && <Pills items={sections.map(s => ({ id: s.id, label: `Section ${s.name}` }))} value={sectionId} onPick={setSectionId} />}
         </>
@@ -79,7 +97,7 @@ export default function StudentsLookupScreen() {
       {!loading && shown.length > 0 && <Text style={st.count}>{shown.length} student{shown.length === 1 ? '' : 's'}</Text>}
 
       {shown.map(s => (
-        <StudentCard key={s.id} s={s} open={openId === s.id} onToggle={() => setOpenId(openId === s.id ? null : s.id)} yearId={year?.id ?? null} />
+        <StudentCard key={s.id} s={s} open={openId === s.id} onToggle={() => setOpenId(openId === s.id ? null : s.id)} yearId={year?.isActive ? year.id : null} />
       ))}
     </ScrollView>
   );
@@ -176,14 +194,14 @@ const st = StyleSheet.create({
   count: { fontSize: FontSize.xs, color: Colors.textMuted, marginBottom: Spacing.sm },
   pills: { marginBottom: Spacing.sm },
   pillRow: { gap: Spacing.sm, flexDirection: 'row' },
-  pill: { paddingHorizontal: Spacing.lg, paddingVertical: Spacing.xs, borderRadius: Radius.full, backgroundColor: Colors.white, borderWidth: 1, borderColor: Colors.border },
-  pillActive: { backgroundColor: Colors.primary, borderColor: Colors.primary },
+  pill: { minHeight: 44, justifyContent: 'center', paddingHorizontal: Spacing.lg, paddingVertical: Spacing.xs, borderRadius: Radius.full, backgroundColor: Colors.white, borderWidth: 1, borderColor: Colors.border },
+  pillActive: { backgroundColor: Colors.primaryTint, borderColor: Colors.primary },
   pillText: { fontSize: FontSize.sm, color: Colors.textMuted },
-  pillTextActive: { color: Colors.white, fontWeight: FontWeight.medium },
+  pillTextActive: { color: Colors.primaryDark, fontWeight: FontWeight.medium },
 
   card: { marginBottom: Spacing.sm, padding: 0 },
   head: { flexDirection: 'row', alignItems: 'center', gap: Spacing.md, padding: Spacing.md, minHeight: 56 },
-  roll: { minWidth: 34, height: 34, borderRadius: 17, backgroundColor: Colors.primary + '14', alignItems: 'center', justifyContent: 'center', paddingHorizontal: 6 },
+  roll: { minWidth: 34, height: 34, borderRadius: 17, backgroundColor: Colors.primaryTint, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 6 },
   rollText: { fontSize: FontSize.sm, fontWeight: FontWeight.bold, color: Colors.primary },
   name: { fontSize: FontSize.md, fontWeight: FontWeight.semibold, color: Colors.text },
   sub: { fontSize: FontSize.xs, color: Colors.textMuted, marginTop: 2 },
@@ -192,7 +210,7 @@ const st = StyleSheet.create({
   kv: { flexDirection: 'row', gap: Spacing.md, justifyContent: 'space-between' },
   label2: { fontSize: FontSize.sm, color: Colors.textMuted, flexShrink: 1 },
   value: { fontSize: FontSize.sm, color: Colors.text, fontWeight: FontWeight.medium, flex: 1, textAlign: 'right' },
-  call: { minHeight: 44, borderRadius: Radius.md, backgroundColor: Colors.primary + '10', alignItems: 'center', justifyContent: 'center' },
+  call: { minHeight: 44, borderRadius: Radius.md, backgroundColor: Colors.primaryTint, alignItems: 'center', justifyContent: 'center' },
   callText: { color: Colors.primary, fontWeight: FontWeight.semibold, fontSize: FontSize.sm },
   duesBox: { marginTop: Spacing.xs, padding: Spacing.md, borderRadius: Radius.md, backgroundColor: Colors.surface, gap: Spacing.xs },
   duesTitle: { fontSize: FontSize.sm, fontWeight: FontWeight.semibold, color: Colors.primary },

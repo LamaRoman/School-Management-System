@@ -3,6 +3,8 @@
 import { useState } from "react";
 import useSWR from "swr";
 import { useAuth } from "@/hooks/useAuth";
+import { useSchoolSubscription } from "@/hooks/useSchoolSubscription";
+import { canRead, canWrite } from "@/features/subscriptions/subscriptionTypes";
 import { useGrades, useExamTypes } from "@/hooks/useReferenceData";
 import FeeNoticeRegister from "./FeeNoticeRegister";
 import { CategoriesTab } from "./CategoriesTab";
@@ -16,8 +18,14 @@ type Tab = "notices" | "categories" | "structure" | "individual" | "collection" 
 
 export function FeeManagement({ initialStudentId = null }: { initialStudentId?: string | null }) {
   const { user } = useAuth();
-  const readOnly = user?.role !== "ACCOUNTANT";
-  const [tab, setTab] = useState<Tab>(() => user?.role === "ACCOUNTANT" || initialStudentId ? "collection" : "categories");
+  const { data: subscription } = useSchoolSubscription();
+  const canOperateFees = subscription?.plan === "BASIC" && user?.role === "ADMIN" ||
+    user?.role === "ACCOUNTANT" && canWrite(subscription, "ACCOUNTANT");
+  const readOnly = !canOperateFees || !canWrite(subscription, "BASIC_FEES");
+  const showAdvanced = canRead(subscription, "ADVANCED_FEES");
+  const advancedReadOnly = readOnly || !canWrite(subscription, "ADVANCED_FEES");
+  const [selectedTab, setTab] = useState<Tab>(() => user?.role === "ACCOUNTANT" || initialStudentId ? "collection" : "categories");
+  const tab = selectedTab === "notices" && !showAdvanced ? "categories" : selectedTab;
   const { activeYear, grades, loading: loadingGrades } = useGrades();
   const { examTypes, loading: loadingExamTypes } = useExamTypes();
   const { data: categoriesData, isLoading: loadingCategories, mutate: reloadCategories } =
@@ -34,7 +42,7 @@ export function FeeManagement({ initialStudentId = null }: { initialStudentId?: 
         <p className="text-sm text-gray-500 mt-1">Categories, structure, individual fees, scholarships, and collection</p>
       </div>
       <div className="flex gap-1 mb-6 border-b overflow-x-auto">
-        {([{ key: "categories", label: "Fee Categories" }, { key: "structure", label: "Fee Structure" }, { key: "individual", label: "Individual Fees" }, { key: "discounts", label: "Scholarships" }, { key: "collection", label: "Fee Collection" }, { key: "notices", label: "Fee Notices" }] as { key: Tab; label: string }[]).map((t) => (
+        {([{ key: "categories", label: "Fee Categories" }, { key: "structure", label: "Fee Structure" }, { key: "individual", label: "Individual Fees" }, { key: "discounts", label: "Scholarships" }, { key: "collection", label: "Fee Collection" }, { key: "notices", label: "Fee Notices" }] as { key: Tab; label: string }[]).filter(t => t.key !== "notices" || showAdvanced).map((t) => (
           <button key={t.key} onClick={() => setTab(t.key)} className={`px-4 py-2 text-sm font-medium border-b-2 transition-all whitespace-nowrap shrink-0 ${tab === t.key ? "border-primary text-primary" : "border-transparent text-gray-500 hover:text-primary"}`}>{t.label}</button>
         ))}
       </div>
@@ -42,8 +50,8 @@ export function FeeManagement({ initialStudentId = null }: { initialStudentId?: 
       {tab === "structure" && activeYear && <StructureTab key={activeYear.id} activeYear={activeYear} categories={categories} grades={grades} examTypes={examTypes} readOnly={readOnly} />}
       {tab === "individual" && activeYear && <IndividualFeesTab activeYear={activeYear} categories={categories} grades={grades} readOnly={readOnly} />}
       {tab === "discounts" && activeYear && <DiscountsTab activeYear={activeYear} grades={grades} readOnly={readOnly} />}
-      {tab === "notices" && activeYear && <FeeNoticeRegister key={activeYear.id} year={activeYear.id} grades={grades} readOnly={readOnly} />}
-      {tab === "collection" && activeYear && <CollectionTab key={activeYear.id} activeYear={activeYear} grades={grades} initialStudentId={initialStudentId} readOnly={readOnly} />}
+      {tab === "notices" && showAdvanced && activeYear && <FeeNoticeRegister key={activeYear.id} year={activeYear.id} grades={grades} readOnly={advancedReadOnly} />}
+      {tab === "collection" && activeYear && <CollectionTab key={activeYear.id} activeYear={activeYear} grades={grades} initialStudentId={initialStudentId} readOnly={readOnly} canIssueNotices={!advancedReadOnly} />}
     </div>
   );
 }

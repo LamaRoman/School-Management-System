@@ -3,8 +3,10 @@ import { z } from "zod";
 export const transferStudentSchema = z.object({
   studentId: z.string().min(1),
   newSectionId: z.string().min(1),
+  rollNo: z.number().int().min(1).max(2147483647).optional(),
 });
 
+export const transferRollsSchema = transferStudentSchema.pick({ studentId: true, newSectionId: true });
 export type TransferStudent = z.infer<typeof transferStudentSchema>;
 
 export const copyStructureSchema = z.object({

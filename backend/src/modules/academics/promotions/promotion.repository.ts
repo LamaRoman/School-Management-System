@@ -1,5 +1,6 @@
 import type { Prisma } from "@prisma/client";
 import prisma from "../../../utils/prisma";
+import { ConflictError } from "../../../errors/ConflictError";
 
 const sectionWithGrade = { section: { include: { grade: true } } } as const;
 const orderedSections = { sections: { orderBy: { name: "asc" } } } as const;
@@ -19,10 +20,17 @@ export function findSection(schoolId: string, id: string) {
   });
 }
 
-export function transferStudent(schoolId: string, id: string, sectionId: string) {
+export function listSectionRolls(schoolId: string, sectionId: string, studentId: string) {
+  return prisma.student.findMany({
+    where: { sectionId, id: { not: studentId }, rollNo: { not: null }, section: { grade: { academicYear: { schoolId } } } },
+    select: { rollNo: true },
+  });
+}
+
+export function transferStudent(schoolId: string, id: string, sectionId: string, rollNo: number | null) {
   return prisma.student.update({
     where: scopedStudent(schoolId, id),
-    data: { section: { connect: { id: sectionId, grade: { academicYear: { schoolId } } } } },
+    data: { rollNo, section: { connect: { id: sectionId, grade: { academicYear: { schoolId } } } } },
     include: sectionWithGrade,
   });
 }
@@ -112,10 +120,28 @@ export function countSourceStudents(schoolId: string, gradeId: string, studentId
 export type StudentChange = {
   studentId: string;
   data: Pick<Prisma.StudentUncheckedUpdateInput, "sectionId" | "status" | "rollNo" | "isActive">;
+  promotionDestination?: string;
 };
 
-export function applyChanges(schoolId: string, changes: StudentChange[]) {
-  return prisma.$transaction(changes.map(({ studentId, data }) =>
-    prisma.student.update({ where: scopedStudent(schoolId, studentId), data }),
-  ));
+export function applyChanges(schoolId: string, sourceYearId: string, sourceGradeId: string, changes: StudentChange[]) {
+  return prisma.$transaction(async tx => {
+    // Stable lock order for overlapping batches. Recheck source placement after
+    // obtaining each UPDATE lock: stale/concurrent moves cannot write history.
+    for (const { studentId, data, promotionDestination } of [...changes].sort((a,b)=>a.studentId.localeCompare(b.studentId))) {
+      const changed = await tx.student.updateMany({ where: { id: studentId, status: "ACTIVE", isActive: true,
+        section: { gradeId: sourceGradeId, grade: { academicYearId: sourceYearId, academicYear: { schoolId } } } }, data });
+      if (changed.count !== 1) throw new ConflictError("A student’s source placement has changed. Refresh the list and try again.");
+      // Existing placement trigger records old year/roll for cross-year moves.
+      // This independent result snapshot preserves the actual promotion outcome,
+      // even if the student transfers or advances again in later years. Never
+      // invent grades or overwrite previously recorded GPA/percentage/remarks.
+      if (promotionDestination !== undefined) {
+        await tx.consolidatedResult.upsert({ where: { studentId_academicYearId: { studentId, academicYearId: sourceYearId } },
+          create: { studentId, academicYearId: sourceYearId, gradeId: sourceGradeId, promoted: true, promotedTo: promotionDestination },
+          update: { gradeId: sourceGradeId, promoted: true, promotedTo: promotionDestination } });
+      } else {
+        await tx.consolidatedResult.updateMany({ where: { studentId, academicYearId: sourceYearId }, data: { promoted: false, promotedTo: null } });
+      }
+    }
+  });
 }

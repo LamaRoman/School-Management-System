@@ -90,17 +90,19 @@ it("withholds an annual GPA for missing marks, including a required practical co
   await fixturePrisma.mark.deleteMany({ where: finalEnglish });
   const updated = (await annual(partial.id).expect(200)).body.data;
   expect(updated).toMatchObject({ overallGpa: null, incomplete: true });
-  const html = (await request(app).get(`/pdf/final/${partial.id}/${ctx.year.id}?format=html`)
+  const html = (await request(app).get(`/report-card-previews/final/${partial.id}/${ctx.year.id}`)
     .set("Authorization", authHeader(adminToken)).expect(200)).body.data.html;
-  expect(html).toMatch(/Grade Points Average: <b[^>]*>—</);
+  expect(html.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ")).toMatch(
+    /Grade Points Average:?(?: GPA pending until required marks are entered)? —/,
+  );
   expect(html).toContain("GPA pending until required marks are entered");
   const row = (await gradeSheet().expect(200)).body.data.rows.find(({ studentId }) => studentId === partial.id);
   expect(row).toMatchObject({ gpa: null, incomplete: true });
 
   await fixturePrisma.mark.create({ data: { ...finalEnglish, academicYearId: ctx.year.id, theoryMarks: 60, practicalMarks: 20 } });
-  const completedHtml = (await request(app).get(`/pdf/final/${partial.id}/${ctx.year.id}?format=html`)
+  const completedHtml = (await request(app).get(`/report-card-previews/final/${partial.id}/${ctx.year.id}`)
     .set("Authorization", authHeader(adminToken)).expect(200)).body.data.html;
-  expect(completedHtml).toMatch(/Grade Points Average: <b[^>]*>3\.14</);
+  expect(completedHtml.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ")).toMatch(/Grade Points Average:? 3\.14/);
   expect(completedHtml).not.toContain("GPA pending until required marks are entered");
 });
 
@@ -143,4 +145,52 @@ it("recovers a legacy student's grade without fabricating a section or roll numb
   const roster = await request(app).get(`/reports/reprint-students?gradeId=${ctx.grade.id}`)
     .set("Authorization", authHeader(adminToken)).expect(200);
   expect(roster.body.data).toContainEqual({ id: student.id, name: student.name, rollNo: null });
+  expect(roster.body.data).not.toEqual(expect.arrayContaining([expect.objectContaining({ id: ctx.student.id })]));
+
+  const namedRoster = await request(app).get(`/reports/reprint-students?gradeId=${ctx.grade.id}&sectionId=${ctx.section.id}`)
+    .set("Authorization", authHeader(adminToken)).expect(200);
+  expect(namedRoster.body.data).toContainEqual(expect.objectContaining({ id: ctx.student.id }));
+  expect(namedRoster.body.data).not.toEqual(expect.arrayContaining([expect.objectContaining({ id: student.id })]));
+
+  const preview = await request(app).get(`/report-card-previews/term/${student.id}/${examIds[0]}?mode=bw`)
+    .set("Authorization", authHeader(adminToken)).expect(200).expect("Content-Type", /json/);
+  expect(preview.body.data).toEqual({ html: expect.stringContaining(student.name), paperSize: "A5" });
+});
+
+// Real report API verifies historical promotion and existing settings, not merely print HTML.
+it("records VIII to IX promotion on the old report even after a later transfer, never on term cards", async () => {
+  const student=await createTestStudent(ctx.section.id,{name:"Historical VIII",rollNo:31});
+  await enterMarks(student.id);
+  await fixturePrisma.grade.update({where:{id:ctx.grade.id},data:{name:"VIII"}});
+  const next=await fixturePrisma.section.findUniqueOrThrow({where:{id:nextSectionId},include:{grade:true}});
+  await fixturePrisma.grade.update({where:{id:next.gradeId},data:{name:"IX"}});
+  const before=(await annual(student.id).expect(200)).body.data;
+  expect(before.promoted).not.toBe(true);
+  await request(app).post("/promotion/promote").set("Authorization",authHeader(adminToken)).send({sourceYearId:ctx.year.id,targetYearId:next.grade.academicYearId,sourceGradeId:ctx.grade.id,promotions:[{studentId:student.id,action:"PROMOTE",targetSectionId:nextSectionId}]}).expect(200);
+  const otherGrade=await fixturePrisma.grade.create({data:{academicYearId:next.grade.academicYearId,name:"X",displayOrder:next.grade.displayOrder+1}});
+  const otherSection=await fixturePrisma.section.create({data:{gradeId:otherGrade.id,name:"A"}});
+  await request(app).post("/promotion/transfer").set("Authorization",authHeader(adminToken)).send({studentId:student.id,newSectionId:otherSection.id,rollNo:17}).expect(200);
+  const after=(await annual(student.id).expect(200)).body.data;
+  expect(after.student).toMatchObject({className:"VIII",section:"A",rollNo:31});
+  expect(after.overallGpa).toEqual(before.overallGpa); expect(after.subjects).toEqual(before.subjects);
+  expect(after).toMatchObject({promoted:true,promotedTo:"IX"});
+  const preview=()=>request(app).get(`/report-card-previews/final/${student.id}/${ctx.year.id}`).set("Authorization",authHeader(adminToken));
+  expect((await preview().expect(200)).body.data.html).toContain("✓ Promoted to Class IX");
+  expect((await term(student.id).expect(200)).body.data.promoted).toBeUndefined();
+  await request(app).put("/report-card-settings").set("Authorization",authHeader(adminToken)).send({showPromotion:false}).expect(200);
+  expect((await annual(student.id).expect(200)).body.data.promoted).toBeUndefined();
+  expect((await preview().expect(200)).body.data.html).not.toContain("✓ Promoted to Class IX");
+  await request(app).put("/report-card-settings").set("Authorization",authHeader(adminToken)).send({showPromotion:true}).expect(200);
+});
+it("includes only four active recorded observation grades, not empty or disabled categories", async()=>{
+  const student=await createTestStudent(ctx.section.id,{name:"Observation sample"}); await enterMarks(student.id);
+  const names=["Participation","Discipline","Punctuality","Teamwork","Empty observation","Disabled observation"];
+  const cats=await Promise.all(names.map((name,i)=>fixturePrisma.observationCategory.create({data:{name,gradeId:ctx.grade.id,isActive:i!==5}})));
+  const preview=()=>request(app).get(`/report-card-previews/term/${student.id}/${examIds[0]}`).set("Authorization",authHeader(adminToken));
+  expect((await preview().expect(200)).body.data.html).not.toContain("General Observation");
+  await fixturePrisma.observationResult.createMany({data:[...cats.slice(0,4),cats[5]].map(c=>({studentId:student.id,examTypeId:examIds[0],academicYearId:ctx.year.id,categoryId:c.id,grade:"A"}))});
+  const html=(await preview().expect(200)).body.data.html;
+  for(const name of names.slice(0,4))expect(html).toContain(name);
+  expect(html).not.toContain("Empty observation");expect(html).not.toContain("Disabled observation");
+  expect(html.match(/class="rc-observation"/g)).toHaveLength(4);
 });

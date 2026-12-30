@@ -3,6 +3,7 @@ import {
   View, Text, StyleSheet, ScrollView, TouchableOpacity,
   Alert, Modal, TextInput, ActivityIndicator,
 } from 'react-native';
+import { useNavigation } from '@react-navigation/native';
 import { useAuth } from '../../hooks/useAuth';
 import { api, getErrorMessage } from '../../api/client';
 import { Card, Button } from '../../components/ui';
@@ -17,12 +18,13 @@ const ROLE_LABELS: Record<string, string> = {
 
 const ROLE_COLORS: Record<string, string> = {
   TEACHER: Colors.info,
-  ACCOUNTANT: Colors.accent,
+  ACCOUNTANT: Colors.primary,
   ADMIN: Colors.primary,
 };
 
 export default function ProfileScreen() {
   const { user, logout } = useAuth();
+  const navigation = useNavigation<any>();
   const [showChangePassword, setShowChangePassword] = useState(false);
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
@@ -111,7 +113,7 @@ export default function ProfileScreen() {
           <Text style={s.avatarText}>{initials || '?'}</Text>
         </View>
         <Text style={s.name}>{displayName || 'User'}</Text>
-        <Text style={s.email}>{user?.email}</Text>
+        {displayName !== user?.email && <Text style={s.email}>{user?.email}</Text>}
         <View style={[s.roleBadge, { backgroundColor: roleColor + '20', borderColor: roleColor + '40' }]}>
           <Text style={[s.roleText, { color: roleColor }]}>{roleLabel}</Text>
         </View>
@@ -122,6 +124,11 @@ export default function ProfileScreen() {
         <Text style={s.sectionTitle}>Account</Text>
 
         <Card style={s.menuCard}>
+          {user?.role === "ADMIN" && <>
+          <TouchableOpacity style={s.menuItem} onPress={() => navigation.navigate("SchoolSubscription")} accessibilityRole="button">
+            <Ionicons name="card-outline" size={25} color={Colors.primary}/><View style={s.menuText}><Text style={s.menuLabel}>Subscription plans</Text><Text style={s.menuSub}>Compare plans and pricing</Text></View><Text style={s.menuArrow}>›</Text>
+          </TouchableOpacity><View style={s.menuDivider}/>
+          </>}
           <TouchableOpacity style={s.menuItem} onPress={() => setShowChangePassword(true)}>
             <Text style={s.menuIcon}>🔑</Text>
             <View style={s.menuText}>
@@ -208,7 +215,7 @@ export default function ProfileScreen() {
                 autoCapitalize="none"
               />
               <TouchableOpacity style={s.eyeBtn} onPress={() => setShowCurrent(v => !v)}>
-                <Ionicons name={showCurrent ? 'eye-off' : 'eye'} size={20} color="#999" />
+                <Ionicons name={showCurrent ? 'eye-off' : 'eye'} size={20} color={Colors.textMuted} />
               </TouchableOpacity>
             </View>
 
@@ -224,7 +231,7 @@ export default function ProfileScreen() {
                 autoCapitalize="none"
               />
               <TouchableOpacity style={s.eyeBtn} onPress={() => setShowNew(v => !v)}>
-                <Ionicons name={showNew ? 'eye-off' : 'eye'} size={20} color="#999" />
+                <Ionicons name={showNew ? 'eye-off' : 'eye'} size={20} color={Colors.textMuted} />
               </TouchableOpacity>
             </View>
 
@@ -263,15 +270,15 @@ export default function ProfileScreen() {
 
 const s = StyleSheet.create({
   container: { flex: 1, backgroundColor: Colors.surface },
-  header: { backgroundColor: Colors.primary, alignItems: 'center', paddingVertical: Spacing.xxxl, paddingHorizontal: Spacing.xl, gap: Spacing.sm },
-  avatar: { width: 80, height: 80, borderRadius: 40, alignItems: 'center', justifyContent: 'center', borderWidth: 3, borderColor: 'rgba(255,255,255,0.3)' },
+  header: { backgroundColor: Colors.white, borderBottomWidth: 1, borderBottomColor: Colors.border, alignItems: 'center', paddingVertical: Spacing.xxxl, paddingHorizontal: Spacing.xl, gap: Spacing.sm },
+  avatar: { width: 80, height: 80, borderRadius: 40, alignItems: 'center', justifyContent: 'center', borderWidth: 3, borderColor: Colors.primaryTint },
   avatarText: { fontSize: 28, fontWeight: FontWeight.bold as any, color: Colors.white },
-  name: { fontSize: FontSize.xl, fontWeight: FontWeight.bold as any, color: Colors.white },
-  email: { fontSize: FontSize.sm, color: 'rgba(255,255,255,0.75)' },
+  name: { fontSize: FontSize.xl, fontWeight: FontWeight.bold as any, color: Colors.text, textAlign: 'center' },
+  email: { fontSize: FontSize.sm, color: Colors.textMuted, textAlign: 'center' },
   roleBadge: { paddingHorizontal: Spacing.md, paddingVertical: Spacing.xs, borderRadius: Radius.full, borderWidth: 1, marginTop: Spacing.xs },
   roleText: { fontSize: FontSize.sm, fontWeight: FontWeight.semibold as any },
   section: { padding: Spacing.lg, gap: Spacing.sm },
-  sectionTitle: { fontSize: FontSize.sm, fontWeight: FontWeight.semibold as any, color: Colors.textMuted, textTransform: 'uppercase', letterSpacing: 0.5 },
+  sectionTitle: { fontSize: FontSize.lg, fontWeight: FontWeight.semibold as any, color: Colors.text },
   menuCard: { padding: 0, overflow: 'hidden' },
   menuItem: { flexDirection: 'row', alignItems: 'center', padding: Spacing.lg, gap: Spacing.md },
   menuIcon: { fontSize: 22, width: 32, textAlign: 'center' },

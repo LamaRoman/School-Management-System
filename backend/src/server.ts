@@ -1,9 +1,9 @@
 import { env, hasWeakDevelopmentJwtSecret } from "./config/env";
 import app from "./app";
-import { closeBrowser } from "./modules/pdf/pdf.service";
 import { purgeDueSchools } from "./modules/schools/schoolDeletion.service";
 import { cleanupExpiredAuthRecords } from "./modules/auth/auth";
 import logger from "./utils/logger";
+import { runSubscriptionReminders, subscriptionRemindersEnabled } from "./modules/subscriptions/subscriptionReminders.service";
 
 if (hasWeakDevelopmentJwtSecret) {
   logger.warn("JWT_SECRET is a known placeholder or shorter than 32 characters. Set a strong secret before deploying.");
@@ -32,21 +32,35 @@ async function runSchoolDeletion(): Promise<void> {
   }
 }
 
+// Explicit opt-in only. Sweep at startup to catch downtime, then hourly.
+// A durable database claim also prevents overlapping worker processes sending the same reminder.
+async function runSubscriptionReminderSchedule(): Promise<void> {
+  try {
+    await runSubscriptionReminders();
+  } catch {
+    logger.error("Scheduled subscription reminder sweep failed");
+  } finally {
+    if (!shuttingDown && subscriptionRemindersEnabled()) {
+      setTimeout(() => void runSubscriptionReminderSchedule(), 60 * 60 * 1000).unref();
+    }
+  }
+}
+
 const server = app.listen(env.PORT, () => {
   logger.info({ port: env.PORT }, "API server running");
   void runSchoolDeletion();
+  if (subscriptionRemindersEnabled()) void runSubscriptionReminderSchedule();
 });
 
 // ─── Graceful shutdown ────────────────────────────────────
 // Runs on Ctrl+C, on Railway's deploy signal, and on each `node --watch`
-// restart. Close the browser and HTTP server, then exit — otherwise the
+// restart. Close the HTTP server, then exit — otherwise the
 // listener and hourly interval keep the process alive and the runtime has
 // to force-kill it (slow dev restarts, ungraceful prod shutdowns).
 let shuttingDown = false;
-async function shutdown() {
+function shutdown() {
   if (shuttingDown) return;
   shuttingDown = true;
-  await closeBrowser().catch(() => {});
   server.close(() => process.exit(0));
   // Safety net: exit even if lingering keep-alive connections stall close().
   setTimeout(() => process.exit(0), 3000).unref();

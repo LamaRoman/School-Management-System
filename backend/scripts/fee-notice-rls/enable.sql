@@ -56,6 +56,10 @@ REVOKE DELETE, TRUNCATE ON public.schools FROM PUBLIC, :"app_role";
 GRANT USAGE ON SCHEMA public TO :"app_role", :"purge_role";
 GRANT SELECT, INSERT, UPDATE ON public.fee_notices TO :"app_role";
 GRANT SELECT, INSERT ON public.fee_notice_revisions TO :"app_role";
+REVOKE DELETE, TRUNCATE ON public.parent_payment_proofs FROM PUBLIC, :"app_role";
+GRANT SELECT, INSERT, UPDATE ON public.parent_payment_proofs TO :"app_role";
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.parent_report_overrides TO :"app_role";
+GRANT SELECT, UPDATE, INSERT ON public.parent_portal_config TO :"app_role";
 GRANT SELECT, DELETE ON public.fee_notices TO :"purge_role";
 
 -- Discovery and upload checks, followed by one school's purge.
@@ -65,7 +69,7 @@ GRANT SELECT ON public.gallery_photos, public.announcements, public.students,
   public.sections, public.grades, public.academic_years, public.users TO :"purge_role";
 GRANT SELECT, DELETE ON public.token_blocklist, public.login_attempts,
   public.fee_payments, public.bank_reconciliation_matches, public.stock_documents,
-  public.accounting_journals TO :"purge_role";
+  public.accounting_journals, public.parent_payment_proofs, public.parent_report_overrides TO :"purge_role";
 
 SELECT NOT (
   has_table_privilege(:'app_role', 'public.schools', 'DELETE,TRUNCATE') OR

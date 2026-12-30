@@ -1,9 +1,33 @@
 name: Production migrations
 
+# Never migrate a live database merely because someone pushes main.
 on:
-  push:
-    branches: [main]
   workflow_dispatch:
+    inputs:
+      reviewed_sha:
+        description: 'Reviewed full commit SHA (must be current main)'
+        required: true
+        type: string
+      confirmation:
+        description: 'Type APPLY VERIFIED PRODUCTION MIGRATIONS'
+        required: true
+        type: string
+      backup_sha256:
+        description: 'SHA256 of verified private pre-change backup'
+        required: true
+        type: string
+      expected_database:
+        description: 'Independently verified production database name'
+        required: true
+        type: string
+      app_role:
+        description: 'Independently verified restricted runtime login role'
+        required: true
+        type: string
+      purge_role:
+        description: 'Independently verified separate restricted purge login role'
+        required: true
+        type: string
 
 permissions:
   contents: read
@@ -14,26 +38,34 @@ concurrency:
 
 jobs:
   migrate:
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
-    timeout-minutes: 12
+    timeout-minutes: 20
     environment: railway-production-migrations
     env:
       RAILWAY_PROJECT_ID: e05140a0-5117-4858-af73-cb2da2c2bd96
       RAILWAY_ENVIRONMENT_ID: 01160d1e-4b34-41cb-8e91-90cce80bf61c
       RAILWAY_API_SERVICE_ID: 9b4b0536-1c94-40ed-a5ff-223979c249e9
+      REVIEWED_SHA: ${{ inputs.reviewed_sha }}
+      RELEASE_CONFIRMATION: ${{ inputs.confirmation }}
+      VERIFIED_BACKUP_SHA256: ${{ inputs.backup_sha256 }}
+      EXPECTED_DATABASE: ${{ inputs.expected_database }}
+      APP_ROLE: ${{ inputs.app_role }}
+      PURGE_ROLE: ${{ inputs.purge_role }}
 
     steps:
       - uses: actions/checkout@v6
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: Refuse unreviewed or incomplete release request
+        run: bash scripts/railway/run-production-migrations.sh --check-inputs
       - uses: actions/setup-node@v6
         with:
           node-version: '24'
       - name: Install Railway CLI
         run: npm install --global @railway/cli@5.91.2 --no-audit --no-fund
-      - name: Apply pending production migrations when migration files changed
+      - name: Apply reviewed migrations and least-privilege runtime grants
         env:
           RAILWAY_TOKEN: ${{ secrets.RAILWAY_PRODUCTION_MIGRATION_TOKEN }}
         run: bash scripts/railway/run-production-migrations.sh

@@ -261,7 +261,7 @@ async function main() {
   console.log("Logins (all password: demo1234):");
   console.log(`  Teacher: sunita.gurung@demo.local`);
   console.log("Direct PDF test URL:");
-  console.log(`  GET /api/pdf/term/${student.id}/${examType.id}\n`);
+  console.log(`  GET /api/report-card-previews/term/${student.id}/${examType.id}\n`);
   console.log(`studentId:  ${student.id}`);
   console.log(`examTypeId: ${examType.id}`);
   console.log(`gradeId:    ${grade.id}`);

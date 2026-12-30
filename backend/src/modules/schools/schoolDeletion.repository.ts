@@ -64,6 +64,8 @@ export function purge(schoolId: string, now: Date) {
 
     // Receipts and voucher creators are protected by restrictive foreign keys
     // during regular use. Remove those dependents before cascading the tenant.
+    await tx.parentPaymentProof.deleteMany({ where: { schoolId } });
+    await tx.parentReportOverride.deleteMany({ where: { schoolId } });
     await tx.feePayment.deleteMany({ where: { academicYear: { schoolId } } });
     await tx.feeNotice.deleteMany({ where: { schoolId } });
     await tx.bankReconciliationMatch.deleteMany({ where: { schoolId } });

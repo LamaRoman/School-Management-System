@@ -2,7 +2,7 @@ import type { NextFunction, Request, Response } from "express";
 import { sendSuccess } from "../../../shared/http/response";
 import { getSchoolId } from "../../auth/auth";
 import * as teachers from "./teacher.service";
-import type { CreateTeacher, PermanentDeleteTeacher, ResetTeacherPassword, UpdateTeacher } from "./teacher.validation";
+import type { CreateTeacher, PermanentDeleteTeacher, ResetTeacherPassword, TeacherSetupEmail, UpdateTeacher } from "./teacher.validation";
 
 type TeacherRequest<Body> = Request<{ id: string }, unknown, Body>;
 
@@ -33,6 +33,10 @@ export async function update(req: TeacherRequest<UpdateTeacher>, res: Response) 
 
 export async function resetPassword(req: TeacherRequest<ResetTeacherPassword>, res: Response) {
   sendSuccess(res, await teachers.resetPassword(getSchoolId(req), req.params.id, req.body));
+}
+
+export async function sendSetupEmail(req: TeacherRequest<TeacherSetupEmail>, res: Response) {
+  sendSuccess(res, await teachers.sendSetupEmail(getSchoolId(req), req.params.id, req.body.email));
 }
 
 export async function deactivate(req: Request, res: Response) {

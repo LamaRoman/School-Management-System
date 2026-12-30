@@ -14,115 +14,61 @@ import {
   Platform,
 } from 'react-native';
 import { useAuth } from '../../hooks/useAuth';
+import { useSubscription } from '../../hooks/useSubscription';
+import { canCollectFees } from '../../utils/subscription';
 import { api, getErrorMessage } from '../../api/client';
 import { Card, Button, EmptyState, LoadingScreen } from '../../components/ui';
 import { Colors, Spacing, Radius, FontSize, FontWeight } from '../../theme';
-import { getTodayBS } from '../../utils/bsDate';
+import { getTodayBS, BS_MONTH_NAMES } from '../../utils/bsDate';
+import { feeGroups, selectPayment, feeAmount, remainingFee, matchingReceipt, shouldReloadBalance, type FeeLedger, type FeeLedgerLine, type SelectedFeeGroup } from '../../utils/feeCollection';
+import { selectActiveAcademicYear, activeGradeQuery, type ActiveAcademicYear } from '../../utils/activeAcademicYear';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
 interface Grade { id: string; name: string }
 interface Section { id: string; name: string; grade: Grade }
 interface Student { id: string; name: string; rollNo?: number }
-interface AcademicYear { id: string; yearNp: string; isActive: boolean }
+type AcademicYear = ActiveAcademicYear;
 
-interface FeeItem {
-  feeCategoryId: string;
-  category: string;
-  amount: number;
-  paidMonth?: string;
+interface ReceiptConfirmation { receiptNumber: string; totalAmount: number; studentName: string }
+
+function FeeChoice({ group, checked, disabled, title, detail, lines, onPress }: { group: SelectedFeeGroup; checked: boolean; disabled: boolean; title: string; detail: string; lines?: FeeLedgerLine[]; onPress: () => void }) {
+  return <TouchableOpacity accessibilityRole="checkbox" accessibilityState={{checked,disabled}} accessibilityLabel={`${title}, ${detail}, Rs ${feeAmount(group.balance)}`} disabled={disabled} onPress={onPress} activeOpacity={0.75} style={[s.feeChoice, checked && s.feeChoiceOn]}>
+    <View style={[s.checkbox, checked && s.checkboxOn, disabled && !checked && s.checkboxDisabled]}>{checked && <Text style={s.checkText}>✓</Text>}</View>
+    <View style={{flex: 1}}><Text style={s.choiceTitle}>{title}</Text><Text style={s.choiceDetail}>{detail}</Text>
+      {checked && lines?.map(line => remainingFee(line.amount,line.paid)>0 ? <Text key={line.categoryId} style={s.choiceDetail}>{line.categoryName} · Rs {feeAmount(remainingFee(line.amount,line.paid))}</Text> : null)}
+    </View><Text style={[s.choiceAmount,group.balance===0&&s.choiceDetail]}>Rs {feeAmount(group.balance)}</Text>
+  </TouchableOpacity>;
 }
-
-interface Invoice {
-  beforeFeeStart?: boolean;
-  feeStartMonth?: string;
-  student: { name: string; className: string; section: string; rollNo?: number };
-  month: string;
-  yearBS: string;
-  arrearItems: FeeItem[];
-  currentItems: FeeItem[];
-  otherItems: FeeItem[];
-  advanceItemsByMonth?: Record<string, FeeItem[]>;
-  advanceMonths: string[];
-  totalArrears: number;
-  totalCurrent: number;
-  totalOther: number;
-  grandTotal: number;
-}
-
-// ─── Small reusable pieces ────────────────────────────────────────────────────
-
-function SectionHeader({
-  title, total, color = Colors.text, badge,
-}: {
-  title: string; total: number; color?: string; badge?: string;
-}) {
-  return (
-    <View style={sh.wrap}>
-      <View style={sh.left}>
-        <Text style={[sh.title, { color }]}>{title}</Text>
-        {badge && (
-          <View style={sh.badge}>
-            <Text style={sh.badgeTxt}>{badge}</Text>
-          </View>
-        )}
-      </View>
-      <Text style={[sh.total, { color }]}>Rs {total.toLocaleString()}</Text>
-    </View>
-  );
-}
-
-const sh = StyleSheet.create({
-  wrap: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: Spacing.sm },
-  left: { flexDirection: 'row', alignItems: 'center', gap: Spacing.xs },
-  title: { fontSize: FontSize.sm, fontWeight: FontWeight.bold as any, textTransform: 'uppercase', letterSpacing: 0.5 },
-  total: { fontSize: FontSize.sm, fontWeight: FontWeight.bold as any },
-  badge: { backgroundColor: Colors.danger, borderRadius: Radius.full, paddingHorizontal: 6, paddingVertical: 2 },
-  badgeTxt: { color: Colors.white, fontSize: 10, fontWeight: FontWeight.bold as any },
-});
-
-function FeeRow({ item, muted }: { item: FeeItem; muted?: boolean }) {
-  return (
-    <View style={frow.wrap}>
-      <View style={{ flex: 1 }}>
-        <Text style={[frow.cat, muted && frow.muted]}>{item.category}</Text>
-        {item.paidMonth && <Text style={frow.month}>{item.paidMonth}</Text>}
-      </View>
-      <Text style={[frow.amt, muted && frow.muted]}>Rs {item.amount.toLocaleString()}</Text>
-    </View>
-  );
-}
-
-const frow = StyleSheet.create({
-  wrap: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', paddingVertical: Spacing.sm, borderBottomWidth: 1, borderBottomColor: Colors.borderLight },
-  cat: { fontSize: FontSize.sm, color: Colors.text, fontWeight: FontWeight.medium as any },
-  month: { fontSize: 11, color: Colors.textMuted, marginTop: 2 },
-  amt: { fontSize: FontSize.sm, color: Colors.text, fontWeight: FontWeight.medium as any },
-  muted: { color: Colors.textMuted },
-});
 
 // ─── Main Screen ──────────────────────────────────────────────────────────────
 
 export default function FeeCollectionScreen() {
   const { user } = useAuth();
-  const canCollect = user?.role === 'ACCOUNTANT';
+  const sub = useSubscription();
+  const canCollect = canCollectFees(sub.entitlement, sub.fresh, user?.role);
   // Reference data
   const [grades, setGrades] = useState<Grade[]>([]);
   const [sections, setSections] = useState<Section[]>([]);
   const [students, setStudents] = useState<Student[]>([]);
-  const [months, setMonths] = useState<string[]>([]);
   const [activeYear, setActiveYear] = useState<AcademicYear | null>(null);
 
   // Selections
   const [selectedGrade, setSelectedGrade] = useState<Grade | null>(null);
   const [selectedSection, setSelectedSection] = useState<Section | null>(null);
-  const [selectedMonth, setSelectedMonth] = useState('');
   const [selectedStudent, setSelectedStudent] = useState<Student | null>(null);
 
-  // Invoice + advance
-  const [invoice, setInvoice] = useState<Invoice | null>(null);
-  const [advanceCount, setAdvanceCount] = useState(0);
+  // Full-year ledger matching web. Never infer selected fees from the current month.
+  const [ledger, setLedger] = useState<FeeLedger | null>(null);
+  const [selection, setSelection] = useState<string[]>([]);
+  const [partial, setPartial] = useState('');
   const [paidDateBS, setPaidDateBS] = useState<string>(getTodayBS);
+  const [paymentMethod, setPaymentMethod] = useState('CASH');
+  const [externalReceipt, setExternalReceipt] = useState('');
+  const [receivedFrom, setReceivedFrom] = useState('');
+  const [receipt, setReceipt] = useState<ReceiptConfirmation | null>(null);
+  const [ledgerError, setLedgerError] = useState('');
+  const ledgerEpoch = useRef(0);
 
   // UI
   const [searchText, setSearchText] = useState('');
@@ -130,7 +76,7 @@ export default function FeeCollectionScreen() {
   const [loading, setLoading] = useState(true);
   const [sectionsLoading, setSectionsLoading] = useState(false);
   const [studentsLoading, setStudentsLoading] = useState(false);
-  const [invoiceLoading, setInvoiceLoading] = useState(false);
+  const [ledgerLoading, setLedgerLoading] = useState(false);
   const [paying, setPaying] = useState(false);
   const paymentPending = useRef(false);
   const paymentRequest = useRef<{ signature: string; key: string } | null>(null);
@@ -142,19 +88,17 @@ export default function FeeCollectionScreen() {
     let mounted = true;
     (async () => {
       try {
-        const [gradeData, monthData, yearData] = await Promise.all([
-          api.get<Grade[]>('/grades'),
-          api.get<string[]>('/fees/months'),
-          api.get<AcademicYear[]>('/academic-years'),
-        ]);
+        const yearData = await api.get<AcademicYear[]>('/academic-years');
+        const active = selectActiveAcademicYear(yearData);
+        const gradeQuery = activeGradeQuery(active);
+        if (!active || !gradeQuery) {
+          if (mounted) setInitError('No active academic year. Contact admin.');
+          return;
+        }
+        const gradeData = await api.get<Grade[]>('/grades', gradeQuery);
         if (!mounted) return;
-        setGrades(Array.isArray(gradeData) ? gradeData : []);
-        setMonths(Array.isArray(monthData) ? monthData : []);
-        const active = Array.isArray(yearData)
-          ? yearData.find(y => y.isActive) ?? yearData[0] ?? null
-          : null;
         setActiveYear(active);
-        if (!active) setInitError('No active academic year. Contact admin.');
+        setGrades(Array.isArray(gradeData) ? gradeData : []);
       } catch (err) {
         if (mounted) setInitError(getErrorMessage(err));
       } finally {
@@ -192,141 +136,80 @@ export default function FeeCollectionScreen() {
 
   // ── Handlers ──────────────────────────────────────────────────────────────
 
-  const handleSelectGrade = useCallback((grade: Grade) => {
-    setSelectedGrade(grade);
-    setSelectedSection(null);
-    setSelectedMonth('');
-    setSelectedStudent(null);
-    setInvoice(null);
-    setAdvanceCount(0);
-    setSearchText('');
+  const clearDraft = useCallback(() => {
+    setSelection([]); setPartial(''); setPaidDateBS(getTodayBS()); setPaymentMethod('CASH');
+    setExternalReceipt(''); setReceivedFrom(''); paymentRequest.current = null;
   }, []);
+  const resetStudent = useCallback(() => {
+    ledgerEpoch.current++; setSelectedStudent(null); setLedger(null); setLedgerError(''); setLedgerLoading(false); setReceipt(null); clearDraft();
+  }, [clearDraft]);
+  const handleSelectGrade = (grade: Grade) => {
+    if (paymentPending.current) return;
+    setSelectedGrade(grade); setSelectedSection(null); setSearchText(''); resetStudent();
+  };
+  const handleSelectSection = (section: Section) => {
+    if (paymentPending.current) return;
+    setSelectedSection(section); setSearchText(''); resetStudent();
+  };
+  const handleClosePicker = useCallback(() => { setShowPicker(false); setSearchText(''); }, []);
 
-  const handleSelectSection = useCallback((section: Section) => {
-    setSelectedSection(section);
-    setSelectedMonth('');
-    setSelectedStudent(null);
-    setInvoice(null);
-    setAdvanceCount(0);
-    setSearchText('');
-  }, []);
-
-  const handleSelectMonth = useCallback((month: string) => {
-    setSelectedMonth(month);
-    setSelectedStudent(null);
-    setInvoice(null);
-    setAdvanceCount(0);
-  }, []);
-
-  const handleClosePicker = useCallback(() => {
-    setShowPicker(false);
-    setSearchText('');
-  }, []);
-
-  const loadInvoice = useCallback(async (student: Student) => {
-    if (!activeYear || !selectedMonth) return;
-    setSelectedStudent(student);
-    setShowPicker(false);
-    setSearchText('');
-    setInvoiceLoading(true);
-    setInvoice(null);
-    setAdvanceCount(0);
+  const fetchLedger = useCallback(async (student: Student) => {
+    if (!activeYear) return;
+    const epoch = ++ledgerEpoch.current;
+    setLedgerLoading(true); setLedgerError(''); setLedger(null);
     try {
-      const data = await api.get<Invoice>(`/fees/invoice/${student.id}`, {
-        month: selectedMonth,
-        academicYearId: activeYear.id,
-      });
-      setInvoice(data ? { ...data, advanceMonths: data.advanceItemsByMonth ? data.advanceMonths : [] } : null);
+      const data = await api.get<FeeLedger>(`/fees/student-ledger/${encodeURIComponent(student.id)}`, { academicYearId: activeYear.id });
+      if (epoch !== ledgerEpoch.current) return;
+      if (!data || data.student.id !== student.id) throw new Error('Student ledger did not match the requested student.');
+      setLedger(data);
     } catch (err) {
-      Alert.alert('Error', getErrorMessage(err));
-      setSelectedStudent(null);
-    } finally {
-      setInvoiceLoading(false);
-    }
-  }, [activeYear, selectedMonth]);
-
-  // ── Advance calculation ───────────────────────────────────────────────────
-
-  const advanceItems = useMemo(() => {
-    if (!invoice?.advanceItemsByMonth) return [];
-    return invoice.advanceMonths.slice(0, advanceCount).flatMap(month => invoice.advanceItemsByMonth?.[month] ?? []);
-  }, [invoice, advanceCount]);
-
-  const advanceTotal = useMemo(() => advanceItems.reduce((sum, i) => sum + i.amount, 0), [advanceItems]);
-  const grandTotal = useMemo(() => (invoice ? invoice.grandTotal + advanceTotal : 0), [invoice, advanceTotal]);
-
-  // ── Collect ───────────────────────────────────────────────────────────────
-
-  const handleCollect = useCallback(async () => {
-    if (!canCollect || !invoice || !selectedStudent || !activeYear || paymentPending.current) return;
-
-    if (!/^\d{4}\/\d{2}\/\d{2}$/.test(paidDateBS.trim())) {
-      Alert.alert('Error', 'Enter a valid payment date in YYYY/MM/DD format.');
-      return;
-    }
-
-    const allItems = [
-      ...invoice.arrearItems,
-      ...invoice.currentItems,
-      ...invoice.otherItems,
-      ...advanceItems,
-    ];
-
-    if (allItems.length === 0) {
-      Alert.alert('Info', 'No outstanding fees for this student.');
-      return;
-    }
-
-    const payload = {
-      studentId: selectedStudent.id,
-      academicYearId: activeYear.id,
-      paymentDate: paidDateBS.trim(),
-      items: allItems.map(item => ({
-        feeCategoryId: item.feeCategoryId,
-        amount: item.amount,
-        ...(item.paidMonth ? { paidMonth: item.paidMonth } : {}),
-      })),
-    };
-
-    const signature = JSON.stringify(payload);
-    if (paymentRequest.current?.signature !== signature) {
-      const key = `mobile-${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}-${Math.random().toString(36).slice(2)}`;
-      paymentRequest.current = { signature, key };
-    }
-    paymentPending.current = true;
-    setPaying(true);
+      if (epoch === ledgerEpoch.current) setLedgerError(getErrorMessage(err));
+    } finally { if (epoch === ledgerEpoch.current) setLedgerLoading(false); }
+  }, [activeYear]);
+  const loadLedger = useCallback(async (student: Student) => {
+    if (paymentPending.current) return;
+    setSelectedStudent(student); setShowPicker(false); setSearchText(''); setReceipt(null); clearDraft();
+    await fetchLedger(student);
+  }, [fetchLedger, clearDraft]);
+  const groups = useMemo(() => ledger ? feeGroups(ledger) : [], [ledger]);
+  const payment = useMemo(() => selectPayment(groups, selection, partial), [groups, selection, partial]);
+  const todayMonthIndex = Number(getTodayBS().split('/')[1]);
+  const todayMonth = BS_MONTH_NAMES[todayMonthIndex - 1] ?? '';
+  const toggle = (key: string) => {
+    if (!canCollect || paying || paymentPending.current) return;
+    setPartial(''); setSelection(prev => prev.includes(key) ? prev.filter(k=>k!==key) : [...prev,key]);
+  };
+  const askRepeat = (number: string) => new Promise<boolean>(resolve => Alert.alert('Record a separate payment?', `Receipt ${number} already records the same amount for these fees. Confirm only if you received a second payment.`, [{text:'Cancel',style:'cancel',onPress:()=>resolve(false)},{text:'Record separate payment',onPress:()=>resolve(true)}], {cancelable:true,onDismiss:()=>resolve(false)}));
+  const handleCollect = async () => {
+    if (!canCollect || !ledger || !selectedStudent || ledger.student.id!==selectedStudent.id || !activeYear || ledgerLoading || paymentPending.current || !payment.valid || !payment.items.length) return;
+    if (!/^\d{4}\/\d{2}\/\d{2}$/.test(paidDateBS.trim())) { Alert.alert('Error','Enter a valid payment date in YYYY/MM/DD format.'); return; }
+    const payload = {studentId:ledger.student.id,academicYearId:activeYear.id,paymentDate:paidDateBS.trim(),paymentMethod,receivedFrom:receivedFrom.trim()||undefined,externalReceipt:externalReceipt.trim()||undefined,items:payment.items};
+    const signature=JSON.stringify(payload);
+    if (paymentRequest.current?.signature!==signature) paymentRequest.current={signature,key:`mobile-${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}-${Math.random().toString(36).slice(2)}`};
+    const requestKey=paymentRequest.current.key;
+    const post = (confirmedRepeatOf?: string) => api.post<{receiptNumber:string;totalAmount:number}>('/fees/payments/bulk',{...payload,requestKey,confirmedRepeatOf});
+    paymentPending.current=true;setPaying(true);
     try {
-      const { receiptNumber } = await api.post<{ receiptNumber: string }>(
-        '/fees/payments/bulk', { ...payload, requestKey: paymentRequest.current.key },
-      );
-      setInvoice(null);
-      setSelectedStudent(null);
-      setAdvanceCount(0);
-      setPaidDateBS(getTodayBS());
-      setSearchText('');
-      paymentRequest.current = null;
-      Alert.alert(
-        'Success',
-        `Rs ${grandTotal.toLocaleString()} collected for ${selectedStudent.name} · Receipt ${receiptNumber}`,
-      );
+      let result;
+      try { result=await post(); }
+      catch (error) {
+        const number=matchingReceipt(error);
+        if (!number) throw error;
+        if (!await askRepeat(number)) { clearDraft(); await fetchLedger(selectedStudent); return; }
+        result=await post(number);
+      }
+      setReceipt({...result,studentName:selectedStudent.name});clearDraft();
+      await fetchLedger(selectedStudent);
+      Alert.alert('Payment recorded',`Rs ${feeAmount(result.totalAmount)} collected for ${selectedStudent.name} · Receipt ${result.receiptNumber}`);
     } catch (err) {
-      Alert.alert('Error', getErrorMessage(err));
-    } finally {
-      paymentPending.current = false;
-      setPaying(false);
-    }
-  }, [canCollect, invoice, selectedStudent, activeYear, paidDateBS, advanceItems, grandTotal]);
-
-  // ── Derived ───────────────────────────────────────────────────────────────
-
-  const filteredStudents = students.filter(s =>
-    s.name.toLowerCase().includes(searchText.toLowerCase())
-  );
-  const hasAnythingDue = invoice && (
-    invoice.arrearItems.length > 0 ||
-    invoice.currentItems.length > 0 ||
-    invoice.otherItems.length > 0
-  );
+      // A known stale balance/validation rejection requires fresh selection. If the
+      // network failed after recording, retry the identical draft/idempotency key.
+      if (shouldReloadBalance(err)) { clearDraft(); await fetchLedger(selectedStudent); }
+      Alert.alert('Unable to collect',getErrorMessage(err));
+    } finally { paymentPending.current=false;setPaying(false); }
+  };
+  const filteredStudents = students.filter(s=>s.name.toLowerCase().includes(searchText.toLowerCase()));
+  const hasAnythingDue=groups.some(g=>g.balance>0);
 
   // ── Render ────────────────────────────────────────────────────────────────
 
@@ -347,12 +230,12 @@ export default function FeeCollectionScreen() {
 
         {/* Grade */}
         <View style={s.section}>
-          <Text style={s.label}>Grade</Text>
+          <Text style={s.label}>Grade {activeYear ? `· ${activeYear.yearBS} B.S.` : ''}</Text>
           {grades.length === 0 ? <Text style={s.hint}>No grades available.</Text> : (
             <ScrollView horizontal showsHorizontalScrollIndicator={false}>
               <View style={s.row}>
                 {grades.map(g => (
-                  <TouchableOpacity key={g.id} style={[s.chip, selectedGrade?.id === g.id && s.chipOn]} onPress={() => handleSelectGrade(g)}>
+                  <TouchableOpacity key={g.id} style={[s.chip, selectedGrade?.id === g.id && s.chipOn]} onPress={() => handleSelectGrade(g)} disabled={paying}>
                     <Text style={[s.chipTxt, selectedGrade?.id === g.id && s.chipTxtOn]}>{g.name}</Text>
                   </TouchableOpacity>
                 ))}
@@ -370,7 +253,7 @@ export default function FeeCollectionScreen() {
                 <ScrollView horizontal showsHorizontalScrollIndicator={false}>
                   <View style={s.row}>
                     {sections.map(sec => (
-                      <TouchableOpacity key={sec.id} style={[s.chip, selectedSection?.id === sec.id && s.chipOn]} onPress={() => handleSelectSection(sec)}>
+                      <TouchableOpacity key={sec.id} style={[s.chip, selectedSection?.id === sec.id && s.chipOn]} onPress={() => handleSelectSection(sec)} disabled={paying}>
                         <Text style={[s.chipTxt, selectedSection?.id === sec.id && s.chipTxtOn]}>{sec.name}</Text>
                       </TouchableOpacity>
                     ))}
@@ -380,30 +263,12 @@ export default function FeeCollectionScreen() {
           </View>
         )}
 
-        {/* Month */}
-        {selectedSection && (
-          <View style={s.section}>
-            <Text style={s.label}>Month</Text>
-            {months.length === 0 ? <Text style={s.hint}>No months available.</Text> : (
-              <ScrollView horizontal showsHorizontalScrollIndicator={false}>
-                <View style={s.row}>
-                  {months.map(m => (
-                    <TouchableOpacity key={m} style={[s.chip, selectedMonth === m && s.chipOn]} onPress={() => handleSelectMonth(m)}>
-                      <Text style={[s.chipTxt, selectedMonth === m && s.chipTxtOn]}>{m}</Text>
-                    </TouchableOpacity>
-                  ))}
-                </View>
-              </ScrollView>
-            )}
-          </View>
-        )}
-
         {/* Student */}
-        {selectedSection && selectedMonth && (
+        {selectedSection && (
           <View style={s.section}>
             <Text style={s.label}>Student</Text>
             {studentsLoading ? <ActivityIndicator size="small" color={Colors.primary} /> : (
-              <TouchableOpacity style={s.picker} onPress={() => setShowPicker(true)}>
+              <TouchableOpacity style={s.picker} onPress={() => setShowPicker(true)} disabled={paying}>
                 <Text style={selectedStudent ? s.pickerVal : s.pickerPh}>
                   {selectedStudent ? selectedStudent.name : 'Tap to select student...'}
                 </Text>
@@ -414,154 +279,49 @@ export default function FeeCollectionScreen() {
         )}
 
         {/* Invoice loading */}
-        {invoiceLoading && (
+        {ledgerLoading && (
           <View style={s.center}>
             <ActivityIndicator size="large" color={Colors.primary} />
-            <Text style={s.loadingTxt}>Loading invoice...</Text>
+            <Text style={s.loadingTxt}>Loading fee ledger...</Text>
           </View>
         )}
 
-        {/* Invoice */}
-        {invoice && selectedStudent && !invoiceLoading && (
-          <View style={{ padding: Spacing.lg, gap: Spacing.md }}>
-
-            {/* Student info bar */}
-            <View style={s.invHeader}>
-              <Text style={s.invName}>{selectedStudent.name}</Text>
-              <Text style={s.invMeta}>
-                {invoice.student.className} – {invoice.student.section}
-                {invoice.student.rollNo != null ? `  ·  Roll #${invoice.student.rollNo}` : ''}
-              </Text>
-              <Text style={s.invMeta}>Month: {invoice.month}  ·  {invoice.yearBS}</Text>
-            </View>
-
-            {/* All clear state */}
-            {!hasAnythingDue && advanceCount === 0 && (
-              <Card>
-                <Text style={s.allPaid}>{invoice.beforeFeeStart ? `Not applicable · Fees begin in ${invoice.feeStartMonth}` : `✅ All fees paid for ${invoice.month}`}</Text>
-                {canCollect && invoice.advanceMonths.length > 0 && (
-                  <Text style={s.hint}>You can still collect advance fees below.</Text>
-                )}
-              </Card>
-            )}
-
-            {/* Arrears */}
-            {invoice.arrearItems.length > 0 && (
-              <Card>
-                <SectionHeader title="Arrears" total={invoice.totalArrears} color={Colors.danger} badge="MUST PAY" />
-                <View style={s.arrearsBanner}>
-                  <Text style={s.arrearsBannerTxt}>
-                    ⚠️ Arrears must be cleared before paying {invoice.month}.
-                  </Text>
-                </View>
-                {invoice.arrearItems.map((item, idx) => (
-                  <FeeRow key={`arrear-${item.feeCategoryId}-${item.paidMonth ?? idx}`} item={item} />
-                ))}
-              </Card>
-            )}
-
-            {/* Current month */}
-            {invoice.currentItems.length > 0 && (
-              <Card>
-                <SectionHeader title={invoice.month} total={invoice.totalCurrent} color={Colors.primary} />
-                {invoice.currentItems.map((item, idx) => (
-                  <FeeRow key={`cur-${item.feeCategoryId}-${idx}`} item={item} />
-                ))}
-              </Card>
-            )}
-
-            {/* Annual / exam fees */}
-            {invoice.otherItems.length > 0 && (
-              <Card>
-                <SectionHeader title="Other Fees" total={invoice.totalOther} />
-                {invoice.otherItems.map((item, idx) => (
-                  <FeeRow key={`other-${item.feeCategoryId}-${idx}`} item={item} />
-                ))}
-              </Card>
-            )}
-
-            {/* Advance stepper */}
-            {canCollect && invoice.advanceMonths.length > 0 && (
-              <Card>
-                <SectionHeader title="Advance Payment" total={advanceTotal} color={Colors.success} />
-                <Text style={s.advanceSub}>Collect fees for upcoming months in advance.</Text>
-
-                <View style={s.stepper}>
-                  <TouchableOpacity
-                    style={[s.stepBtn, advanceCount === 0 && s.stepBtnOff]}
-                    onPress={() => setAdvanceCount(c => Math.max(0, c - 1))}
-                    disabled={advanceCount === 0}
-                  >
-                    <Text style={[s.stepBtnTxt, advanceCount === 0 && s.stepBtnTxtOff]}>−</Text>
-                  </TouchableOpacity>
-
-                  <View style={s.stepCenter}>
-                    <Text style={s.stepCount}>{advanceCount}</Text>
-                    <Text style={s.stepLabel}>
-                      {advanceCount === 0
-                        ? 'No advance'
-                        : advanceCount === 1
-                        ? invoice.advanceMonths[0]
-                        : `${invoice.advanceMonths[0]} – ${invoice.advanceMonths[advanceCount - 1]}`}
-                    </Text>
-                  </View>
-
-                  <TouchableOpacity
-                    style={[s.stepBtn, advanceCount === invoice.advanceMonths.length && s.stepBtnOff]}
-                    onPress={() => setAdvanceCount(c => Math.min(invoice.advanceMonths.length, c + 1))}
-                    disabled={advanceCount === invoice.advanceMonths.length}
-                  >
-                    <Text style={[s.stepBtnTxt, advanceCount === invoice.advanceMonths.length && s.stepBtnTxtOff]}>+</Text>
-                  </TouchableOpacity>
-                </View>
-
-                {advanceCount > 0 && (
-                  <View style={{ marginTop: Spacing.sm }}>
-                    {advanceItems.map((item, idx) => (
-                      <FeeRow key={`adv-${item.feeCategoryId}-${item.paidMonth}-${idx}`} item={item} muted />
-                    ))}
-                  </View>
-                )}
-              </Card>
-            )}
-
-            {/* Grand total + collect */}
-            {(hasAnythingDue || advanceCount > 0) && (
-              <Card style={s.totalCard}>
-                <View style={s.totalRow}>
-                  <Text style={s.totalLabel}>Grand Total</Text>
-                  <Text style={s.totalAmt}>Rs {grandTotal.toLocaleString()}</Text>
-                </View>
-
-                {/* Breakdown lines */}
-                <View style={{ gap: 2 }}>
-                  {invoice.totalArrears > 0 && <Text style={s.breakdown}>Arrears: Rs {invoice.totalArrears.toLocaleString()}</Text>}
-                  {invoice.totalCurrent > 0 && <Text style={s.breakdown}>{invoice.month}: Rs {invoice.totalCurrent.toLocaleString()}</Text>}
-                  {invoice.totalOther > 0 && <Text style={s.breakdown}>Other: Rs {invoice.totalOther.toLocaleString()}</Text>}
-                  {advanceTotal > 0 && <Text style={s.breakdown}>Advance ({advanceCount} month{advanceCount > 1 ? 's' : ''}): Rs {advanceTotal.toLocaleString()}</Text>}
-                </View>
-
-                {canCollect && <>
-                <Text style={s.fieldLbl}>Payment Date (BS) *</Text>
-                <TextInput
-                  style={s.dateInput}
-                  value={paidDateBS}
-                  onChangeText={setPaidDateBS}
-                  placeholder="YYYY/MM/DD"
-                  placeholderTextColor={Colors.textLight}
-                  keyboardType="numeric"
-                  maxLength={10}
-                />
-
-                <Button
-                  title={`Collect Rs ${grandTotal.toLocaleString()}`}
-                  onPress={handleCollect}
-                  loading={paying}
-                  style={{ marginTop: Spacing.md }}
-                />
-                </>}
-              </Card>
-            )}
+        {ledgerError && selectedStudent && !ledgerLoading && <Card style={{margin:Spacing.lg}}><Text style={s.hint}>{ledgerError}</Text><Button title="Retry ledger" variant="outline" onPress={()=>void fetchLedger(selectedStudent)} /></Card>}
+        {receipt && <View style={{paddingHorizontal:Spacing.lg,paddingTop:Spacing.md}}><Card style={s.receiptSuccess}><Text style={s.allPaid}>Payment recorded · {receipt.receiptNumber}</Text><Text style={s.choiceDetail}>{receipt.studentName} · Rs {feeAmount(receipt.totalAmount)}</Text></Card></View>}
+        {ledger && selectedStudent && !ledgerLoading && (
+          <View style={{padding:Spacing.lg,gap:Spacing.md}}>
+            <Card><Text style={s.invName}>{ledger.student.name}</Text><Text style={s.invMeta}>{ledger.student.className} – {ledger.student.section}{ledger.student.rollNo!=null?` · Roll #${ledger.student.rollNo}`:''}</Text><Text style={s.invMeta}>Academic year {activeYear?.yearBS} B.S. · Current month {todayMonth}</Text></Card>
+            {!hasAnythingDue && <Card><Text style={s.allPaid}>All fees paid for this academic year</Text></Card>}
+            <Card>
+              <Text style={s.invName}>Monthly fees</Text>
+              <Text style={s.advanceSub}>{canCollect?'Select only the months you want to collect. Past and future months can be selected independently.':'View full-year fee balances.'}</Text>
+              {ledger.monthGrid.map(month=>{
+                const group=groups.find(g=>g.key===`month:${month.month}`)!;
+                const detail=month.status==='NOT_APPLICABLE'?'Not applicable':group.balance===0?(month.totalDue>0?'Paid':'No fee'):month.monthIndex<todayMonthIndex?'Overdue':month.monthIndex===todayMonthIndex?'Due this month':'Advance payment';
+                return <FeeChoice key={group.key} group={group} checked={selection.includes(group.key)} disabled={!canCollect||group.balance===0||paying} title={month.month} detail={detail} lines={month.categories} onPress={()=>toggle(group.key)} />;
+              })}
+            </Card>
+            {ledger.fixedFees.length>0 && <Card><Text style={s.invName}>Other fees</Text><Text style={s.advanceSub}>Select fixed fees separately from monthly fees.</Text>{ledger.fixedFees.map(fee=>{
+              const group=groups.find(g=>g.key===`fixed:${fee.categoryId}`)!;
+              const detail=group.balance===0?'Paid':fee.dueMonth&&BS_MONTH_NAMES.indexOf(fee.dueMonth)<todayMonthIndex-1?`Carried forward from ${fee.dueMonth}`:fee.dueMonth?`Due ${fee.dueMonth}`:'Fixed fee';
+              return <FeeChoice key={group.key} group={group} checked={selection.includes(group.key)} disabled={!canCollect||group.balance===0||paying} title={fee.categoryName} detail={detail} onPress={()=>toggle(group.key)} />;
+            })}</Card>}
+            {canCollect && hasAnythingDue && <Card style={s.totalCard}>
+              <Text style={s.invName}>Record payment</Text>
+              {payment.chosen.length ? <>
+                {payment.chosen.map(group=><View key={group.key} style={s.totalRow}><Text style={s.breakdown}>{group.label}</Text><Text style={s.choiceAmount}>Rs {feeAmount(group.balance)}</Text></View>)}
+                <View style={s.totalRow}><Text style={s.totalLabel}>Selected balance</Text><Text style={s.totalAmt}>Rs {feeAmount(payment.balance)}</Text></View>
+                <Text style={s.fieldLbl}>Amount received (Rs)</Text><TextInput accessibilityLabel="Amount received (Rs)" style={s.dateInput} value={partial} onChangeText={setPartial} placeholder={feeAmount(payment.balance)} keyboardType="decimal-pad" editable={!paying}/>
+                <Text style={s.choiceDetail}>Leave blank to collect the full selection. Partial payments apply to selected months in calendar order, then selected other fees.</Text>
+                {!payment.valid && <Text style={{color:Colors.danger}}>Enter a positive amount within the selected balance, with up to two decimal places.</Text>}
+                <Text style={s.fieldLbl}>Payment Date (BS) *</Text><TextInput accessibilityLabel="Payment Date (BS)" style={s.dateInput} value={paidDateBS} onChangeText={setPaidDateBS} placeholder="YYYY/MM/DD" keyboardType="default" maxLength={10} editable={!paying}/>
+                <Text style={s.fieldLbl}>Payment method</Text><View style={s.row}>{['CASH','BANK','ONLINE'].map(method=><TouchableOpacity key={method} accessibilityRole="radio" accessibilityState={{checked:paymentMethod===method}} disabled={paying} style={[s.chip,paymentMethod===method&&s.chipOn]} onPress={()=>setPaymentMethod(method)}><Text style={[s.chipTxt,paymentMethod===method&&s.chipTxtOn]}>{method==='CASH'?'Cash':method==='BANK'?'Bank':'Online'}</Text></TouchableOpacity>)}</View>
+                <Text style={s.fieldLbl}>External receipt no. (optional)</Text><TextInput accessibilityLabel="External receipt no. (optional)" style={s.dateInput} value={externalReceipt} onChangeText={setExternalReceipt} maxLength={100} editable={!paying}/>
+                <Text style={s.fieldLbl}>Received from (optional)</Text><TextInput accessibilityLabel="Received from (optional)" style={s.dateInput} value={receivedFrom} onChangeText={setReceivedFrom} maxLength={120} editable={!paying}/>
+                <View style={s.totalRow}><Text style={s.totalLabel}>Payment total</Text><Text style={s.totalAmt}>Rs {feeAmount(payment.total)}</Text></View>
+                <Button title={`Collect Rs ${feeAmount(payment.total)}`} onPress={handleCollect} loading={paying} disabled={!payment.valid||!paidDateBS.trim()} style={{marginTop:Spacing.sm}}/>
+              </>:<Text style={s.choiceDetail}>Select one or more months or other fees above to collect.</Text>}
+            </Card>}
           </View>
         )}
       </ScrollView>
@@ -592,7 +352,7 @@ export default function FeeCollectionScreen() {
             keyboardShouldPersistTaps="handled"
             ListEmptyComponent={<EmptyState icon="🔍" message={searchText ? `No students matching "${searchText}"` : 'No students found'} />}
             renderItem={({ item }) => (
-              <TouchableOpacity style={s.stuRow} onPress={() => loadInvoice(item)}>
+              <TouchableOpacity style={s.stuRow} onPress={() => loadLedger(item)}>
                 <Text style={s.stuName}>{item.name}</Text>
                 {item.rollNo != null && <Text style={s.stuRoll}>Roll #{item.rollNo}</Text>}
               </TouchableOpacity>
@@ -611,10 +371,10 @@ const s = StyleSheet.create({
   section: { backgroundColor: Colors.white, padding: Spacing.lg, borderBottomWidth: 1, borderBottomColor: Colors.border },
   label: { fontSize: FontSize.sm, fontWeight: FontWeight.semibold as any, color: Colors.textMuted, marginBottom: Spacing.sm, textTransform: 'uppercase', letterSpacing: 0.5 },
   row: { flexDirection: 'row', gap: Spacing.sm },
-  chip: { paddingHorizontal: Spacing.md, paddingVertical: Spacing.sm, borderRadius: Radius.full, borderWidth: 1, borderColor: Colors.border, backgroundColor: Colors.white },
-  chipOn: { backgroundColor: Colors.primary, borderColor: Colors.primary },
+  chip: { minHeight: 44, justifyContent: 'center', paddingHorizontal: Spacing.md, paddingVertical: Spacing.sm, borderRadius: Radius.full, borderWidth: 1, borderColor: Colors.border, backgroundColor: Colors.white },
+  chipOn: { backgroundColor: Colors.primaryTint, borderColor: Colors.primary },
   chipTxt: { fontSize: FontSize.sm, color: Colors.textMuted, fontWeight: FontWeight.medium as any },
-  chipTxtOn: { color: Colors.white },
+  chipTxtOn: { color: Colors.primaryDark },
   picker: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', borderWidth: 1, borderColor: Colors.border, borderRadius: Radius.md, padding: Spacing.md, backgroundColor: Colors.white },
   pickerVal: { fontSize: FontSize.md, color: Colors.text, flex: 1 },
   pickerPh: { fontSize: FontSize.md, color: Colors.textLight, flex: 1 },
@@ -630,6 +390,12 @@ const s = StyleSheet.create({
   invName: { fontSize: FontSize.lg, fontWeight: FontWeight.bold as any, color: Colors.text },
   invMeta: { fontSize: FontSize.sm, color: Colors.textMuted, marginTop: 2 },
   allPaid: { fontSize: FontSize.md, color: Colors.success, fontWeight: FontWeight.medium as any, paddingVertical: Spacing.sm },
+  // Fee selection
+  feeChoice: {flexDirection:"row",alignItems:"center",gap:Spacing.sm,paddingVertical:Spacing.md,borderBottomWidth:1,borderBottomColor:Colors.borderLight,minHeight:48},
+  feeChoiceOn: {backgroundColor:Colors.primaryTint,borderRadius:Radius.sm,paddingHorizontal:Spacing.xs},
+  checkbox: {width:23,height:23,borderWidth:1.5,borderColor:Colors.primary,borderRadius:Radius.sm,alignItems:"center",justifyContent:"center"},
+  checkboxOn: {backgroundColor:Colors.primary},checkboxDisabled: {borderColor:Colors.border,backgroundColor:Colors.surfaceAlt},checkText: {fontSize:16,color:Colors.white,fontWeight:FontWeight.bold},
+  choiceTitle: {fontSize:FontSize.md,fontWeight:FontWeight.semibold,color:Colors.text},choiceDetail: {fontSize:FontSize.sm,color:Colors.textMuted,marginTop:2},choiceAmount: {fontSize:FontSize.sm,fontWeight:FontWeight.bold,color:Colors.text},receiptSuccess:{backgroundColor:Colors.successBg,borderColor:Colors.success},
   // Arrears banner
   arrearsBanner: { backgroundColor: '#FEF2F2', borderRadius: Radius.sm, padding: Spacing.sm, marginBottom: Spacing.sm },
   arrearsBannerTxt: { fontSize: FontSize.sm, color: Colors.danger, fontWeight: FontWeight.medium as any },
@@ -642,7 +408,7 @@ const s = StyleSheet.create({
   stepBtnTxtOff: { color: Colors.textLight },
   stepCenter: { flex: 1, alignItems: 'center' },
   stepCount: { fontSize: 28, fontWeight: FontWeight.bold as any, color: Colors.text },
-  stepLabel: { fontSize: 11, color: Colors.textMuted, textAlign: 'center', marginTop: 2 },
+  stepLabel: { fontSize: FontSize.xs, color: Colors.textMuted, textAlign: 'center', marginTop: 2 },
   // Total card
   totalCard: { gap: Spacing.sm },
   totalRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },

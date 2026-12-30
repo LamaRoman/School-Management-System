@@ -187,7 +187,7 @@ const styles = StyleSheet.create({
   cellOff: { backgroundColor: '#f3f4f6', borderColor: '#e5e7eb' },
   cellHoliday: { backgroundColor: Colors.dangerBg, borderColor: '#fecaca' },
   cellToday: { borderColor: Colors.primary, borderWidth: 2 },
-  cellSelected: { backgroundColor: Colors.primary + '18' },
+  cellSelected: { backgroundColor: Colors.primaryTint },
   dayNum: { fontSize: FontSize.md, fontWeight: FontWeight.semibold, color: Colors.text },
   dayNumOff: { color: Colors.danger },
   dayNumToday: { color: Colors.primary },

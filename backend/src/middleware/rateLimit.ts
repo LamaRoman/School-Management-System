@@ -25,6 +25,15 @@ export const passwordLimiter = rateLimit({
   keyGenerator: (req) => req.user!.userId,
 });
 
+export const staffEmailLimiter = rateLimit({
+  windowMs,
+  max: 20,
+  message: { error: "Too many email requests. Please try again later." },
+  standardHeaders: true,
+  legacyHeaders: false,
+  skip: skipInTest,
+});
+
 export const apiLimiter = rateLimit({
   windowMs,
   max: 500,

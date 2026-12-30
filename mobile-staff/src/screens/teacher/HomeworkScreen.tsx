@@ -1,10 +1,11 @@
 import { useRefreshOnFocus } from '../../hooks/useRefreshOnFocus';
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
   View, Text, FlatList, TouchableOpacity, StyleSheet,
   Alert, TextInput, Modal, ScrollView, RefreshControl,
 } from 'react-native';
 import { api, getErrorMessage } from '../../api/client';
+import { useSubscription } from '../../hooks/useSubscription';
 import { Card, Button, Badge, EmptyState, ErrorState, LoadingScreen } from '../../components/ui';
 import { Colors, Spacing, Radius, FontSize, FontWeight } from '../../theme';
 
@@ -22,6 +23,10 @@ interface Section { id: string; name: string; academicYearId: string; grade: { n
 interface Subject { id: string; name: string }
 
 export default function HomeworkScreen() {
+  const { canWrite } = useSubscription();
+  const canEdit = canWrite('CORE');
+  const canEditRef = useRef(canEdit);
+  canEditRef.current = canEdit;
   const [homework, setHomework] = useState<Assignment[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -92,6 +97,7 @@ export default function HomeworkScreen() {
   const handleRefresh = () => { setRefreshing(true); load(true); };
 
   const openModal = () => {
+    if (!canEdit) return;
     setTitle(''); setDescription(''); setDueDate('');
     setSelectedSection(sections[0]?.id || '');
     setSelectedSubject(subjects[0]?.id || '');
@@ -99,6 +105,7 @@ export default function HomeworkScreen() {
   };
 
   const handleSave = async () => {
+    if (!canEdit) return;
     if (!title.trim()) { Alert.alert('Error', 'Title is required'); return; }
     if (!dueDate.trim()) { Alert.alert('Error', 'Due date is required (YYYY/MM/DD)'); return; }
     if (!selectedSection) { Alert.alert('Error', 'Select a section'); return; }
@@ -126,6 +133,7 @@ export default function HomeworkScreen() {
   };
 
   const handleDelete = (item: Assignment) => {
+    if (!canEdit) return;
     Alert.alert(
       'Delete Homework',
       `Delete "${item.title}"?`,
@@ -134,6 +142,7 @@ export default function HomeworkScreen() {
         {
           text: 'Delete', style: 'destructive',
           onPress: async () => {
+            if (!canEditRef.current) return;
             try {
               await api.delete(`/homework/${item.id}`);
               load(true);
@@ -153,9 +162,9 @@ export default function HomeworkScreen() {
     <View style={s.container}>
       <View style={s.header}>
         <Text style={s.headerTitle}>Homework ({homework.length})</Text>
-        <TouchableOpacity style={s.addBtn} onPress={openModal}>
+        {canEdit && <TouchableOpacity style={s.addBtn} onPress={openModal}>
           <Text style={s.addBtnText}>+ Assign</Text>
-        </TouchableOpacity>
+        </TouchableOpacity>}
       </View>
 
       <FlatList
@@ -178,16 +187,16 @@ export default function HomeworkScreen() {
                 ) : null}
                 <Text style={s.cardDue}>📅 Due: {item.dueDate}</Text>
               </View>
-              <TouchableOpacity style={s.deleteBtn} onPress={() => handleDelete(item)}>
+              {canEdit && <TouchableOpacity style={s.deleteBtn} onPress={() => handleDelete(item)}>
                 <Text style={s.deleteBtnText}>🗑</Text>
-              </TouchableOpacity>
+              </TouchableOpacity>}
             </View>
           </Card>
         )}
       />
 
       {/* Create Modal */}
-      <Modal visible={showModal} animationType="slide" presentationStyle="pageSheet">
+      <Modal visible={showModal && canEdit} animationType="slide" presentationStyle="pageSheet">
         <View style={s.modal}>
           <View style={s.modalHeader}>
             <Text style={s.modalTitle}>Assign Homework</Text>
@@ -273,8 +282,8 @@ const s = StyleSheet.create({
   textArea: { minHeight: 80 },
   chipRow: { flexDirection: 'row', marginBottom: Spacing.sm },
   chip: { paddingHorizontal: Spacing.md, paddingVertical: Spacing.sm, borderRadius: Radius.full, borderWidth: 1, borderColor: Colors.border, marginRight: Spacing.sm, backgroundColor: Colors.white },
-  chipActive: { backgroundColor: Colors.primary, borderColor: Colors.primary },
+  chipActive: { backgroundColor: Colors.primaryTint, borderColor: Colors.primary },
   chipText: { fontSize: FontSize.sm, color: Colors.textMuted, fontWeight: FontWeight.medium as any },
-  chipTextActive: { color: Colors.white },
+  chipTextActive: { color: Colors.primaryDark },
   modalFooter: { flexDirection: 'row', gap: Spacing.md, padding: Spacing.lg, borderTopWidth: 1, borderTopColor: Colors.border },
 });

@@ -26,9 +26,9 @@ async function deleteUnusedLogo(schoolId: string, logo: string | null) {
   }
 }
 
-export async function replaceSchoolLogo(schoolId: string, file: { buffer: Buffer; mimetype: string }) {
+export async function replaceSchoolLogo(schoolId: string, file: { buffer: Buffer }) {
   const previous = await readSchoolLogo(schoolId);
-  const replacement = await uploadLogo(file.buffer, file.mimetype, schoolId);
+  const replacement = await uploadLogo(file.buffer, schoolId);
   try {
     await saveSchoolLogo(schoolId, previous, replacement.url);
   } catch (err) {
@@ -36,7 +36,7 @@ export async function replaceSchoolLogo(schoolId: string, file: { buffer: Buffer
     throw err;
   }
   if (previous !== replacement.url) await deleteUnusedLogo(schoolId, previous);
-  return { logo: replacement.url, storageType: replacement.storageType };
+  return { logo: replacement.display ?? replacement.url, storageType: replacement.storageType };
 }
 
 export async function removeSchoolLogo(schoolId: string) {

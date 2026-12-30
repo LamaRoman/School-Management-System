@@ -121,7 +121,7 @@ async function findMatchingReceipt(
   }
 }
 
-export async function collectPayments(schoolId: string, ipAddress: string | undefined, actor: AuthPayload, body: z.infer<typeof validation.collectPaymentsSchema>) {
+export async function collectPayments(schoolId: string, ipAddress: string | undefined, actor: AuthPayload, body: z.infer<typeof validation.collectPaymentsSchema>, transaction?: Prisma.TransactionClient) {
   const { studentId, academicYearId, paymentDate, paymentMethod, remarks, receivedFrom, noticeReference, externalReceipt, requestKey, confirmedRepeatOf, items } = body;
   const date = normalizeReceiptDate(paymentDate);
   assertPostingDate(date);
@@ -136,7 +136,7 @@ export async function collectPayments(schoolId: string, ipAddress: string | unde
   // Prefix the key so a manually entered voucher cannot collide with a fee request.
   const postingKey = `school-fee:${requestKey ?? randomUUID()}`;
   const requestHash = createHash("sha256").update(JSON.stringify({ ...paymentData, items, noticeReference, externalReceipt })).digest("hex");
-  const result = await inSchoolTransaction(schoolId, async tx => {
+  const run = async (tx: Prisma.TransactionClient) => {
     await lockBooks(tx, schoolId);
 
     const prior = await repository.findPostedPaymentRequest(tx, schoolId, postingKey);
@@ -190,6 +190,12 @@ export async function collectPayments(schoolId: string, ipAddress: string | unde
 
     const scope = { studentId, academicYearId };
     if (externalReceipt) {
+      // Parent-submitted bank references are reserved school-wide, even if a
+      // manual collector uses different whitespace or case. Only the internal
+      // atomic proof acceptance transaction may post its reserved reference.
+      const reservation=await tx.parentPaymentProof.findUnique({where:{schoolId_referenceKey:{schoolId,referenceKey:repository.canonicalBankReference(externalReceipt)}},select:{id:true,status:true}});
+      if(reservation && !(transaction && reservation.status==="PENDING" && requestKey==="parent-proof-"+reservation.id))throw new ConflictError("This bank reference belongs to a parent payment proof. Review it in the Parent Portal.");
+      if(reservation && await repository.findSchoolBankReference(tx,schoolId,externalReceipt))throw new ConflictError("This bank reference has already been posted.");
       const existing = await repository.findExternalReceipt(tx, scope, externalReceipt);
       if (existing) throw new ConflictError(`This external receipt is already recorded as ${existing.receiptNumber}.`);
     } else {
@@ -220,7 +226,8 @@ export async function collectPayments(schoolId: string, ipAddress: string | unde
         ipAddress: ipAddress ?? null,
       })));
     return { receiptNumber, createdCount: created.length };
-  }, { timeout: 15000 });
+  };
+  const result = transaction ? await run(transaction) : await inSchoolTransaction(schoolId, run, { timeout: 15000 });
 
   if ("matchingReceipt" in result) return { matchingReceipt: result.matchingReceipt };
 

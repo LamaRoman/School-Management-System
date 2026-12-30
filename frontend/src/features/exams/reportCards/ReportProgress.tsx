@@ -3,7 +3,6 @@ import { Check, Circle, Loader2, FileText } from "lucide-react";
 
 export type ReportBatch = { section: string; exam: string };
 export type BatchProgress = ReportBatch & {
-  server: boolean;
   done: number;
   total: number;
   proceed?: () => void;
@@ -17,11 +16,9 @@ export default function ReportProgress({ job, cancel }: { job: BatchProgress; ca
     return () => element.close();
   }, []);
 
-  const { done, total, server, proceed } = job;
-  const steps = server
-    ? ["Generate class PDF on server", "Prepare download"]
-    : ["Load results and template", "Generate report cards", "Load images and fonts"];
-  const stage = proceed ? steps.length : server || !total ? 0 : done < total ? 1 : 2;
+  const { done, total, proceed } = job;
+  const steps = ["Load results and template", "Generate report cards", "Load images and fonts"];
+  const stage = proceed ? steps.length : !total ? 0 : done < total ? 1 : 2;
   const percent = proceed ? 100 : total ? Math.floor(100 * done / total) : undefined;
 
   return (
@@ -49,16 +46,15 @@ export default function ReportProgress({ job, cancel }: { job: BatchProgress; ca
       <progress aria-label="Report cards generated" className="block h-2 w-full overflow-hidden rounded-full accent-emerald-600"
         value={percent} max={100} />
       <div role="status" className="mt-2 flex justify-between gap-2 text-sm font-medium">
-        <span>{server ? (proceed ? "Class PDF ready" : "Waiting for server…")
-          : total ? `${done} of ${total} report cards ${proceed ? "ready" : "generated"}` : "Loading report cards…"}</span>
+        <span>{total ? `${done} of ${total} report cards ${proceed ? "ready" : "generated"}` : "Loading report cards…"}</span>
         {percent !== undefined && <span>{percent}%</span>}
       </div>
       <p className="mt-3 text-xs text-gray-500">{!proceed ? "Please keep this tab open."
-        : server ? "The class PDF is ready to download." : "Choose Save as PDF in the print dialog to save a copy."}</p>
+        : "Choose Save as PDF in the print dialog to save a copy."}</p>
       <div className="mt-6 flex justify-end gap-2">
         <button type="button" className="btn-ghost text-sm" onClick={cancel}>Cancel</button>
         {proceed && <button type="button" className="btn-primary text-sm" onClick={proceed}>
-          {server ? "Download PDF" : "Print / Save PDF"}
+          Print / Save PDF
         </button>}
       </div>
     </dialog>

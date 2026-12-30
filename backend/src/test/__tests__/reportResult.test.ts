@@ -5,7 +5,7 @@
  * entered the GPA prints "—". Pure HTML build — no database, no browser.
  */
 
-import { buildReportCardHtml, defaultColumnSettings } from "../../modules/pdf/pdf.service";
+import { buildReportCardHtml, defaultColumnSettings } from "../../modules/reportCardPreview/reportCardHtml";
 
 const subject = (name: string, finalGrade: string, gradePoint: number, extra: Record<string, unknown> = {}) => ({
   subjectName: name, creditHour: 4, theoryGrade: finalGrade, practicalGrade: null,
@@ -22,7 +22,7 @@ const card = (subjects: any[], overallGpa: number) => ({
 const rowOf = (html: string, name: string) =>
   html.slice(html.indexOf(`>${name}<`), html.indexOf("</tr>", html.indexOf(`>${name}<`)));
 const summaryCell = (html: string, label: string) =>
-  html.match(new RegExp(`${label}: <b[^>]*>([^<]*)<`))?.[1];
+  html.match(new RegExp(`<div class="rc-metric"><span>${label}(?:<small[^>]*>[^<]*</small>)?</span><strong>([^<]*)</strong>`))?.[1];
 
 it("an absent subject's row says Ab, not E / 0.8, and the GPA is blank", () => {
   const html = buildReportCardHtml(card([
@@ -61,16 +61,16 @@ describe("attendance on the summary line, as on the school's printed sheet", () 
 
   it("prints present / total next to the GPA", () => {
     const html = buildReportCardHtml({ ...complete(), attendance: { presentDays: 54, totalDays: 58 } }, "color");
-    expect(summaryCell(html, "Attendance")).toBe("54/58");
+    expect(summaryCell(html, "Attendance")).toBe("54 / 58");
     expect(summaryCell(html, "Grade Points Average")).toBe("2.8");
   });
 
   it("leaves it off when no attendance was taken, or the school turned it off", () => {
-    expect(buildReportCardHtml(complete(), "color")).not.toContain("Attendance:");
+    expect(summaryCell(buildReportCardHtml(complete(), "color"), "Attendance")).toBeUndefined();
     const off = buildReportCardHtml(
       { ...complete(), attendance: { presentDays: 54, totalDays: 58 } }, "color",
       { ...defaultColumnSettings, showAttendance: false },
     );
-    expect(off).not.toContain("Attendance:");
+    expect(summaryCell(off, "Attendance")).toBeUndefined();
   });
 });

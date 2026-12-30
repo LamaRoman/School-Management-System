@@ -12,5 +12,6 @@ router.get("/", authenticate, admin, controller.list);
 router.post("/", authenticate, admin, checkSchool, validateBody(createStaffSchema), controller.create);
 router.put("/:id/toggle", authenticate, admin, controller.toggle);
 router.put("/:id/reset-password", authenticate, admin, checkSchool, validateBody(resetStaffPasswordSchema), controller.resetPassword);
+router.post("/:id/setup-email", authenticate, admin, checkSchool, controller.resendSetupEmail);
 
 export default router;

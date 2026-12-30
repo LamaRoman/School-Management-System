@@ -4,6 +4,7 @@ import {
   Alert, ActivityIndicator, AppState,
 } from 'react-native';
 import { api, getErrorMessage } from '../../api/client';
+import { useSubscription } from '../../hooks/useSubscription';
 import { Button, EmptyState, ErrorState, LoadingScreen, Row } from '../../components/ui';
 import { Colors, Spacing, Radius, FontSize, FontWeight } from '../../theme';
 import { getTodayBS, getNextDayBS, getPreviousDayBS, isFutureBS, isTodayBS } from '../../utils/bsDate';
@@ -16,6 +17,8 @@ interface Section { sectionId: string; sectionName: string; gradeName: string; a
 
 
 export default function AttendanceScreen() {
+  const { canWrite } = useSubscription();
+  const canEdit = canWrite('CORE');
   const [sections, setSections] = useState<Section[]>([]);
   const [selected, setSelected] = useState<Section | null>(null);
   const [date, setDate] = useState(getTodayBS());
@@ -111,9 +114,10 @@ export default function AttendanceScreen() {
   };
 
   const closed = isClosed(day);
-  const shown = showRecords(raw, edits, closed);
+  const shown = canEdit ? showRecords(raw, edits, closed) : showRecords(raw, {}, true);
 
   const toggleStatus = (studentId: string) => {
+    if (!canEdit) return;
     const record = raw.find(r => r.studentId === studentId);
     const current = shown.find(r => r.studentId === studentId)?.status ?? null;
     if (!record) return;
@@ -121,14 +125,15 @@ export default function AttendanceScreen() {
   };
 
   const markAll = (status: Status) => {
+    if (!canEdit) return;
     setEdits(Object.fromEntries(raw.map(r => [r.studentId, status])) as Edits);
   };
 
   // Closed day only: every stored mark goes back to grey (not recorded) on the next Save.
-  const clearAll = () => setEdits(clearAllEdits(raw));
+  const clearAll = () => { if (canEdit) setEdits(clearAllEdits(raw)); };
 
   const handleSave = async () => {
-    if (!selected || isFutureBS(date)) return;
+    if (!canEdit || !selected || isFutureBS(date)) return;
     setSaving(true);
     try {
       await api.post('/daily-attendance/bulk', {
@@ -173,7 +178,7 @@ export default function AttendanceScreen() {
 
   const { present: presentCount, absent: absentCount } = countStatuses(shown);
   const notSaved = unsavedCount(raw);
-  const showSave = needsSave(hasChanges, raw, closed) && !isFutureBS(date) && !dayLoading;
+  const showSave = canEdit && needsSave(hasChanges, raw, closed) && !isFutureBS(date) && !dayLoading;
   const closedWhy = (day?.reasons ?? []).map(reasonText).join(', ');
 
   return (
@@ -225,13 +230,13 @@ export default function AttendanceScreen() {
         <View style={styles.closedCard}>
           <Text style={styles.closedTitle}>Closed: {closedWhy}</Text>
           <Text style={styles.closedText}>
-            Attendance isn't normally taken on this day. Mark All Present, or tap students individually, only if school was held. Tap a marked student again to set them back to grey.
+            {canEdit ? 'Attendance isn’t normally taken on this day. Mark All Present, or tap students individually, only if school was held. Tap a marked student again to set them back to grey.' : 'Attendance normally isn’t taken on this day. Only the saved records are shown.'}
           </Text>
         </View>
       )}
 
       {/* Quick mark all */}
-      {!dayLoading && (
+      {canEdit && !dayLoading && (
       <Row style={styles.markAllRow}>
         <TouchableOpacity style={[styles.markAllBtn, { backgroundColor: Colors.successBg }]} onPress={() => markAll('PRESENT')}>
           <Text style={[styles.markAllText, { color: Colors.success }]}>Mark All Present</Text>
@@ -248,11 +253,17 @@ export default function AttendanceScreen() {
       )}
 
       {/* A day nobody has saved yet shows everyone as present: say so, so a default is never mistaken for a record. */}
-      {!closed && !dayLoading && !fetching && !loadError && notSaved > 0 && !isFutureBS(date) && (
+      {canEdit && !closed && !dayLoading && !fetching && !loadError && notSaved > 0 && !isFutureBS(date) && (
         <View style={styles.notSavedBanner}>
           <Text style={styles.notSavedText}>
-            Not saved yet. Everyone is shown present — tap a student to mark them absent, then Save.
+            Unmarked students are shown as present in this draft. Review everyone before saving attendance.
           </Text>
+        </View>
+      )}
+
+      {!canEdit && !dayLoading && !fetching && !loadError && notSaved > 0 && (
+        <View style={styles.notSavedBanner}>
+          <Text style={styles.notSavedText}>{notSaved} unmarked. Only saved attendance is shown in read-only view.</Text>
         </View>
       )}
 
@@ -268,6 +279,7 @@ export default function AttendanceScreen() {
               key={r.studentId}
               style={[styles.studentRow, r.status === 'ABSENT' && styles.studentRowAbsent, r.status === null && styles.studentRowGrey]}
               onPress={() => toggleStatus(r.studentId)}
+              disabled={!canEdit}
               activeOpacity={0.7}
             >
               <View style={styles.rollBadge}>
@@ -296,10 +308,10 @@ const styles = StyleSheet.create({
 
   sectionBar: { backgroundColor: Colors.white, borderBottomWidth: 1, borderBottomColor: Colors.border },
   sectionBarContent: { paddingHorizontal: Spacing.lg, paddingVertical: Spacing.sm, gap: Spacing.sm, flexDirection: 'row' },
-  sectionPill: { paddingHorizontal: Spacing.lg, paddingVertical: Spacing.xs, borderRadius: Radius.full, backgroundColor: Colors.borderLight, borderWidth: 1, borderColor: Colors.border },
-  sectionPillActive: { backgroundColor: Colors.primary, borderColor: Colors.primary },
+  sectionPill: { minHeight: 44, justifyContent: 'center', paddingHorizontal: Spacing.lg, paddingVertical: Spacing.xs, borderRadius: Radius.full, backgroundColor: Colors.borderLight, borderWidth: 1, borderColor: Colors.border },
+  sectionPillActive: { backgroundColor: Colors.primaryTint, borderColor: Colors.primary },
   sectionPillText: { fontSize: FontSize.sm, fontWeight: FontWeight.medium, color: Colors.textMuted },
-  sectionPillTextActive: { color: Colors.white },
+  sectionPillTextActive: { color: Colors.primaryDark },
 
   statsBar: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: Spacing.lg, paddingVertical: Spacing.md, backgroundColor: Colors.white, borderBottomWidth: 1, borderBottomColor: Colors.border },
   dateNav: { alignItems: 'center', gap: Spacing.sm },
@@ -323,7 +335,7 @@ const styles = StyleSheet.create({
   studentRowGrey: { backgroundColor: '#f3f4f6', opacity: 0.85 },
   studentNameGrey: { color: Colors.textMuted },
   studentRowAbsent: { backgroundColor: '#fff8f8', borderWidth: 1, borderColor: Colors.danger + '30' },
-  rollBadge: { width: 32, height: 32, borderRadius: Radius.full, backgroundColor: Colors.primary + '15', alignItems: 'center', justifyContent: 'center', marginRight: Spacing.md },
+  rollBadge: { width: 32, height: 32, borderRadius: Radius.full, backgroundColor: Colors.primaryTint, alignItems: 'center', justifyContent: 'center', marginRight: Spacing.md },
   rollText: { fontSize: FontSize.xs, fontWeight: FontWeight.bold, color: Colors.primary },
   studentName: { flex: 1, fontSize: FontSize.md, color: Colors.text },
   closedCard: { marginHorizontal: Spacing.lg, marginTop: Spacing.sm, padding: Spacing.md, borderRadius: Radius.md, backgroundColor: '#f1f5f9', borderWidth: 1, borderColor: '#cbd5e1' },

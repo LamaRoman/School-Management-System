@@ -25,7 +25,11 @@ it("updates the checklist from a new school through first enrollment, with schoo
     const result = await post(ownerAuth, "/super-admin/schools", {
       name: `Demo School ${code}`, code, adminEmail: email, adminPassword: password,
     });
-    return { id: result.school.id, auth: authHeader((await loginAs(email, password)).token) };
+    const auth = authHeader((await loginAs(email,password)).token);
+    // A newly provisioned school is read-only until a paid plan or a trial is granted.
+    await request(app).post("/academic-years").set("Authorization", auth).send({ yearBS: "2083", isActive: true }).expect(403);
+    await request(app).put(`/super-admin/schools/${result.school.id}/subscription`).set("Authorization",ownerAuth).send({action:"set_plan",plan:"STANDARD",startAt:new Date(Date.now()-1000),endAt:new Date(Date.now()+30*86400000),reason:"Synthetic setup QA"}).expect(200);
+    return { id: result.school.id, auth };
   };
   const school = await newSchool("SETUP");
   const other = await newSchool("OTHER");
@@ -106,5 +110,45 @@ it("preserves the super-admin school, administrator, and stats response shapes",
     activeSchools: statsBefore.activeSchools + 1,
     totalUsers: statsBefore.totalUsers + 2,
     totalStudents: statsBefore.totalStudents,
+  });
+});
+
+it("provisions school admins manually and restricts password reset to the scoped super admin action", async () => {
+  const owner = await createTestUser(null, "SUPER_ADMIN", { password });
+  const superAuth = authHeader((await loginAs(owner.email, password)).token);
+  const email = "manual-admin@setup.test";
+  const create = (data: object) => request(app).post("/super-admin/schools").set("Authorization", superAuth).send(data);
+  await create({ name: "Manual School", code: "MAN", adminEmail: email }).expect(400);
+  const created = (await create({
+    name: "Manual School", code: "MAN", adminEmail: email, adminPassword: password,
+  }).expect(201)).body.data;
+  expect(created).not.toHaveProperty("invitation");
+  const login = await loginAs(email, password);
+  const adminAuth = authHeader(login.token);
+  const resetPath = `/super-admin/schools/${created.school.id}/admins/${created.admin.id}/reset-password`;
+  const newPassword = "ManualReset@123";
+  await request(app).put(resetPath).set("Authorization", adminAuth).send({ password: newPassword }).expect(403);
+  await request(app).put(`/super-admin/schools/bad-school/admins/${created.admin.id}/reset-password`)
+    .set("Authorization", superAuth).send({ password: newPassword }).expect(404);
+  const teacher = await createTestUser(created.school.id, "TEACHER");
+  await request(app).put(`/super-admin/schools/${created.school.id}/admins/${teacher.id}/reset-password`)
+    .set("Authorization", superAuth).send({ password: newPassword }).expect(404);
+
+  await request(app).put(resetPath).set("Authorization", superAuth).send({ password: newPassword }).expect(200);
+  await request(app).get("/auth/me").set("Authorization", adminAuth).expect(401);
+  await request(app).post("/auth/refresh").send({ refreshToken: login.refreshToken }).expect(401);
+  await request(app).post("/auth/login").send({ email, password }).expect(401);
+  const freshAdmin = authHeader((await loginAs(email, newPassword)).token);
+  await request(app).put(`/super-admin/schools/${created.school.id}/subscription`).set("Authorization",superAuth).send({action:"set_plan",plan:"BASIC",startAt:new Date(Date.now()-1000),endAt:new Date(Date.now()+30*86400000),reason:"Synthetic setup QA"}).expect(200);
+  await request(app).put("/school").set("Authorization", freshAdmin).send({
+    name: "Manual School", nameNp: "विद्यालय", address: "Kathmandu",
+  }).expect(200);
+  await fixturePrisma.user.update({
+    where: { id: created.admin.id }, data: { isActive: false, needsManualPasswordSetup: true },
+  });
+  await request(app).put(resetPath).set("Authorization", superAuth).send({ password }).expect(200);
+  await loginAs(email, password);
+  expect(await fixturePrisma.user.findUnique({ where: { id: created.admin.id } })).toMatchObject({
+    isActive: true, needsManualPasswordSetup: false,
   });
 });

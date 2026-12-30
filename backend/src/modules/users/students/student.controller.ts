@@ -26,6 +26,7 @@ export async function list(req: Request, res: Response) {
 }
 
 export async function get(req: Request, res: Response) {
+  res.set("Cache-Control", "private, no-store");
   sendSuccess(res, await students.get(getSchoolId(req), req.user!, req.params.id));
 }
 
@@ -38,14 +39,17 @@ export async function replaceOptionalSubjects(req: StudentRequest<OptionalSubjec
 }
 
 export async function create(req: Request<{}, unknown, CreateStudent>, res: Response) {
+  res.set("Cache-Control", "private, no-store");
   sendSuccess(res, await students.create(getSchoolId(req), req.user!.userId, req.body), 201);
 }
 
 export async function createBulk(req: Request<{}, unknown, BulkStudents>, res: Response) {
+  res.set("Cache-Control", "private, no-store");
   sendSuccess(res, await students.createBulk(getSchoolId(req), req.user!, req.body), 201);
 }
 
 export async function update(req: StudentRequest<UpdateStudent>, res: Response) {
+  res.set("Cache-Control", "private, no-store");
   sendSuccess(res, await students.update(getSchoolId(req), req.user!, req.params.id, req.body));
 }
 

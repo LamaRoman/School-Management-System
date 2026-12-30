@@ -78,6 +78,10 @@ const DATE_CONFIG_MONTH_KEYS = [
   'Kartik', 'Mangsir', 'Poush', 'Magh', 'Falgun', 'Chaitra',
 ];
 
+export function isSupportedBSYear(year: number): boolean {
+  return Object.hasOwn(dateConfigMap, year);
+}
+
 /** Number of days in a BS month (month is 1-12). Read from the library's table, not probed. */
 export function getDaysInBSMonth(year: number, month: number): number {
   const map = (dateConfigMap as Record<string, Record<string, number> | undefined>)[String(year)];

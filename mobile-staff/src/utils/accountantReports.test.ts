@@ -72,3 +72,15 @@ test('appendPage drops lines already shown', () => {
   const out = appendPage([{ id: '1' }, { id: '2' }], [{ id: '2' }, { id: '3' }]);
   assert.deepEqual(out.map(x => x.id), ['1', '2', '3']);
 });
+
+test("Dashboard cash uses receipt month and exact paisa independently of fees applied",async()=>{
+ const {currentMonthCash,remainingAppliedFees}=await import("./accountantReports.ts");
+ const source={today:"2083/09/14",current:{amount:9000,receipts:2},methodsByMonth:{"2083/08":{"Bank":50},"2083/09":{"Bank":8900.10,"Cash":100.20}}};
+ assert.equal(currentMonthCash(source),9000.30);
+ assert.equal(remainingAppliedFees(24000,1000),23000);
+ assert.equal(remainingAppliedFees(10.10,0.20),9.90);
+ assert.equal(currentMonthCash(null),null);
+ assert.equal(currentMonthCash({...source,methodsByMonth:{}}),0);
+ assert.equal(currentMonthCash({...source,today:"bad-date"}),null);
+ assert.equal(currentMonthCash({...source,methodsByMonth:{"2083/09":{Bank:NaN}}}),null);
+});

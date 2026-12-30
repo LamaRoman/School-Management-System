@@ -9,9 +9,11 @@ export async function listReprintStudents(req: Request, res: Response) {
 }
 
 export async function term(req: Request, res: Response) {
+  res.set("Cache-Control", "private, no-store");
   sendSuccess(res, await service.term(getSchoolId(req), req.user!, { studentId: req.params.studentId, examTypeId: req.params.examTypeId }));
 }
 
 export async function final(req: Request, res: Response) {
+  res.set("Cache-Control", "private, no-store");
   sendSuccess(res, await service.final(getSchoolId(req), req.user!, { studentId: req.params.studentId, academicYearId: req.params.academicYearId }));
 }

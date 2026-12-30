@@ -1,18 +1,46 @@
+import { Prisma } from "@prisma/client";
 import { BusinessRuleError } from "../../../errors/BusinessRuleError";
+import { ConflictError } from "../../../errors/ConflictError";
 import { verifyAcademicYear, verifyGrade, verifySection, verifyStudent } from "../../schools/schoolScope";
 import * as promotions from "./promotion.repository";
 import type { CopyStructure, PromoteStudents, PromotionQuery, TransferStudent } from "./promotion.validation";
 
-export async function transfer(schoolId: string, { studentId, newSectionId }: TransferStudent) {
+export async function transferRolls(schoolId: string, { studentId, newSectionId }: Omit<TransferStudent, "rollNo">) {
+  const [student, , used] = await Promise.all([
+    promotions.findStudent(schoolId, studentId),
+    promotions.findSection(schoolId, newSectionId),
+    promotions.listSectionRolls(schoolId, newSectionId, studentId),
+  ]);
+  const taken = new Set(used.map(row => row.rollNo));
+  const currentRollAvailable = student.rollNo === null || !taken.has(student.rollNo);
+  const availableRolls: number[] = [];
+  for (let roll = 1; availableRolls.length < 10; roll++) {
+    if (!taken.has(roll)) availableRolls.push(roll);
+  }
+  if (student.rollNo !== null && currentRollAvailable && !availableRolls.includes(student.rollNo)) {
+    availableRolls.push(student.rollNo);
+  }
+  return { currentRoll: student.rollNo, currentRollAvailable, availableRolls };
+}
+
+export async function transfer(schoolId: string, { studentId, newSectionId, rollNo }: TransferStudent) {
   await verifyStudent(studentId, schoolId);
   await verifySection(newSectionId, schoolId);
   const student = await promotions.findStudent(schoolId, studentId);
   const newSection = await promotions.findSection(schoolId, newSectionId);
-  const updated = await promotions.transferStudent(schoolId, studentId, newSectionId);
-  return {
-    student: updated,
-    message: `${student.name} transferred from ${student.section.grade.name} Section ${student.section.name} to ${newSection.grade.name} Section ${newSection.name}`,
-  };
+  const targetRoll = rollNo ?? student.rollNo;
+  try {
+    const updated = await promotions.transferStudent(schoolId, studentId, newSectionId, targetRoll);
+    return {
+      student: updated,
+      message: `${student.name} transferred from ${student.section.grade.name} Section ${student.section.name} to ${newSection.grade.name} Section ${newSection.name}`,
+    };
+  } catch (error) {
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") {
+      throw new ConflictError(`Roll number ${targetRoll} is already assigned in ${newSection.grade.name} Section ${newSection.name}. Choose an available roll number.`);
+    }
+    throw error;
+  }
 }
 
 export async function copyStructure(schoolId: string, { sourceYearId, targetYearId }: CopyStructure) {
@@ -109,16 +137,17 @@ export async function listStudents(schoolId: string, { sourceYearId, gradeId }: 
 export async function promote(
   schoolId: string, { sourceYearId, targetYearId, sourceGradeId, promotions: requests }: PromoteStudents,
 ) {
-  await verifyAcademicYear(sourceYearId, schoolId);
-  await verifyAcademicYear(targetYearId, schoolId);
+  const [sourceYear, targetYear] = await Promise.all([verifyAcademicYear(sourceYearId, schoolId), verifyAcademicYear(targetYearId, schoolId)]);
   await verifyGrade(sourceGradeId, schoolId);
 
   const sourceGrade = await promotions.findGrade(schoolId, sourceGradeId);
+  if (Number(targetYear.yearBS) <= Number(sourceYear.yearBS) || sourceGrade.academicYearId !== sourceYearId) throw new BusinessRuleError("Promotion must use the student’s source academic year and a later target year");
   const targetGrades = await promotions.listTargetGrades(schoolId, targetYearId);
   const nextGrade = targetGrades.find(grade => grade.displayOrder === sourceGrade.displayOrder + 1);
   const sameGrade = targetGrades.find(grade => grade.displayOrder === sourceGrade.displayOrder);
 
   const uniqueStudentIds = [...new Set(requests.map(request => request.studentId))];
+  if (uniqueStudentIds.length !== requests.length) throw new BusinessRuleError("A student may appear only once in a promotion batch");
   const validStudentCount = await promotions.countSourceStudents(schoolId, sourceGradeId, uniqueStudentIds);
   if (validStudentCount !== uniqueStudentIds.length) {
     throw new BusinessRuleError("One or more students do not belong to the source grade");
@@ -152,11 +181,11 @@ export async function promote(
         : "No section found in target year for promotion");
     }
 
-    planned.push({ studentId, data: { sectionId: targetSection.id, status: "ACTIVE", rollNo: null } });
+    planned.push({ studentId, data: { sectionId: targetSection.id, status: "ACTIVE", rollNo: null }, ...(!retaining ? { promotionDestination: targetGrade.name } : {}) });
     if (retaining) retained++;
     else promoted++;
   }
 
-  await promotions.applyChanges(schoolId, planned);
+  await promotions.applyChanges(schoolId, sourceYearId, sourceGradeId, planned);
   return { message: `Promotion complete: ${promoted} promoted, ${retained} retained, ${graduated} graduated`, promoted, retained, graduated };
 }

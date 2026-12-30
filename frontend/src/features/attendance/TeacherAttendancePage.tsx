@@ -5,7 +5,9 @@ import { api, getErrorMessage } from "@/lib/api";
 import BSDatePicker from "@/components/ui/BSDatePicker";
 import { useMyAssignments, type ClassTeacherSection } from "@/hooks/useReferenceData";
 import toast from "react-hot-toast";
-import { Save, ChevronLeft, ChevronRight, Check } from "lucide-react";
+import { Save, ChevronLeft, ChevronRight, Check, X, Minus, Users, CalendarDays } from "lucide-react";
+import { useSchoolSubscription } from "@/hooks/useSchoolSubscription";
+import { canWrite } from "@/features/subscriptions/subscriptionTypes";
 import {
   getTodayBS,
   getPreviousDayBS,
@@ -44,14 +46,15 @@ export default function AttendancePage() {
   // re-seeded when the day status arrives, and a background revalidation can never throw
   // away taps that have not been saved yet.
   const [edits, setEdits] = useState<Record<string, "PRESENT" | "ABSENT">>({});
-  const hasChanges = Object.keys(edits).length > 0;
+  const {data:subscription}=useSchoolSubscription();
+  const canEdit=canWrite(subscription,"CORE");
 
   const selectedSection = pickedSection ?? mySections[0] ?? null;
 
   // Weekly day off / school holiday / public holiday? On a closed day the list is shown GREY
   // (nothing recorded, nobody assumed present) and the teacher can press All Present or tap
   // students individually. Informational only: nothing is blocked or confirmed.
-  const { data: dayStatus, isLoading: dayLoading } = useSWR<DayStatus>(date ? `/daily-attendance/day?date=${date}` : null);
+  const { data: dayStatus, error: dayError, isLoading: dayLoading } = useSWR<DayStatus>(date ? `/daily-attendance/day?date=${date}` : null);
   const closed = !!dayStatus?.closed;
 
   // Save posts the roster against the *currently* selected sectionId and date, so what is
@@ -64,6 +67,7 @@ export default function AttendancePage() {
       : null;
   const {
     data: fetchedRecords,
+    error: recordsError,
     isLoading: loadingRecords,
     mutate: reloadAttendance,
   } = useSWR<AttendanceRecord[]>(attendanceKey);
@@ -78,19 +82,24 @@ export default function AttendancePage() {
   const showRecords = (raw: AttendanceRecord[], e: Record<string, "PRESENT" | "ABSENT">): AttendanceRecord[] =>
     raw.map((r) => ({ ...r, status: e[r.studentId] ?? r.status ?? (closed ? null : "PRESENT") }));
   const records = showRecords(fetchedRecords ?? [], edits);
+  const baseline = showRecords(fetchedRecords ?? [], {});
+  const hasChanges = records.some((r,i)=>r.status!==baseline[i]?.status);
+  const unmarkedCount=records.filter(r=>r.status===null).length;
 
   const toggleStatus = (studentId: string) => {
+    if(!canEdit||saving||isFutureBS(date)||loadingRecords||dayLoading||recordsError||dayError)return;
     const current = records.find((r) => r.studentId === studentId)?.status ?? null;
     // First tap on a grey student marks them present; after that a tap flips present/absent.
     setEdits((prev) => ({ ...prev, [studentId]: current === "PRESENT" ? "ABSENT" : "PRESENT" }));
   };
 
   const markAllPresent = () => {
+    if(!canEdit||saving||isFutureBS(date)||loadingRecords||dayLoading||recordsError||dayError)return;
     setEdits(Object.fromEntries((fetchedRecords ?? []).map((r) => [r.studentId, "PRESENT" as const])));
   };
 
   const handleSave = async () => {
-    if (!selectedSection || loadingRecords) return;
+    if (!selectedSection || loadingRecords || !canEdit || saving || !canSave) return;
 
     // Prevent saving attendance for future dates
     if (isFutureBS(date)) {
@@ -141,7 +150,7 @@ export default function AttendancePage() {
   // A closed day never nags: nothing is saved there unless the teacher marks something.
   const unsavedDay = (fetchedRecords ?? []).length > 0 && (fetchedRecords ?? []).some((r) => !r.isMarked);
   const canSave =
-    (fetchedRecords ?? []).length > 0 &&
+    canEdit && !recordsError && !dayError && (fetchedRecords ?? []).length > 0 &&
     (closed ? hasChanges : hasChanges || unsavedDay) &&
     !isFutureBS(date) &&
     !dayLoading;
@@ -165,185 +174,31 @@ export default function AttendancePage() {
   }
 
   return (
-    <div className="max-w-lg mx-auto p-4">
-      {/* Header */}
-      <div className="mb-4">
-        <h1 className="text-xl font-display font-bold text-primary">Attendance</h1>
-        <p className="text-sm text-gray-500">
-          {selectedSection ? formatGradeSection(selectedSection.gradeName, selectedSection.sectionName) : ""}
-        </p>
-      </div>
-
-      {/* Section Selector (if multiple) */}
-      {mySections.length > 1 && (
-        <select
-          className="input mb-4"
-          value={selectedSection?.assignmentId || ""}
-          disabled={saving}
-          onChange={(e) => {
-            const sec = mySections.find((s) => s.assignmentId === e.target.value);
-            if (sec) setPickedSection(sec);
-          }}
-        >
-          {mySections.map((s) => (
-            <option key={s.assignmentId} value={s.assignmentId}>
-              {formatGradeSection(s.gradeName, s.sectionName)}
-            </option>
-          ))}
-        </select>
-      )}
-
-      {/* Date Selector */}
-      <div className="card p-3 mb-4">
-        <div className="flex items-center justify-between">
-          <button
-            type="button"
-            aria-label="Previous day"
-            onClick={handlePreviousDay}
-            disabled={saving}
-            className="p-2 hover:bg-gray-100 rounded-lg disabled:opacity-30"
-          >
-            <ChevronLeft size={20} className="text-gray-600" />
-          </button>
-          <div className="text-center">
-            <p className="font-semibold text-primary text-lg">{formatBSDateLong(date)}</p>
-            {isTodayBS(date) && (
-              <span className="text-[10px] px-2 py-0.5 bg-primary/10 text-primary rounded-full font-medium">Today</span>
-            )}
-          </div>
-          <button
-            type="button"
-            aria-label="Next day"
-            onClick={handleNextDay}
-            disabled={isNextDisabled || saving}
-            className={`p-2 rounded-lg ${isNextDisabled ? "opacity-30 cursor-not-allowed" : "hover:bg-gray-100"}`}
-          >
-            <ChevronRight size={20} className="text-gray-600" />
-          </button>
-        </div>
-        <BSDatePicker
-          className="mx-auto mt-2 max-w-xs"
-          value={date}
-          onChange={setDate}
-          disabled={saving}
-          disableFuture
-          label="Jump to date (BS)"
-        />
-      </div>
-
-      {/* Future date warning */}
-      {isFutureBS(date) && (
-        <div className="card p-3 mb-4 border-amber-300 bg-amber-50 text-center text-sm text-amber-700">
-          Cannot mark attendance for future dates.
-        </div>
-      )}
-
-      {/* Closed day: informational. The list below is grey — nothing recorded, nobody assumed present. */}
-      {closed && !isFutureBS(date) && !dayLoading && (
-        <div className="card p-4 mb-4 border-slate-300 bg-slate-50">
-          <p className="font-semibold text-slate-700">Closed: {(dayStatus?.reasons ?? []).map(reasonText).join(", ")}</p>
-          <p className="text-sm text-slate-600 mt-1">
-            Attendance isn&apos;t normally taken on this day. Press All Present, or click students individually, only if school was held.
-          </p>
-        </div>
-      )}
-
-      {dayLoading ? null : (<>
-      {/* Unsaved-day notice */}
-      {!closed && unsavedDay && !isFutureBS(date) && !loadingRecords && (
-        <div className="card p-3 mb-4 border-amber-300 bg-amber-50 text-sm text-amber-800">
-          Not saved yet. Everyone is shown present — click a student to mark them absent, then Save.
-        </div>
-      )}
-
-      {/* Stats Bar */}
-      <div className="flex gap-3 mb-4">
-        <div className="flex-1 card p-3 text-center">
-          <p className="text-2xl font-bold text-emerald-600">{presentCount}</p>
-          <p className="text-xs text-gray-500">Present</p>
-        </div>
-        <div className="flex-1 card p-3 text-center">
-          <p className="text-2xl font-bold text-red-500">{absentCount}</p>
-          <p className="text-xs text-gray-500">Absent</p>
-        </div>
-        <div className="flex-1 card p-3 text-center">
-          <p className="text-2xl font-bold text-primary">{records.length}</p>
-          <p className="text-xs text-gray-500">Total</p>
-        </div>
-      </div>
-
-      {/* Quick Actions */}
-      <div className="flex gap-2 mb-4">
-        <button onClick={markAllPresent} disabled={isFutureBS(date) || loadingRecords} className="btn-ghost text-xs flex-1">
-          <Check size={14} /> All Present
-        </button>
-        <button
-          onClick={handleSave}
-          disabled={saving || !canSave || loadingRecords}
-          className="btn-primary text-xs flex-1"
-        >
-          <Save size={14} /> {saving ? "Saving..." : "Save Attendance"}
-        </button>
-      </div>
-
-      {/* Student List */}
-      <div className="space-y-2">
-        {loadingRecords ? (
-          <div className="card p-8 text-center text-gray-400">Loading...</div>
-        ) : records.length === 0 ? (
-          <div className="card p-8 text-center text-gray-400">No students found</div>
-        ) : (
-          records.map((r) => (
-            <div
-              key={r.studentId}
-              onClick={() => !isFutureBS(date) && toggleStatus(r.studentId)}
-              className={`card p-3 flex items-center justify-between transition-all select-none ${
-                isFutureBS(date) ? "opacity-50 cursor-not-allowed" : "cursor-pointer active:scale-[0.98]"
-              } ${
-                r.status === "ABSENT"
-                  ? "border-red-200 bg-red-50/50"
-                  : r.status === "PRESENT"
-                  ? "border-emerald-200 bg-emerald-50/30"
-                  : "border-gray-200 bg-gray-100 opacity-80"
-              }`}
-            >
-              <div className="flex items-center gap-3">
-                <span className="text-sm text-gray-400 w-6 text-right">{r.rollNo || "—"}</span>
-                <span className={`font-medium ${r.status === null ? "text-gray-500" : "text-gray-800"}`}>{r.studentName}</span>
-              </div>
-              <div
-                className={`w-20 py-2 rounded-lg text-center text-xs font-bold transition-all ${
-                  r.status === "ABSENT"
-                    ? "bg-red-500 text-white"
-                    : r.status === "PRESENT"
-                    ? "bg-emerald-500 text-white"
-                    : "bg-gray-300 text-gray-600"
-                }`}
-              >
-                {r.status === "ABSENT" ? "ABSENT" : r.status === "PRESENT" ? "PRESENT" : "—"}
-              </div>
-            </div>
-          ))
-        )}
-      </div>
-
-      </>)}
-
-      {/* Sticky Save Button for Mobile */}
-      {canSave && (
-        <div className="fixed bottom-0 left-0 right-0 p-4 bg-white border-t border-gray-200 shadow-lg">
-          <button
-            onClick={handleSave}
-            disabled={saving}
-            className="btn-primary w-full py-3 text-sm"
-          >
-            <Save size={16} /> {saving ? "Saving..." : `Save Attendance (${presentCount}P / ${absentCount}A)`}
-          </button>
-        </div>
-      )}
-
-      {/* Bottom spacer when sticky button is visible */}
-      {canSave && <div className="h-20" />}
-    </div>
+    <main className="mx-auto max-w-6xl space-y-4 px-4 py-5 sm:px-6 xl:px-8">
+      <header className="flex flex-wrap items-end justify-between gap-3">
+        <div><h1 className="font-sans text-3xl font-bold tracking-tight text-slate-900">Attendance</h1><p className="mt-1 text-sm text-slate-600">{selectedSection?formatGradeSection(selectedSection.gradeName,selectedSection.sectionName):""} · Daily class attendance</p></div>
+        {mySections.length>1&&<label className="w-full sm:w-auto"><span className="sr-only">Class and section</span><select aria-label="Class and section" className="input" value={selectedSection?.assignmentId||""} disabled={saving} onChange={event=>{const sec=mySections.find(s=>s.assignmentId===event.target.value);if(sec)setPickedSection(sec);}}>{mySections.map(s=><option key={s.assignmentId} value={s.assignmentId}>{formatGradeSection(s.gradeName,s.sectionName)}</option>)}</select></label>}
+      </header>
+      <section className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white p-3 sm:px-4">
+        <div className="flex min-w-0 items-center gap-2"><button type="button" aria-label="Previous day" onClick={handlePreviousDay} disabled={saving} className="grid size-10 shrink-0 place-items-center rounded-lg border border-slate-200 text-slate-600 hover:bg-[#e4f2ee] disabled:opacity-40"><ChevronLeft size={19}/></button><div className="min-w-0 px-1"><p className="flex flex-wrap items-center gap-x-2 gap-y-1 font-bold text-slate-900"><CalendarDays size={16} className="hidden shrink-0 text-teal-700 sm:block"/>{formatBSDateLong(date)}{isTodayBS(date)&&<span className="rounded-md bg-teal-50 px-2 py-1 text-xs font-medium text-teal-800">Today</span>}</p></div><button type="button" aria-label="Next day" onClick={handleNextDay} disabled={isNextDisabled||saving} className="grid size-10 shrink-0 place-items-center rounded-lg border border-slate-200 text-slate-600 hover:bg-[#e4f2ee] disabled:opacity-40"><ChevronRight size={19}/></button></div>
+        <BSDatePicker className="w-full max-w-[15rem] sm:w-48" value={date} onChange={setDate} disabled={saving} disableFuture label="Jump to date (BS)"/>
+      </section>
+      {isFutureBS(date)&&<p role="status" className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">Cannot mark attendance for future dates.</p>}
+      {closed&&!isFutureBS(date)&&!dayLoading&&<div className="rounded-lg border border-slate-200 bg-white p-3"><p className="font-semibold text-slate-700">Closed: {(dayStatus?.reasons??[]).map(reasonText).join(", ")}</p><p className="mt-1 text-sm text-slate-600">Attendance isn't normally taken on this day. Press All Present or choose individual statuses only if school was held.</p></div>}
+      {(recordsError||dayError)&&<div role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800">Attendance could not be loaded for this date. Choose another date or reload before editing.</div>}
+      {!dayLoading&&<>
+        {!closed&&unsavedDay&&!isFutureBS(date)&&!loadingRecords&&!recordsError&&!dayError&&<p role="status" className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">Not saved yet. {fetchedRecords?.filter(r=>!r.isMarked).length??0} records are unmarked on the server. Ordinary days show present by default; set absences, then save.</p>}
+        {!canEdit&&<p role="status" className="rounded-lg border border-slate-200 bg-white p-3 text-sm text-slate-700">Attendance is read-only. Contact your school administrator.</p>}
+        <section className="grid grid-cols-2 gap-2 sm:grid-cols-4 sm:gap-3" aria-label="Attendance summary">
+          {[["Present",presentCount,"text-teal-800","bg-teal-50",Check],["Absent",absentCount,"text-rose-700","bg-rose-50",X],["Unmarked",unmarkedCount,"text-slate-700","bg-slate-100",Minus],["Total",records.length,"text-slate-900","bg-slate-100",Users]].map(([label,n,tone,bg,Icon])=>{const MetricIcon=Icon as typeof Check;return <div key={String(label)} className="flex min-w-0 items-center gap-2 rounded-lg border border-slate-200 bg-white p-3 sm:gap-3 sm:p-4"><span className={`grid size-9 shrink-0 place-items-center rounded-lg ${bg} ${tone}`}><MetricIcon size={18}/></span><div className="min-w-0"><p className="text-xs font-semibold leading-tight text-slate-600">{String(label)}{unsavedDay&&!closed&&label==="Present"?" (draft)":""}</p><p className={`mt-1 text-xl font-bold tabular-nums ${tone}`}>{n as number}</p></div></div>;})}
+        </section>
+        <section className="overflow-hidden rounded-xl border border-slate-200 bg-white">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-4 py-3"><div><h2 className="font-sans text-lg font-bold text-slate-900">Class roster</h2><p className="mt-1 text-sm text-slate-600">{hasChanges?"Unsaved changes":unsavedDay?"Review and save attendance":"Attendance recorded"}</p></div><div className="flex flex-wrap items-center gap-2"><button type="button" onClick={markAllPresent} disabled={!canEdit||isFutureBS(date)||loadingRecords||saving||!!recordsError||!!dayError||!records.length} className="btn-outline"><Check size={16}/> All Present</button><button type="button" onClick={handleSave} disabled={saving||!canSave||loadingRecords} className="btn-primary"><Save size={16}/> {saving?"Saving…":"Save Attendance"}</button></div></div>
+          {loadingRecords?<p role="status" className="p-8 text-center text-sm text-slate-600">Loading attendance…</p>:records.length===0?<p className="p-8 text-center text-sm text-slate-600">{recordsError?"Unable to load students.":"No students found"}</p>:<table className="w-full table-fixed text-left text-sm"><thead className="border-b border-slate-200 bg-[#f5f7fa] text-xs font-semibold text-slate-600"><tr><th scope="col" className="w-14 px-3 py-2.5 text-center sm:w-20">Roll</th><th scope="col" className="px-2 py-2.5 sm:px-3">Student name</th><th scope="col" className="w-28 px-2 py-2.5 text-center sm:w-40 sm:px-3">Status</th></tr></thead><tbody className="divide-y divide-slate-100">{records.map(r=><tr key={r.studentId} className="hover:bg-[#edf6f3]"><td className="px-2 py-2.5 text-center tabular-nums text-slate-600">{r.rollNo||"—"}</td><td className="break-words px-2 py-2.5 font-medium text-slate-800 sm:px-3">{r.studentName}</td><td className="px-2 py-1.5 text-center sm:px-3"><button type="button" aria-label={`Toggle attendance for ${r.studentName}, ${r.status??"unmarked"}`} onClick={()=>toggleStatus(r.studentId)} disabled={!canEdit||saving||isFutureBS(date)||!!recordsError||!!dayError} className={`inline-flex min-h-10 w-full max-w-32 items-center justify-center gap-1.5 rounded-md border px-1.5 py-1.5 text-xs font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-60 sm:text-sm ${r.status==="PRESENT"?"border-teal-100 bg-teal-50 text-teal-800 hover:bg-[#d7eee7]":r.status==="ABSENT"?"border-rose-100 bg-rose-50 text-rose-700 hover:bg-rose-100":"border-slate-200 bg-slate-100 text-slate-600 hover:bg-slate-200"}`}>{r.status==="PRESENT"?<Check size={15}/>:r.status==="ABSENT"?<X size={15}/>:<Minus size={15}/>} {r.status==="PRESENT"?"Present":r.status==="ABSENT"?"Absent":"Unmarked"}</button></td></tr>)}</tbody></table>}
+        </section>
+      </>}
+      {canSave&&<div className="fixed inset-x-0 bottom-0 z-20 border-t border-slate-200 bg-white p-3 shadow-lg sm:hidden"><button type="button" onClick={handleSave} disabled={saving} className="btn-primary w-full"><Save size={16}/>{saving?"Saving…":`Save Attendance (${presentCount}P / ${absentCount}A)`}</button></div>}
+      {canSave&&<div className="h-16 sm:hidden"/>}
+    </main>
   );
 }

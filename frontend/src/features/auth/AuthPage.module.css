@@ -1,0 +1,31 @@
+.page {
+  background: #f3f6f8;
+  color: #31445b;
+  font-family: var(--font-body);
+  min-height: 100dvh;
+}
+.page h1 { font-family: var(--font-body); line-height: 1.25; }
+/* Preserve the existing Zentara mark; auth controls share Design B. */
+.page :global(.card) { border-color: #dbe4ea; border-radius: 16px; box-shadow: 0 8px 28px #203d5310; }
+.page :global(.label), .page label { font-size: 15px; font-weight: 600; color: #34465b; }
+.page :global(.input) { font: inherit; font-weight: 400; min-height: 46px; border: 1px solid #cbd5df; background: #fff; color: #172b41; }
+.page :global(.input):focus { border-color: #0f766e; box-shadow: 0 0 0 3px #0f766e22; outline: none; }
+.page :global(.btn-primary), .page :global(.btn-outline) { border-radius: 9px; min-height: 46px; font-size: 15px; font-weight: 600; }
+.page :global(.btn-primary) { background: #0f766e; color: #fff; box-shadow: none; }
+.page :global(.btn-primary):hover:not(:disabled) { background: #0b615b; }
+.page :global(.btn-outline) { border-color: #0f766e; color: #0f766e; background: #fff; }
+.page :global(.btn-outline):hover:not(:disabled) { background: #e3f2ee; color: #0b615b; }
+.page :global(.btn-primary):focus-visible, .page :global(.btn-outline):focus-visible, .page .link:focus-visible, .page button:focus-visible { outline: 3px solid #0f766e90; outline-offset: 3px; }
+.page .link { color: #0f766e; font-size: 15px; font-weight: 600; background: transparent; text-decoration: none; padding: 8px 0; }
+.page .link:hover { color: #0b615b; background: transparent; text-decoration: underline; }
+.page :global(.btn-ghost) { color: #0f766e; font-size: 15px; font-weight: 600; }
+.page :global(.btn-ghost):hover { color: #0b615b; background: #e3f2ee; }
+.login { flex-direction: column; padding-block: 24px; }
+.loginFooter { color: #53657b; font-size: 13px; margin-top: 30px; line-height: 1.5; text-align: center; }
+.passwordWrap { position: relative; width: 100%; min-width: 0; }
+.page .passwordWrap :global(.input) { box-sizing: border-box; width: 100%; max-width: 100%; padding-right: 52px; }
+.page .passwordToggle { position: absolute; inset-inline-end: 3px; top: 50%; transform: translateY(-50%); display: grid; place-items: center; width: 44px; height: 44px; color: #53657b; background: transparent; border: 0; border-radius: 7px; cursor: pointer; }
+.page .passwordToggle:hover { color: #0f766e; }
+.page .passwordToggle::after { content: none; }
+.page .passwordToggle:focus-visible { outline: 2px solid #0f766e; outline-offset: -4px; }
+.page .passwordToggle svg { display: block; width: 20px; height: 20px; }

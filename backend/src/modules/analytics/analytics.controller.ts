@@ -9,7 +9,12 @@ export async function setupProgress(req: Request, res: Response) {
 }
 
 export async function dashboard(req: Request, res: Response) {
-  sendSuccess(res, await service.dashboard(getSchoolId(req), validation.dashboardQuery(req.query)));
+  const result = await service.dashboard(getSchoolId(req), validation.dashboardQuery(req.query));
+  const access = req.user?.subscriptionAccess;
+  if (result && access && !access.features.includes('ANALYTICS') && !access.readableFeatures.includes('ANALYTICS')) {
+    return sendSuccess(res, { ...result, classAverages: [], termComparison: [], attendanceOverview: { overallRate: result.summary.overallAttendanceRate, gradeWise: [] } });
+  }
+  sendSuccess(res, result);
 }
 
 export async function absentStudents(req: Request, res: Response) {

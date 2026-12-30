@@ -6,7 +6,8 @@ export const createTeacherSchema = z.object({
   nameNp: z.string().max(200).optional(),
   phone: z.string().max(30).optional(),
   email: emailField("Valid email required for teacher login"),
-  password: z.string().min(6, "Password must be at least 6 characters").max(72),
+  // Older API clients can still provide a password.
+  password: z.string().min(6, "Password must be at least 6 characters").max(72).optional(),
 });
 
 export const updateTeacherSchema = z.object({
@@ -24,8 +25,10 @@ export const resetTeacherPasswordSchema = z.object({
 });
 
 export const permanentDeleteTeacherSchema = z.object({ confirm: z.unknown() }).catch({});
+export const teacherSetupEmailSchema = z.object({ email: emailField().optional() });
 
 export type CreateTeacher = z.infer<typeof createTeacherSchema>;
 export type UpdateTeacher = z.infer<typeof updateTeacherSchema>;
 export type ResetTeacherPassword = z.infer<typeof resetTeacherPasswordSchema>;
 export type PermanentDeleteTeacher = z.infer<typeof permanentDeleteTeacherSchema>;
+export type TeacherSetupEmail = z.infer<typeof teacherSetupEmailSchema>;

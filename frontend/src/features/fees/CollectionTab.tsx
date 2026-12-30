@@ -1,3 +1,4 @@
+import DataState from "@/components/ui/DataState";
 import { allocateCollection, formatFeeAmount, remainingFee, sumFeeAmounts } from "@/lib/feeAmounts";
 import type { PrintableNotice, PrintableReceipt } from "@/lib/feePrintUtils";
 import { useState, useRef } from "react";
@@ -20,7 +21,7 @@ function ScholarshipReduction({ fee }: { fee: FeeLedgerLine }) {
   </span>;
 }
 
-export function CollectionTab({ activeYear, grades, initialStudentId, readOnly }: { activeYear: { id: string }; grades: Grade[]; initialStudentId: string | null; readOnly: boolean }) {
+export function CollectionTab({ activeYear, grades, initialStudentId, readOnly, canIssueNotices }: { activeYear: { id: string }; grades: Grade[]; initialStudentId: string | null; readOnly: boolean; canIssueNotices: boolean }) {
   const [selectedGrade, setSelectedGrade] = useState("");
   const [selectedSection, setSelectedSection] = useState("");
   const [dueDate, setDueDate] = useState("");
@@ -60,14 +61,14 @@ export function CollectionTab({ activeYear, grades, initialStudentId, readOnly }
       const period = { academicYearId: activeYear.id, month: currentMonth };
       const query = new URLSearchParams(period);
       if (mode === "single") {
-        const snapshot = readOnly
+        const snapshot = !canIssueNotices
           ? await api.get<PrintableNotice>(`/fees/invoice/${openStudentId}?${query}`)
           : await api.post<PrintableNotice>("/fees/notices", { ...period, dueDate: dueDate || undefined, studentId: openStudentId });
         void reloadNotices();
         print.printInvoice(snapshot);
       } else {
         query.set("sectionId", selectedSection);
-        const snapshots = readOnly
+        const snapshots = !canIssueNotices
           ? await api.get<PrintableNotice[]>(`/fees/invoices-bulk?${query}`)
           : await api.post<PrintableNotice[]>("/fees/notices", { ...period, dueDate: dueDate || undefined, sectionId: selectedSection });
         if (!snapshots.length) return toast.error("No fee notices");
@@ -101,7 +102,7 @@ export function CollectionTab({ activeYear, grades, initialStudentId, readOnly }
 
   // Section and month are both part of the overview's identity, so they are one
   // key rather than two request streams that could supersede each other.
-  const { data: overviewData, isLoading: loadingOverview, mutate: reloadOverview } = useSWR<{ students: StudentOverview[] }>(
+  const { data: overviewData, isLoading: loadingOverview, error: overviewError, mutate: reloadOverview } = useSWR<{ students: StudentOverview[] }>(
     selectedSection
       ? `/fees/section-overview?sectionId=${selectedSection}&academicYearId=${activeYear.id}&currentMonth=${currentMonth}`
       : null
@@ -235,7 +236,7 @@ export function CollectionTab({ activeYear, grades, initialStudentId, readOnly }
 
   return (
     <div>
-      {!readOnly && !receipt && <div className="card mb-3 flex flex-wrap items-center gap-4 p-3">
+      {canIssueNotices && !receipt && <div className="card mb-3 flex flex-wrap items-center gap-4 p-3">
         <BSDatePicker label="Due date for new notices (BS)" value={dueDate} onChange={setDueDate} />
         <p className="text-xs text-slate-600">Optional. Reprints keep their existing date. Use Fee Notices to make a revision.</p>
       </div>}
@@ -280,7 +281,7 @@ export function CollectionTab({ activeYear, grades, initialStudentId, readOnly }
               <select aria-label="Notice month" className="rounded border px-2 text-sm" value={currentMonth} onChange={e => setCurrentMonth(e.target.value)}>
                 {BS_MONTH_NAMES.map((month, i) => <option disabled={i < BS_MONTH_NAMES.indexOf(ledger.feeStartMonth)} key={month}>{month}</option>)}
               </select>
-              <button disabled={printing || BS_MONTH_NAMES.indexOf(currentMonth) < BS_MONTH_NAMES.indexOf(ledger.feeStartMonth)} onClick={() => void printNotices("single")} className="btn-outline text-xs"><FileText size={14} /> {readOnly ? "Preview" : "Issue / reprint"} Fee Notice</button></div>
+              <button disabled={printing || BS_MONTH_NAMES.indexOf(currentMonth) < BS_MONTH_NAMES.indexOf(ledger.feeStartMonth)} onClick={() => void printNotices("single")} className="btn-outline text-xs"><FileText size={14} /> {canIssueNotices ? "Issue / reprint Fee Notice" : "Preview fee statement"}</button></div>
           </div>
 
           {noticeError && <p role="alert">Could not load notice history.</p>}
@@ -389,12 +390,17 @@ export function CollectionTab({ activeYear, grades, initialStudentId, readOnly }
                     {ledger.fixedFees.map((fee) => {
                       const remaining = remainingFee(fee.amount, fee.paid);
                       const isSelected = payFixed.some(({ categoryId }) => categoryId === fee.categoryId);
+                      const dueIndex = ledger.monthGrid.findIndex(({ month }) => month === fee.dueMonth);
+                      const currentIndex = ledger.monthGrid.findIndex(({ month }) => month === currentMonth);
+                      const carriedForward = remaining > 0 && dueIndex >= 0 && dueIndex < currentIndex;
                       return (
                         <li key={fee.categoryId}>
                           <button type="button" disabled={readOnly || remaining <= 0 || saving} aria-pressed={isSelected}
                             onClick={() => togglePayFixed(fee.categoryId, remaining)}
                             className={`flex w-full justify-between gap-2 px-4 py-2.5 text-left text-sm ${isSelected ? "bg-blue-50 ring-2 ring-inset ring-primary" : "enabled:hover:bg-slate-50"}`}>
-                            <span className="font-medium">{fee.categoryName}{fee.dueMonth && <span className="block text-xs text-slate-600">Due in {fee.dueMonth}</span>}<ScholarshipReduction fee={fee} /></span>
+                            <span className="font-medium">{fee.categoryName}{fee.dueMonth && (
+                              <span className="block text-xs text-slate-600">{carriedForward ? "Carried forward from" : "Due in"} {fee.dueMonth}</span>
+                            )}<ScholarshipReduction fee={fee} /></span>
                             <span className={remaining > 0 ? "font-semibold text-primary" : "font-semibold text-emerald-700"}>{remaining > 0 ? `Rs ${formatFeeAmount(remaining)}` : "Paid"}</span>
                           </button>
                         </li>
@@ -485,26 +491,26 @@ export function CollectionTab({ activeYear, grades, initialStudentId, readOnly }
             </label>
             <button className="btn-outline" disabled={!noticeQuery.trim()}>Find notice</button>
           </form>
-          <div className="flex gap-4 mb-4">
-            <div className="flex-1"><label className="label">Grade</label><select className="input" value={selectedGrade} onChange={(e) => handleGradeChange(e.target.value)}><option value="">Select</option>{grades.map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}</select></div>
+          <div className="grid gap-3 mb-4 sm:grid-cols-3">
+            <div className="min-w-0"><label className="label">Grade</label><select className="input" value={selectedGrade} onChange={(e) => handleGradeChange(e.target.value)}><option value="">Select</option>{grades.map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}</select></div>
             <div className="flex-1"><label className="label">Section</label><select className="input" value={selectedSection} onChange={(e) => handleSectionChange(e.target.value)}><option value="">Select</option>{sections.map((s) => <option key={s.id} value={s.id}>Section {s.name}</option>)}</select></div>
             <div className="flex-1"><label className="label">Notice Month</label><select className="input" value={currentMonth} onChange={(e) => handleMonthChange(e.target.value)}>{BS_MONTH_NAMES.map((m) => <option key={m} value={m}>{m}</option>)}</select></div>
           </div>
 
-          {overview.length > 0 && (
-            <div className="flex gap-4 mb-4">
-              <div className="card p-3 flex-1 text-center"><p className="text-xs text-gray-500">Collected</p><p className="text-lg font-bold text-emerald-600">Rs {formatFeeAmount(totalCollected)}</p></div>
+          {!overviewError && !loadingOverview && overview.length > 0 && (
+            <div className="grid gap-3 mb-4 sm:grid-cols-2 xl:grid-cols-3">
+              <div className="card p-3 text-center"><p className="text-xs text-gray-500">Collected</p><p className="text-lg font-bold text-emerald-600">Rs {formatFeeAmount(totalCollected)}</p></div>
               <div className="card p-3 flex-1 text-center"><p className="text-xs text-gray-500">Pending (up to {currentMonth})</p><p className="text-lg font-bold text-red-600">Rs {formatFeeAmount(totalPending)}</p></div>
-              <div className="card p-3 flex-none flex items-center gap-2">
-                <button disabled={printing} onClick={() => void printNotices("compact")} className="btn-outline text-xs whitespace-nowrap"><Printer size={14} /> 4 per Page</button>
-                <button disabled={printing} onClick={() => void printNotices("individual")} className="btn-ghost text-xs whitespace-nowrap"><Printer size={14} /> Individual</button>
+              <div className="card p-3 flex flex-wrap items-center gap-2">
+                <button disabled={printing} onClick={() => void printNotices("compact")} className="btn-outline text-xs whitespace-nowrap"><Printer size={14} /> {canIssueNotices ? "4 per Page" : "Preview 4 per Page"}</button>
+                <button disabled={printing} onClick={() => void printNotices("individual")} className="btn-ghost text-xs whitespace-nowrap"><Printer size={14} /> {canIssueNotices ? "Individual" : "Preview individual"}</button>
               </div>
             </div>
           )}
 
-          {loadingOverview && <div className="card p-8 text-center text-gray-400 animate-pulse">Loading...</div>}
+          {overviewError ? <div className="card"><DataState kind="error" title="Could not load fee records" detail="No balance can be confirmed until records load." retry={() => void reloadOverview()}/></div> : loadingOverview && <div className="card"><DataState kind="loading" title="Loading fee records…"/></div>}
 
-          {!loadingOverview && overview.length > 0 && (
+          {!overviewError && !loadingOverview && overview.length > 0 && (
             <div className="card overflow-hidden">
               <div className="overflow-x-auto"><table className="w-full text-sm">
                 <thead><tr className="table-header"><th className="text-left px-4 py-2">Roll</th><th className="text-left px-4 py-2">Student</th><th className="text-left px-4 py-2">Paid Up To</th><th className="text-right px-4 py-2">Due</th><th className="text-right px-4 py-2">Paid</th><th className="text-right px-4 py-2">Balance</th><th className="w-12"></th></tr></thead>
@@ -521,8 +527,8 @@ export function CollectionTab({ activeYear, grades, initialStudentId, readOnly }
               </table></div>
             </div>
           )}
-          {selectedSection && !loadingOverview && overview.length === 0 && <div className="card p-8 text-center text-gray-400">No students or fee structure not set.</div>}
-          {!selectedSection && <div className="card p-8 text-center text-gray-400">Select grade, section, and notice month.</div>}
+          {selectedSection && !overviewError && !loadingOverview && overviewData && overview.length === 0 && <div className="card"><DataState kind="empty" title="No fee records for this section" detail="Check students and fee structure for the selected month."/></div>}
+          {!selectedSection && <div className="card"><DataState kind="empty" title="Choose a class" detail="Select grade, section, and notice month to view fee records."/></div>}
         </div>
       )}
     </div>

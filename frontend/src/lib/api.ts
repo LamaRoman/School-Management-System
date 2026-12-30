@@ -104,15 +104,13 @@ class ApiClient {
       if (refreshed) {
         return this.request<T>(path, options, true);
       }
-      // Refresh failed — session is dead.
-      // Redirect to login ONLY if not already there (prevents redirect loop).
-      if (
-        typeof window !== "undefined" &&
-        !window.location.pathname.startsWith("/login")
-      ) {
-        reloadToLogin();
+      // Profile checks also run on public pages. Their callers handle a 401.
+      if (path !== "/auth/me") {
+        if (typeof window !== "undefined" && !window.location.pathname.startsWith("/login")) {
+          reloadToLogin();
+        }
+        throw new Error("Session expired");
       }
-      throw new Error("Session expired");
     }
 
     const json = await res.json();

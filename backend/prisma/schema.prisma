@@ -72,6 +72,14 @@ model School {
   updatedAt DateTime @updatedAt @map("updated_at")
 
   reportCardSettings ReportCardSettings?
+  subscription SchoolSubscription?
+  parentBankQr String? @map("parent_bank_qr")
+  parentBankLabel String? @map("parent_bank_label")
+  parentReportFeeRequired Boolean @default(false) @map("parent_report_fee_required")
+  parentPaymentProofs ParentPaymentProof[]
+  parentReportOverrides ParentReportOverride[]
+  subscriptionEvents SubscriptionEvent[]
+  subscriptionReminders SubscriptionReminder[]
   receiptCounter     ReceiptCounter?
   accountingLedgers  AccountingLedger[]
   journalEntries     AccountingJournal[]
@@ -100,6 +108,7 @@ model GalleryPhoto {
   schoolId     String   @map("school_id")
   url          String
   storageType  String   @map("storage_type") // "s3" | "base64"
+  sizeBytes Int? @map("size_bytes")
   caption      String?
   description  String?
   displayOrder Int      @default(0) @map("display_order")
@@ -123,6 +132,7 @@ model Announcement {
   schoolId    String   @map("school_id")
   imageUrl    String   @map("image_url")
   storageType String   @map("storage_type") // "s3" | "base64"
+  sizeBytes Int? @map("size_bytes")
   isActive    Boolean  @default(true) @map("is_active")
   createdById String   @map("created_by_id")
   createdAt   DateTime @default(now()) @map("created_at")
@@ -139,6 +149,7 @@ model Announcement {
 model AcademicYear {
   feeStarts StudentFeeStart[]
   feeNotices FeeNotice[]
+  parentPaymentProofs ParentPaymentProof[]
   id        String   @id @default(cuid())
   schoolId  String   @map("school_id")
   yearBS    String   @map("year_bs")
@@ -285,6 +296,7 @@ model ExamType {
   seatAllocations SeatAllocation[]
   feeStructures  FeeStructure[]
   resultStatuses ExamResultStatus[]
+  parentReportOverrides ParentReportOverride[]
   attendanceSnapshots ExamAttendance[]
 
   @@unique([name, academicYearId])
@@ -395,6 +407,8 @@ model Student {
   feePayments     FeePayment[]
   feeAssignments  StudentFeeAssignment[]
   parentLinks    ParentStudent[]
+  parentPaymentProofs ParentPaymentProof[]
+  parentReportOverrides ParentReportOverride[]
   optionalSubjects StudentOptionalSubject[]
 
 
@@ -478,6 +492,11 @@ model User {
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @updatedAt @map("updated_at")
   sessionVersion Int @default(0) @map("session_version")
+  emailVerifiedAt DateTime? @map("email_verified_at")
+  staffPasswordSetupPending Boolean @default(false) @map("staff_password_setup_pending")
+  needsManualPasswordSetup Boolean @default(false) @map("needs_manual_password_setup")
+  parentPortalEnabled Boolean @default(false) @map("parent_portal_enabled")
+  parentPaymentProofs ParentPaymentProof[]
 
   school         School?  @relation(fields: [schoolId], references: [id], onDelete: Cascade)
   student Student? @relation(fields: [studentId], references: [id], onDelete: SetNull)
@@ -492,10 +511,31 @@ model User {
   postedJournals AccountingJournal[]
   bankReconciliationMatches BankReconciliationMatch[]
   refreshTokens  RefreshToken[]
+  staffEmailActions StaffEmailAction[]
   galleryPhotos  GalleryPhoto[]
   announcements  Announcement[]
   resultsPublished ExamResultStatus[]
   @@map("users")
+}
+
+model StaffEmailAction {
+  userId    String   @map("user_id")
+  kind      StaffEmailActionKind
+  email     String
+  tokenHash String   @unique @map("token_hash")
+  sessionVersion Int @map("session_version")
+  expiresAt DateTime @map("expires_at")
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([userId, kind])
+  @@index([expiresAt])
+  @@map("staff_email_actions")
+}
+
+enum StaffEmailActionKind {
+  VERIFY_EMAIL
+  RESET_PASSWORD
+  SET_PASSWORD
 }
 
 // ─── MARK ───────────────────────────────────────────────
@@ -611,7 +651,7 @@ model ReportCardSettings {
   showNepaliName    Boolean @default(false) @map("show_nepali_name")
   logoPosition      String  @default("center") @map("logo_position")
   logoSize          String  @default("medium") @map("logo_size")
-  design            String  @default("DESIGN_1")
+  design            String  @default("MODERN_ACADEMIC")
   createdAt         DateTime @default(now()) @map("created_at")
   updatedAt         DateTime @updatedAt @default(now()) @map("updated_at")
 
@@ -705,6 +745,9 @@ model SeatAllocation {
   studentId      String   @map("student_id")
   roomId         String   @map("room_id")
   seatNumber     Int?     @map("seat_number")
+  placementGradeName String? @map("placement_grade_name")
+  placementSectionName String? @map("placement_section_name")
+  placementRollNo Int? @map("placement_roll_no")
   createdAt      DateTime @default(now()) @map("created_at")
 
   examType     ExamType     @relation(fields: [examTypeId], references: [id], onDelete: Cascade)
@@ -1381,4 +1424,134 @@ model StockDocumentLine {
   @@index([schoolId, originalLineId])
   @@index([schoolId, itemId])
   @@map("stock_document_lines")
+}
+
+// Subscription records are separate from administrative suspension/deletion. Existing schools with no row retain legacy feature access.
+enum SubscriptionPlan {
+  BASIC
+  STANDARD
+  PRO
+}
+
+model SubscriptionPlanConfig {
+  plan SubscriptionPlan @id
+  monthlyPrice Int @map("monthly_price")
+  annualPrice Int @map("annual_price")
+  midMonthlyPrice Int @map("mid_monthly_price")
+  midAnnualPrice Int @map("mid_annual_price")
+  largeMonthlyPrice Int @map("large_monthly_price")
+  largeAnnualPrice Int @map("large_annual_price")
+  trialDays Int @default(0) @map("trial_days")
+  galleryQuotaMb Int @default(0) @map("gallery_quota_mb")
+  galleryImageMaxMb Int @default(2) @map("gallery_image_max_mb")
+  updatedAt DateTime @updatedAt @map("updated_at")
+  @@map("subscription_plan_configs")
+}
+
+model SchoolSubscription {
+  schoolId String @id @map("school_id")
+  legacyAccess Boolean @default(false) @map("legacy_access")
+  paidPlan SubscriptionPlan? @map("paid_plan")
+  periodStart DateTime? @map("period_start")
+  periodEnd DateTime? @map("period_end")
+  graceDays Int @default(7) @map("grace_days")
+  trialPlan SubscriptionPlan? @map("trial_plan")
+  trialStart DateTime? @map("trial_start")
+  trialEnd DateTime? @map("trial_end")
+  nextPlan SubscriptionPlan? @map("next_plan")
+  nextPeriodStart DateTime? @map("next_period_start")
+  nextPeriodEnd DateTime? @map("next_period_end")
+  galleryQuotaMb Int? @map("gallery_quota_mb")
+  galleryImageMaxMb Int? @map("gallery_image_max_mb")
+  staffAttendanceAddon Boolean @default(false) @map("staff_attendance_addon")
+  staffAttendanceSeats Int @default(0) @map("staff_attendance_seats")
+  maxPlanEver SubscriptionPlan @default(BASIC) @map("max_plan_ever")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+  school School @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+  @@index([periodEnd])
+  @@index([trialEnd])
+  @@map("school_subscriptions")
+}
+
+model SubscriptionEvent {
+  id String @id @default(cuid())
+  schoolId String @map("school_id")
+  actorId String @map("actor_id")
+  action String
+  reason String
+  amount Int?
+  reference String?
+  before Json?
+  after Json?
+  createdAt DateTime @default(now()) @map("created_at")
+  school School @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+  @@index([schoolId, createdAt])
+  @@map("subscription_events")
+}
+
+model SubscriptionReminder {
+  id String @id @default(cuid())
+  schoolId String @map("school_id")
+  periodEnd DateTime @map("period_end")
+  kind String
+  recipient String
+  status String @default("PENDING")
+  attempts Int @default(0)
+  claimExpiresAt DateTime? @map("claim_expires_at")
+  sentAt DateTime? @map("sent_at")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+  school School @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+  @@unique([schoolId, periodEnd, kind, recipient])
+  @@index([status, claimExpiresAt])
+  @@map("subscription_reminders")
+}
+
+
+model ParentPortalConfig {
+  id Int @id @default(1)
+  receiptMaxKb Int @default(20) @map("receipt_max_kb")
+  @@map("parent_portal_config")
+}
+
+model ParentPaymentProof {
+  id String @id @default(cuid())
+  schoolId String @map("school_id")
+  parentId String @map("parent_id")
+  studentId String @map("student_id")
+  academicYearId String @map("academic_year_id")
+  reference String
+  referenceKey String @map("reference_key")
+  amount Decimal @db.Decimal(12,2)
+  image String
+  status String @default("PENDING")
+  receiptNumber String? @map("receipt_number")
+  reviewedById String? @map("reviewed_by_id")
+  reviewedAt DateTime? @map("reviewed_at")
+  reason String?
+  createdAt DateTime @default(now()) @map("created_at")
+  school School @relation(fields:[schoolId],references:[id],onDelete:Cascade)
+  parent User @relation(fields:[parentId],references:[id],onDelete:Restrict)
+  student Student @relation(fields:[studentId],references:[id],onDelete:Restrict)
+  academicYear AcademicYear @relation(fields:[academicYearId],references:[id],onDelete:Restrict)
+  @@unique([schoolId, referenceKey])
+  @@index([schoolId,status,createdAt])
+  @@index([parentId,studentId])
+  @@map("parent_payment_proofs")
+}
+
+
+model ParentReportOverride {
+  schoolId String @map("school_id")
+  studentId String @map("student_id")
+  examTypeId String @map("exam_type_id")
+  reason String
+  actorId String @map("actor_id")
+  createdAt DateTime @default(now()) @map("created_at")
+  school School @relation(fields:[schoolId],references:[id],onDelete:Cascade)
+  student Student @relation(fields:[studentId],references:[id],onDelete:Cascade)
+  examType ExamType @relation(fields:[examTypeId],references:[id],onDelete:Cascade)
+  @@id([schoolId,studentId,examTypeId])
+  @@map("parent_report_overrides")
 }

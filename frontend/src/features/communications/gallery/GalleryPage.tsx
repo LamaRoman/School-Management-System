@@ -6,6 +6,9 @@ import toast from "react-hot-toast";
 import { Trash2, Upload, Image as ImageIcon } from "lucide-react";
 import { useConfirm } from "@/components/ui/ConfirmDialog";
 import { MAX_IMAGE_FILE_SIZE, uploadImages } from "../imageUploads";
+import { useSchoolSubscription } from "@/hooks/useSchoolSubscription";
+import { canWrite } from "@/features/subscriptions/subscriptionTypes";
+import WebsiteStorageUsage, { useWebsiteStorageUsage } from "@/features/subscriptions/WebsiteStorageUsage";
 
 interface GalleryPhoto {
   id: string;
@@ -18,6 +21,10 @@ interface GalleryPhoto {
 
 export default function GalleryPage() {
   const confirm = useConfirm();
+  const { data: subscription } = useSchoolSubscription();
+  const writeAccess = canWrite(subscription, "WEBSITE");
+  const storage = useWebsiteStorageUsage();
+  const quotaFull = !!storage.data && storage.data.usedBytes >= storage.data.limitBytes;
   const { data, isLoading: loading, mutate: reload } = useSWR<GalleryPhoto[]>("/gallery", {
     onError: (error) => toast.error(getErrorMessage(error)),
   });
@@ -28,13 +35,18 @@ export default function GalleryPage() {
   const [files, setFiles] = useState<File[]>([]);
 
   const handleUpload = async () => {
+    if (!writeAccess || quotaFull) return;
     if (files.length === 0) {
       toast.error("Choose at least one photo first");
       return;
     }
     const tooLarge = files.find((f) => f.size > MAX_IMAGE_FILE_SIZE);
     if (tooLarge) {
-      toast.error(`${tooLarge.name} is over 5MB`);
+      toast.error(`${tooLarge.name} is over 15 MiB`);
+      return;
+    }
+    if (files.reduce((sum, file) => sum + file.size, 0) > 30 * 1024 * 1024) {
+      toast.error("Choose a batch no larger than 30 MiB. Upload larger selections in smaller batches.");
       return;
     }
     setUploading(true);
@@ -51,6 +63,7 @@ export default function GalleryPage() {
       const input = document.getElementById("photo-input") as HTMLInputElement | null;
       if (input) input.value = "";
       void reload();
+      void storage.mutate();
     } catch (err) {
       toast.error(getErrorMessage(err, "Upload failed"));
     } finally {
@@ -59,6 +72,7 @@ export default function GalleryPage() {
   };
 
   const handleDelete = async (photo: GalleryPhoto) => {
+    if (!writeAccess) return;
     if (
       !(await confirm({
         title: "Delete photo",
@@ -72,6 +86,7 @@ export default function GalleryPage() {
       await api.delete(`/gallery/${photo.id}`);
       toast.success("Photo deleted");
       void reload();
+      void storage.mutate();
     } catch (err) {
       toast.error(getErrorMessage(err));
     }
@@ -86,12 +101,13 @@ export default function GalleryPage() {
         <h1 className="text-xl font-semibold text-gray-900">Gallery</h1>
       </div>
 
-      <div className="mb-8 rounded-xl border border-gray-200 bg-white p-5">
+      <WebsiteStorageUsage data={storage.data} error={storage.error} retry={() => void storage.mutate()}/>
+      {writeAccess && <div className="mb-8 rounded-xl border border-gray-200 bg-white p-5">
         <h2 className="mb-3 text-sm font-semibold text-gray-700">Upload photos</h2>
         <div className="flex flex-col gap-3">
           <div>
             <label className="mb-1 block text-xs font-medium text-gray-500">
-              Photos {files.length > 0 && `(${files.length} selected)`}
+              Photos (up to 15 MiB each, 30 MiB total per batch) {files.length > 0 && `(${files.length} selected)`}
             </label>
             <input
               id="photo-input"
@@ -127,7 +143,7 @@ export default function GalleryPage() {
           <div>
             <button
               onClick={handleUpload}
-              disabled={uploading || files.length === 0}
+              disabled={uploading || files.length === 0 || quotaFull}
               className="flex items-center gap-2 rounded-md bg-blue-600 px-4 py-2 text-sm font-medium text-white disabled:opacity-50"
             >
               <Upload className="h-4 w-4" />
@@ -135,7 +151,7 @@ export default function GalleryPage() {
             </button>
           </div>
         </div>
-      </div>
+      </div>}
 
       {photos.length === 0 ? (
         <p className="text-sm text-gray-500">No photos yet — upload one above to get started.</p>
@@ -145,13 +161,13 @@ export default function GalleryPage() {
             <div key={photo.id} className="group relative overflow-hidden rounded-lg border border-gray-200 bg-white">
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img src={photo.url} alt={photo.caption || ""} className="aspect-[4/3] w-full object-cover" />
-              <button
+              {writeAccess && <button
                 onClick={() => handleDelete(photo)}
                 className="absolute right-2 top-2 rounded-full bg-black/60 p-1.5 text-white opacity-0 transition-opacity group-hover:opacity-100"
                 aria-label="Delete photo"
               >
                 <Trash2 className="h-4 w-4" />
-              </button>
+              </button>}
               {(photo.caption || photo.description) && (
                 <div className="px-2 py-1.5">
                   {photo.caption && <p className="truncate text-xs font-medium text-gray-700">{photo.caption}</p>}

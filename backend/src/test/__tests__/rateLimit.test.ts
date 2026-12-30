@@ -20,7 +20,7 @@ beforeAll(() => {
     if (token !== "teacher-a" && token !== "teacher-b") {
       throw new AuthenticationError("Invalid or expired token");
     }
-    return { userId: token, email: `${token}@example.com`, role: "TEACHER", schoolId: "school" };
+    return { userId: token, email: `${token}@example.com`, role: "TEACHER", schoolId: "school", emailVerified: true };
   });
 });
 

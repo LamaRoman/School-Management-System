@@ -5,6 +5,7 @@ import {
   TouchableOpacity, Alert,
 } from 'react-native';
 import { api, getErrorMessage } from '../../api/client';
+import { useSubscription } from '../../hooks/useSubscription';
 import { Button, EmptyState, ErrorState, LoadingScreen } from '../../components/ui';
 import { Colors, Spacing, Radius, FontSize, FontWeight } from '../../theme';
 import {
@@ -26,6 +27,8 @@ interface Student { id: string; name: string; rollNo?: number; }
 type LoadState = 'idle' | 'loading' | 'ready' | 'error';
 
 export default function MarksScreen() {
+  const { canWrite } = useSubscription();
+  const canEdit = canWrite('CORE');
   const [assignments, setAssignments] = useState<Assignment[]>([]);
   const [examTypes, setExamTypes] = useState<ExamType[]>([]);
   const [students, setStudents] = useState<Student[]>([]);
@@ -107,11 +110,12 @@ export default function MarksScreen() {
   });
 
   const updateMark = (studentId: string, field: keyof MarkEntry, value: string | boolean) => {
+    if (!canEdit) return;
     setMarks(prev => ({ ...prev, [studentId]: { ...(prev[studentId] ?? emptyEntry()), [field]: value } }));
   };
 
   const handleSave = async () => {
-    if (!current || !selectedExam || formState !== 'ready') return;
+    if (!canEdit || !current || !selectedExam || formState !== 'ready') return;
 
     if (unparseableMarks(marks).length > 0) {
       Alert.alert('Invalid marks', 'Some marks are not valid numbers. Please check.');
@@ -147,6 +151,7 @@ export default function MarksScreen() {
         studentId: m.studentId, theoryMarks: m.theoryMarks, practicalMarks: m.practicalMarks, isAbsent: !!m.isAbsent,
       }));
       const form = buildMarksForm(students.map(s => s.id), saved);
+      loadedForm.current = JSON.stringify(form);
       setMarks(form);
       const entries = Object.values(form);
       const absent = entries.filter(m => m.isAbsent).length;
@@ -165,6 +170,7 @@ export default function MarksScreen() {
 
   const hasPractical = current && current.fullPracticalMarks > 0;
   const ready = formState === 'ready';
+  const shownMarks: Record<string, MarkEntry> = !canEdit && loadedForm.current && ready ? JSON.parse(loadedForm.current) : marks;
 
   return (
     <View style={styles.container}>
@@ -230,7 +236,7 @@ export default function MarksScreen() {
             </View>
 
             {students.map(s => {
-              const m = marks[s.id] || { theoryMarks: '', practicalMarks: '', isAbsent: false };
+              const m = shownMarks[s.id] || { theoryMarks: '', practicalMarks: '', isAbsent: false };
               const theoryOver = m.theoryMarks && parseFloat(m.theoryMarks) > current.fullTheoryMarks;
               const pracOver = m.practicalMarks && parseFloat(m.practicalMarks) > current.fullPracticalMarks;
 
@@ -245,7 +251,7 @@ export default function MarksScreen() {
                     value={m.theoryMarks}
                     onChangeText={v => updateMark(s.id, 'theoryMarks', v)}
                     keyboardType="numeric"
-                    editable={!m.isAbsent}
+                    editable={canEdit && !m.isAbsent}
                     placeholder="—"
                   />
                   {hasPractical && (
@@ -254,13 +260,14 @@ export default function MarksScreen() {
                       value={m.practicalMarks}
                       onChangeText={v => updateMark(s.id, 'practicalMarks', v)}
                       keyboardType="numeric"
-                      editable={!m.isAbsent}
+                      editable={canEdit && !m.isAbsent}
                       placeholder="—"
                     />
                   )}
                   <TouchableOpacity
                     style={[styles.absentBtn, m.isAbsent && styles.absentBtnActive]}
                     onPress={() => updateMark(s.id, 'isAbsent', !m.isAbsent)}
+                    disabled={!canEdit}
                   >
                     <Text style={styles.absentBtnText}>{m.isAbsent ? '✓' : ''}</Text>
                   </TouchableOpacity>
@@ -275,7 +282,7 @@ export default function MarksScreen() {
         )}
       </ScrollView>
 
-      {selectedAssignment && selectedExam && ready && students.length > 0 && (
+      {canEdit && selectedAssignment && selectedExam && ready && students.length > 0 && (
         <View style={styles.saveBar}>
           <Button title={saving ? 'Saving...' : 'Save Marks'} onPress={handleSave} loading={saving} style={styles.saveBtn} />
         </View>
@@ -290,11 +297,11 @@ const styles = StyleSheet.create({
   section: { marginBottom: Spacing.lg },
   label: { fontSize: FontSize.sm, fontWeight: FontWeight.semibold, color: Colors.textMuted, textTransform: 'uppercase', letterSpacing: 0.8, marginBottom: Spacing.sm },
   pillRow: { gap: Spacing.sm, flexDirection: 'row' },
-  pill: { paddingHorizontal: Spacing.lg, paddingVertical: Spacing.xs, borderRadius: Radius.full, backgroundColor: Colors.white, borderWidth: 1, borderColor: Colors.border },
-  pillActive: { backgroundColor: Colors.primary, borderColor: Colors.primary },
+  pill: { minHeight: 44, justifyContent: 'center', paddingHorizontal: Spacing.lg, paddingVertical: Spacing.xs, borderRadius: Radius.full, backgroundColor: Colors.white, borderWidth: 1, borderColor: Colors.border },
+  pillActive: { backgroundColor: Colors.primaryTint, borderColor: Colors.primary },
   pillText: { fontSize: FontSize.sm, color: Colors.textMuted },
   tempNote: { marginTop: Spacing.xs, fontSize: FontSize.xs, color: Colors.warning },
-  pillTextActive: { color: Colors.white, fontWeight: FontWeight.medium },
+  pillTextActive: { color: Colors.primaryDark, fontWeight: FontWeight.medium },
 
   tableHeader: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: Spacing.md, paddingVertical: Spacing.sm, backgroundColor: Colors.primary, borderRadius: Radius.md, marginBottom: 2 },
   th: { fontSize: FontSize.xs, fontWeight: FontWeight.semibold, color: Colors.white },

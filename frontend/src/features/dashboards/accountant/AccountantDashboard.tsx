@@ -1,17 +1,19 @@
 "use client";
 
 import { formatFeeAmount, remainingFee, sumFeeAmounts } from "@/lib/feeAmounts";
-import { useEffect, useState, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import Link from "next/link";
 import useSWR from "swr";
 import {
   AlertTriangle, ArrowRight, BarChart3, Banknote, CalendarDays, Clock3,
-  Coins, FileText, Receipt, Search, TrendingUp, UserPlus, Zap,
+  Coins, FileText, Receipt, Search, TrendingUp, Wallet, ChevronRight, Plus,
   type LucideIcon,
 } from "lucide-react";
 import toast from "react-hot-toast";
 import { api } from "@/lib/api";
 import { useAuth } from "@/hooks/useAuth";
+import { useSchoolSubscription } from "@/hooks/useSchoolSubscription";
+import { canRead, canWrite, featureForPath } from "@/features/subscriptions/subscriptionTypes";
 import { groupReceipts, type Payment } from "@/features/fees/receipts/accountantReceipts";
 import { BS_MONTH_NAMES, formatBSDateLong } from "@/lib/bsDate";
 
@@ -42,6 +44,7 @@ interface FeeMonth {
 interface DefaulterSummary {
   totalDue: number;
   totalDefaulters: number;
+  totalStudents?: number;
   monthlyArrears: number;
 }
 
@@ -57,41 +60,6 @@ const sumMethods = (methods: Methods) => sumFeeAmounts(Object.values(methods), a
 
 function methodName(value: string) {
   return methodStyles.find(({ codes }) => codes.includes(value.trim().toLowerCase()))?.name ?? value;
-}
-
-function comparison(current: number, previous: number, label: string) {
-  if (previous === 0) return current > 0 ? label : null;
-  const difference = Math.round((current - previous) / previous * 100);
-  return `${difference > 0 ? "+" : ""}${difference}%`;
-}
-
-function Metric({ icon: Icon, title, value, detail, badge, tone }: {
-  icon: LucideIcon;
-  title: string;
-  value: string;
-  detail: string;
-  badge?: string | null;
-  tone: "green" | "blue" | "violet" | "red";
-}) {
-  const tones = {
-    green: "border-emerald-100 bg-emerald-50/80 text-emerald-800 [&_.metric-accent]:bg-emerald-100",
-    blue: "border-blue-100 bg-blue-50/80 text-blue-800 [&_.metric-accent]:bg-blue-100",
-    violet: "border-violet-100 bg-violet-50/80 text-violet-800 [&_.metric-accent]:bg-violet-100",
-    red: "border-rose-100 bg-rose-50/80 text-rose-800 [&_.metric-accent]:bg-rose-100",
-  };
-  return (
-    <div className={`flex min-w-0 items-start gap-3 rounded-2xl border p-4 shadow-sm ${tones[tone]}`}>
-      <div className="metric-accent rounded-xl p-2.5"><Icon size={22} aria-hidden /></div>
-      <div className="min-w-0 flex-1">
-        <p className="text-sm font-semibold text-slate-900">{title}</p>
-        <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1">
-          <p className="text-2xl font-bold tabular-nums tracking-tight xl:text-[1.75rem]">{value}</p>
-          {badge && <span className="metric-accent rounded-md px-2 py-0.5 text-xs font-semibold">{badge}</span>}
-        </div>
-        <p className="mt-1 text-xs text-slate-600 sm:text-sm">{detail}</p>
-      </div>
-    </div>
-  );
 }
 
 function Panel({ title, icon: Icon, action, children, className = "" }: {
@@ -191,12 +159,10 @@ function Trend({ values }: { values: Collections["trend"] }) {
 
 const reportUrl = (report: string) => `/accountant/reports?report=${report}`;
 const quickActions = [
-  { title: "Collect Fee", financeWrite: true, href: "/accountant/fees", icon: Banknote, tone: "text-emerald-600" },
-  { title: "New Admission", href: "/accountant/admissions", icon: UserPlus, tone: "text-blue-700" },
-  { title: "Find Student", href: "/accountant/students", icon: Search, tone: "text-blue-700" },
-  { title: "Fee Defaulters", href: reportUrl("defaulters"), icon: AlertTriangle, tone: "text-red-600" },
-  { title: "Create Receipt", financeWrite: true, href: "/accountant/fees", icon: Receipt, tone: "text-blue-700" },
-  { title: "Fee Reports", href: "/accountant/reports", icon: BarChart3, tone: "text-blue-700" },
+  { title: "Find receipt", href: "/accountant/receipts", icon: Receipt },
+  { title: "Find student", href: "/accountant/students", icon: Search },
+  { title: "Fee defaulters", href: reportUrl("defaulters"), icon: AlertTriangle },
+  { title: "Fee reports", href: "/accountant/reports", icon: BarChart3 },
 ];
 
 async function printReceipt(receiptNumber: string) {
@@ -213,52 +179,20 @@ async function printReceipt(receiptNumber: string) {
 
 function ReceiptNumber({ number }: { number: string }) {
   return number === "—" ? number : (
-    <button className="font-semibold text-blue-700 underline underline-offset-2" title="Print receipt" onClick={() => printReceipt(number)}>
+    <button className="font-semibold text-teal-700 hover:underline" title="Print receipt" onClick={() => printReceipt(number)}>
       {number}
     </button>
   );
 }
 
-function FindReceipt() {
-  const [query, setQuery] = useState("");
-  const [search, setSearch] = useState("");
-  const trimmed = query.trim();
-  useEffect(() => {
-    const timer = setTimeout(() => setSearch(trimmed), 300);
-    return () => clearTimeout(timer);
-  }, [trimmed]);
-  const ready = trimmed.length >= 2 && trimmed === search;
-  const { data, error, isLoading } = useSWR<{ payments: Payment[] }>(
-    ready ? `/accountant-reports/payment-history?dashboard=true&limit=10&search=${encodeURIComponent(search)}` : null
-  );
-  const receipts = data ? groupReceipts(data.payments) : [];
-  return (
-    <Panel title="Find Receipt" icon={Search}>
-      <input className="input w-full" type="search" aria-label="Search receipts by receipt number or student name" placeholder="Receipt number or student name" value={query} onChange={(event) => setQuery(event.target.value)} />
-      <div aria-live="polite">
-        {ready && isLoading && <p className="mt-3 text-sm text-slate-500">Searching…</p>}
-        {ready && error && <p className="mt-3 text-sm text-red-700">Receipt search is unavailable. Try again shortly.</p>}
-        {ready && !error && data && receipts.length === 0 && <p className="mt-3 text-sm text-slate-500">No receipts found.</p>}
-      </div>
-      {ready && receipts.length > 0 && (
-        <ul className="mt-3 divide-y divide-slate-100 text-sm">
-          {receipts.map((receipt) => (
-            <li key={receipt.id} className="flex flex-wrap justify-between gap-x-2 gap-y-1 py-2">
-              <ReceiptNumber number={receipt.receiptNumber} />
-              <span>{receipt.studentName}</span>
-              <strong>{money(receipt.amount)}</strong>
-            </li>
-          ))}
-        </ul>
-      )}
-    </Panel>
-  );
-}
-
-const reportLinkClass = "inline-flex items-center gap-1 text-sm font-medium text-blue-700 hover:underline";
+const reportLinkClass = "inline-flex items-center gap-1 text-sm font-medium text-teal-700 hover:underline";
 
 export default function AccountantDashboardPage() {
   const { user } = useAuth();
+  const school = useSWR<{ name: string }>("/school");
+  const { data: subscription } = useSchoolSubscription();
+  const showAdvanced = canRead(subscription, "ADVANCED_FEES");
+  const canCollect = canWrite(subscription, "BASIC_FEES") && (user?.role === "ADMIN" && subscription?.plan === "BASIC" || user?.role === "ACCOUNTANT" && canWrite(subscription, "ACCOUNTANT"));
   const year = useSWR<{ id: string; yearBS: string } | null>("/academic-years/active");
   const collections = useSWR<Collections>("/accountant-reports/dashboard-collections", { refreshInterval: 60_000 });
   const [selectedMonth, setSelectedMonth] = useState("");
@@ -275,7 +209,7 @@ export default function AccountantDashboardPage() {
   const months = useSWR<{ months: FeeMonth[] }>(yearQuery && monthName
     ? `/accountant-reports/monthly-summary?${yearQuery}&month=${encodeURIComponent(monthName)}`
     : null);
-  const defaulters = useSWR<{ summary: DefaulterSummary }>(yearQuery && currentMonth
+  const defaulters = useSWR<{ summary: DefaulterSummary }>(showAdvanced && yearQuery && currentMonth
     ? `/accountant-reports/defaulters?${yearQuery}&currentMonth=${encodeURIComponent(currentMonth)}&summaryOnly=true`
     : null);
   const history = useSWR<{ payments: Payment[] }>("/accountant-reports/payment-history?dashboard=true&limit=10");
@@ -286,143 +220,55 @@ export default function AccountantDashboardPage() {
   const methods = period === "Today" ? cash?.methodsToday : period === "This Year" ? cash?.methodsByYear : methodMonth;
   const rate = currentFees && currentFees.expected > 0 ? Math.round(currentFees.collected / currentFees.expected * 100) : null;
   const receipts = history.data ? groupReceipts(history.data.payments) : [];
-  const currentExpected = months.data?.months.find(({ month }) => month === currentMonth)?.expected;
-  const error = year.error || collections.error || months.error || defaulters.error || history.error;
-  const retry = () => { void Promise.all([year.mutate(), collections.mutate(), months.mutate(), defaulters.mutate(), history.mutate()]); };
+  const error = school.error || year.error || collections.error || months.error || defaulters.error || history.error;
+  const retry = () => { void Promise.all([school.mutate(), year.mutate(), collections.mutate(), months.mutate(), defaulters.mutate(), history.mutate()]); };
 
+  const feeMonthLabel = monthName ?? "the selected month";
+  const allowedActions = quickActions.filter(action => canRead(subscription, featureForPath(action.href.split("?")[0])));
+  const greeting = user?.role === "ADMIN" ? "Welcome, School Admin" : "Welcome, Accountant";
   return (
-    <main className="mx-auto max-w-[96rem] space-y-5 px-4 py-5 sm:px-6 xl:px-8">
-      <header className="flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <h1 className="font-display text-3xl font-bold tracking-tight text-primary">Accountant Dashboard</h1>
-          <p className="mt-1 text-sm text-slate-600">
-            {year.data && `Academic Year: ${year.data.yearBS} · `}{cash ? formatBSDateLong(cash.today) : "Nepal time"}
-          </p>
+    <main className="mx-auto max-w-[96rem] space-y-4 px-4 py-5 sm:px-6 xl:px-8">
+      <header className="flex flex-wrap items-end justify-between gap-3">
+        <div className="min-w-0">
+          {school.data?.name && <p className="text-sm font-semibold text-slate-600">{school.data.name}</p>}
+          <h1 className="mt-1 font-sans text-3xl font-bold tracking-tight text-slate-900">{greeting}</h1>
+          <p className="mt-1.5 text-sm text-slate-600">{year.data && `Academic year ${year.data.yearBS} B.S. · `}{cash ? formatBSDateLong(cash.today) : "Nepal time"}</p>
         </div>
-        {cash && (
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="flex rounded-xl border border-slate-200 bg-white p-1 shadow-sm" role="group" aria-label="Payment breakdown period">
-              {(["Today", "This Month", "This Year"] as const).map((option) => (
-                <button key={option} type="button" aria-pressed={period === option} onClick={() => {
-                  setPeriod(option);
-                  if (option === "This Month") setSelectedMonth("");
-                }} className={`rounded-lg px-3 py-2 text-xs font-semibold sm:text-sm ${period === option ? "bg-primary text-white" : "text-primary hover:bg-slate-100"}`}>
-                  {option}
-                </button>
-              ))}
-            </div>
-            <label className="flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm font-medium text-primary shadow-sm">
-              <CalendarDays size={18} aria-hidden />
-              <select aria-label="Payment month" className="bg-transparent" value={monthKey} onChange={(event) => {
-                setSelectedMonth(event.target.value);
-                setPeriod("This Month");
-              }}>
-                {BS_MONTH_NAMES.slice(0, Number(currentMonthKey.slice(5))).map((name, index) => (
-                  <option key={name} value={`${currentMonthKey.slice(0, 4)}/${String(index + 1).padStart(2, "0")}`}>{name} {currentMonthKey.slice(0, 4)}</option>
-                ))}
-              </select>
-            </label>
-          </div>
-        )}
+        <div className="flex flex-wrap items-center gap-2">
+          {cash && <label className="flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-sm font-medium text-slate-700"><CalendarDays size={17} aria-hidden/><select aria-label="Payment month" className="bg-transparent" value={monthKey} onChange={event=>{setSelectedMonth(event.target.value);setPeriod("This Month");}}>{BS_MONTH_NAMES.slice(0, Number(currentMonthKey.slice(5))).map((name,index)=><option key={name} value={`${currentMonthKey.slice(0,4)}/${String(index+1).padStart(2,"0")}`}>{name} {currentMonthKey.slice(0,4)}</option>)}</select></label>}
+          {canRead(subscription,"BASIC_FEES") && <Link href="/accountant/fees" className={canCollect?"btn-primary":"btn-outline"}>{canCollect?<Plus size={17}/>:<Banknote size={17}/>} {canCollect?"Collect fee":"Fee overview"}</Link>}
+        </div>
       </header>
-
-      {error && <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">
-        <span>Some dashboard data could not be loaded.</span>
-        <button type="button" className="font-semibold underline" onClick={retry}>Retry</button>
-      </div>}
+      {error && <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800"><span>Some dashboard data could not be loaded.</span><button type="button" className="font-semibold underline" onClick={retry}>Retry</button></div>}
       {year.data === null && <p className="text-sm text-slate-600">Set an active academic year to see fee targets and outstanding balances.</p>}
-      {(year.isLoading || collections.isLoading) && <p role="status" className="text-sm text-slate-600">Loading dashboard…</p>}
-
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
-        <Metric icon={Coins} title="Today’s Collection" value={cash ? money(cash.current.amount) : "—"} detail={cash ? `vs. yesterday (${money(cash.previous.amount)})` : "Payments received today"} badge={cash && comparison(cash.current.amount, cash.previous.amount, "New collection")} tone="green" />
-        <Metric icon={Receipt} title="Today’s Receipts" value={cash ? String(cash.current.receipts) : "—"} detail={cash ? `vs. yesterday (${cash.previous.receipts})` : "Receipts dated today"} badge={cash && comparison(cash.current.receipts, cash.previous.receipts, "New receipts")} tone="blue" />
-        <Metric icon={Banknote} title={monthKey === currentMonthKey ? "This Month’s Collection" : `${monthName} Collection`} value={cash ? money(sumMethods(methodMonth)) : "—"} detail={cash ? `Payments received in ${monthLabel}` : "Payments received this month"} tone="violet" />
-        <Metric icon={AlertTriangle} title="Total Outstanding" value={due ? money(due.totalDue) : "—"} detail={due ? `${due.totalDefaulters} students with a balance` : "Active academic year"} tone="red" />
-      </div>
-
-      <div className="grid items-stretch gap-4 xl:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
-        <Panel title={monthName ? `Monthly Fee Collection – ${monthLabel}` : "Monthly Fee Collection"} icon={TrendingUp} action={<Link href={reportUrl("monthly-summary")} className={reportLinkClass}>View Details <ArrowRight size={15} /></Link>}>
-          <p className="mb-3 text-sm text-slate-500">Payments applied to {monthName ?? "the selected month’s"} fees</p>
-          <div className="flex items-center gap-4">
-            <progress aria-label="Monthly fee collection rate" max={100} value={Math.max(0, Math.min(rate ?? 0, 100))} className="h-3 w-full appearance-none overflow-hidden rounded-full bg-slate-200 [&::-webkit-progress-bar]:bg-slate-200 [&::-webkit-progress-value]:rounded-full [&::-webkit-progress-value]:bg-emerald-600 [&::-moz-progress-bar]:bg-emerald-600" />
-            <strong className="text-emerald-700">{rate === null ? "—" : `${rate}%`}</strong>
+      {(year.isLoading||collections.isLoading) && <p role="status" className="text-sm text-slate-600">Loading dashboard…</p>}
+      <div className={`grid gap-4 ${showAdvanced?"sm:grid-cols-2 xl:grid-cols-[minmax(0,1.8fr)_minmax(0,1fr)_minmax(0,1fr)]":"sm:grid-cols-1"}`}>
+        <section className={`min-w-0 rounded-xl border border-[#115e59] bg-[#115e59] p-4 text-white sm:p-5 ${showAdvanced?"sm:col-span-2 xl:col-span-1":""}`}>
+          <p className="flex items-center gap-2 text-sm font-semibold text-[#d5f2ed]"><Coins size={18} aria-hidden/>Today’s net cash collection</p>
+          <p className="mt-2 text-3xl font-bold tracking-tight tabular-nums text-white break-words">{cash?money(cash.current.amount):"—"}</p>
+          <div className="mt-4 grid grid-cols-[minmax(0,1fr)_auto] gap-3 border-t border-white/20 pt-3">
+            <div><p className="text-sm font-medium text-[#d5f2ed]">{monthKey===currentMonthKey?"This month’s cash collection":`${feeMonthLabel} cash collection`}</p><p className="mt-1 text-xl font-bold tabular-nums text-white break-words">{cash?money(sumMethods(methodMonth)):"—"}</p><p className="mt-1 text-xs text-[#d5f2ed]">By payment date</p></div>
+            <div className="text-right"><p className="text-sm font-medium text-[#d5f2ed]">Today’s receipts</p><p className="mt-1 text-xl font-bold tabular-nums text-white">{cash?cash.current.receipts:"—"}</p></div>
           </div>
-          <dl className="mt-5 grid grid-cols-2 gap-y-3 text-center text-sm sm:grid-cols-4 sm:divide-x sm:divide-slate-200">
-            {[
-              ["Expected", currentFees ? money(currentFees.expected) : "—", "text-primary"],
-              ["Collected", currentFees ? money(currentFees.collected) : "—", "text-emerald-700"],
-              ["Remaining", currentFees ? money(remainingFee(currentFees.expected, currentFees.collected)) : "—", "text-red-700"],
-              ["Collection Rate", rate === null ? "—" : `${rate}%`, "text-primary"],
-            ].map(([label, value, color]) => (
-              <div key={label} className="px-2"><dt className="text-slate-600">{label}</dt><dd className={`mt-1 text-lg font-bold ${color}`}>{value}</dd></div>
-            ))}
-          </dl>
-        </Panel>
-
-        <Panel title="Collection by Payment Method" action={cash && <span className="text-xs text-slate-600">{period === "Today" ? "Today" : period === "This Year" ? `${cash.today.slice(0, 4)} BS` : monthLabel}</span>}>
-          {methods && cash ? <PaymentBreakdown methods={methods} /> : <p className="text-sm text-slate-500">Payment breakdown unavailable.</p>}
-        </Panel>
-
-        <div className="grid min-w-0 gap-4 lg:grid-cols-[minmax(0,1.7fr)_minmax(0,1fr)]">
-          <Panel title="Collection Trend" icon={TrendingUp} action={<span className="text-xs text-slate-600">Last 7 days</span>}>
-            {cash ? <Trend values={cash.trend} /> : <p className="text-sm text-slate-500">Collection trend unavailable.</p>}
-          </Panel>
-          <Panel title="Fee Summary" icon={FileText}>
-            <dl className="divide-y divide-slate-100 border-y border-slate-100 text-sm">
-              {[
-                ["Current Month Expected", currentExpected === undefined ? "—" : money(currentExpected)],
-                ["Prior Months’ Scheduled Arrears", due ? money(due.monthlyArrears) : "—"],
-                ["Total Outstanding", due ? money(due.totalDue) : "—"],
-                ["Students with a Balance", due ? String(due.totalDefaulters) : "—"],
-              ].map(([label, value], index) => (
-                <div key={label} className="flex justify-between gap-2 py-2.5">
-                  <dt className="text-slate-700">{label}</dt><dd className={`shrink-0 font-semibold ${index >= 2 ? "text-red-700" : "text-primary"}`}>{value}</dd>
-                </div>
-              ))}
-            </dl>
-          </Panel>
-        </div>
-
-        <Panel title="Quick Actions" icon={Zap}>
-          <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-            {quickActions.filter(action => !action.financeWrite || user?.role === "ACCOUNTANT").map(({ title, href, icon: Icon, tone }) => (
-              <Link key={title} href={href} className="flex min-h-[4.5rem] flex-col items-center justify-center gap-2 rounded-xl border border-slate-200 bg-slate-50 p-2 text-center text-xs font-medium text-primary transition-colors hover:bg-blue-50 sm:text-sm">
-                <Icon size={20} className={tone} aria-hidden />{title}
-              </Link>
-            ))}
-          </div>
-        </Panel>
-
-        <Panel title="Recent Fee Receipts" icon={Clock3} action={<Link href="/accountant/receipts" className={reportLinkClass}>View All Receipts <ArrowRight size={15} /></Link>}>
-          {receipts.length > 0 ? (
-            <div className="overflow-x-auto rounded-lg border border-slate-100">
-              <table className="w-full text-left text-sm">
-                <thead className="bg-slate-100 text-xs text-slate-700">
-                  <tr>{["Receipt No.", "Student", "Class", "Particulars", "Payment Mode", "Amount", "Payment Date"].map((label) => <th key={label} scope="col" className="whitespace-nowrap px-3 py-2 font-semibold">{label}</th>)}</tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {receipts.map((receipt) => (
-                    <tr key={receipt.id} className="hover:bg-slate-50">
-                      <td className="whitespace-nowrap px-3 py-2.5"><ReceiptNumber number={receipt.receiptNumber} /></td>
-                      <td className="whitespace-nowrap px-3 py-2.5 font-medium">{receipt.studentName}</td>
-                      <td className="whitespace-nowrap px-3 py-2.5">{receipt.className} {receipt.section}</td>
-                      <td className="min-w-32 px-3 py-2.5">{receipt.particulars.join(", ")}</td>
-                      <td className="whitespace-nowrap px-3 py-2.5"><span className="rounded-md bg-emerald-50 px-2 py-1 text-xs font-medium text-emerald-800">{methodName(receipt.paymentMethod)}</span></td>
-                      <td className="whitespace-nowrap px-3 py-2.5 font-semibold">{money(receipt.amount)}</td>
-                      <td className="whitespace-nowrap px-3 py-2.5">
-                        {formatBSDateLong(receipt.paymentDate.replaceAll("-", "/"))}
-                        <span className="block text-xs text-slate-500">Recorded {timestamp.format(new Date(receipt.createdAt))}</span>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          ) : <p className="text-sm text-slate-500">{history.error ? "Recent receipts unavailable." : history.isLoading ? "Loading receipts…" : "No recent fee receipts."}</p>}
-        </Panel>
-
-        <FindReceipt />
+        </section>
+        {showAdvanced && <>
+          <section className="min-w-0 rounded-xl border border-slate-200 bg-white p-4 sm:p-5"><p className="flex items-center gap-2.5 text-sm font-semibold text-slate-700"><span className="rounded-lg bg-teal-50 p-2 text-teal-700"><Wallet size={19}/></span>Outstanding fees</p><p className="mt-3 text-2xl font-bold tracking-tight tabular-nums text-slate-900 break-words">{due?money(due.totalDue):"—"}</p><p className="mt-2 text-sm text-slate-600">{due?`${due.totalDefaulters}${due.totalStudents===undefined?"":` of ${due.totalStudents}`} students have dues`:"Active academic year"}</p><Link href={reportUrl("defaulters")} className={`${reportLinkClass} mt-3`}>View fee defaulters <ChevronRight size={15}/></Link></section>
+          <section className="min-w-0 rounded-xl border border-slate-200 bg-white p-4 sm:p-5"><p className="flex items-center gap-2.5 text-sm font-semibold text-slate-700"><span className="rounded-lg bg-amber-50 p-2 text-amber-700"><Clock3 size={19}/></span>Prior-month arrears</p><p className="mt-3 text-2xl font-bold tracking-tight tabular-nums text-slate-900 break-words">{due?money(due.monthlyArrears):"—"}</p><p className="mt-2 text-sm text-slate-600">Unpaid monthly fees before {currentMonth??"this month"}</p><Link href={reportUrl("defaulters")} className={`${reportLinkClass} mt-3`}>Review overdue balances <ChevronRight size={15}/></Link></section>
+        </>}
       </div>
+      <div className="grid gap-4 xl:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)]">
+        <section className="min-w-0 rounded-xl border border-slate-200 bg-white p-4 sm:p-5">
+          <div className="flex flex-wrap items-start justify-between gap-2"><div><h2 className="font-sans text-lg font-bold text-slate-900">Fees paid toward {feeMonthLabel}</h2><p className="mt-1 text-sm text-slate-600">Fee period · separate from cash collection</p></div><span className="rounded-md bg-teal-50 px-2.5 py-1.5 text-xs font-semibold text-teal-800">{rate===null?"—":`${rate}% collected`}</span></div>
+          <progress aria-label="Monthly fee collection rate" max={100} value={Math.max(0,Math.min(rate??0,100))} className="mt-4 h-2.5 w-full appearance-none overflow-hidden rounded-full bg-slate-200 [&::-webkit-progress-bar]:bg-slate-200 [&::-webkit-progress-value]:rounded-full [&::-webkit-progress-value]:bg-teal-700 [&::-moz-progress-bar]:bg-teal-700"/>
+          <dl className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-3 sm:divide-x sm:divide-slate-200">{[[`Paid toward ${feeMonthLabel}`,currentFees?money(currentFees.collected):"—","text-teal-700"],["Remaining",currentFees?money(remainingFee(currentFees.expected,currentFees.collected)):"—","text-amber-800"],["Expected",currentFees?money(currentFees.expected):"—","text-slate-900"]].map(([label,value,tone],idx)=><div key={label} className={idx?"sm:pl-3":""}><dt className="text-xs text-slate-600">{label}</dt><dd className={`mt-1 text-lg font-bold tabular-nums break-words ${tone}`}>{value}</dd></div>)}</dl>
+          {showAdvanced && <Link href={reportUrl("monthly-summary")} className={`${reportLinkClass} mt-4`}>View monthly summary <ChevronRight size={15}/></Link>}
+        </section>
+        <section className="min-w-0 rounded-xl border border-slate-200 bg-white p-4 sm:p-5"><h2 className="font-sans text-lg font-bold text-slate-900">Quick actions</h2><p className="mt-1 text-sm text-slate-600">Frequently used finance tasks</p><div className="mt-4 grid gap-2 sm:grid-cols-2">{allowedActions.map(({title,href,icon:Icon})=><Link key={title} href={href} className="flex min-h-12 min-w-0 items-center gap-2 rounded-lg border border-slate-200 px-2.5 py-2 text-sm font-semibold text-slate-700 hover:bg-[#e4f2ee]"><span className="shrink-0 rounded-md bg-teal-50 p-2 text-teal-700"><Icon size={18}/></span><span className="min-w-0 flex-1">{title}</span><ChevronRight size={15} className="shrink-0 text-slate-400"/></Link>)}</div></section>
+      </div>
+      <section className="overflow-hidden rounded-xl border border-slate-200 bg-white"><div className="flex flex-wrap items-center justify-between gap-2 px-4 py-4 sm:px-5"><div><h2 className="font-sans text-lg font-bold text-slate-900">Recent receipts</h2><p className="mt-1 text-sm text-slate-600">Latest transactions across the school</p></div><Link href="/accountant/receipts" className={reportLinkClass}>View all receipts <ChevronRight size={15}/></Link></div>
+        {receipts.length? <div className="overflow-x-auto"><table className="w-full text-left text-sm"><thead className="border-y border-slate-200 bg-[#f5f7fa] text-xs text-slate-600"><tr>{["Receipt number","Student","Class","Particulars","Method","Payment date","Amount"].map((label,i)=><th key={label} scope="col" className={`whitespace-nowrap px-3 py-2.5 font-semibold ${i===6?"text-right":""}`}>{label}</th>)}</tr></thead><tbody className="divide-y divide-slate-100">{receipts.slice(0,4).map(receipt=><tr key={receipt.id} className="hover:bg-[#f3f9f7]"><td className="whitespace-nowrap px-3 py-3"><ReceiptNumber number={receipt.receiptNumber}/></td><td className="whitespace-nowrap px-3 py-3 font-semibold text-slate-800">{receipt.studentName}</td><td className="whitespace-nowrap px-3 py-3 text-slate-600">{receipt.className} {receipt.section}</td><td className="min-w-32 px-3 py-3 text-slate-600">{receipt.particulars.join(", ")}</td><td className="whitespace-nowrap px-3 py-3"><span className="rounded-md bg-slate-100 px-2 py-1 text-xs font-medium text-slate-700">{methodName(receipt.paymentMethod)}</span></td><td className="whitespace-nowrap px-3 py-3 text-slate-600" title={`Recorded ${timestamp.format(new Date(receipt.createdAt))}`}>{formatBSDateLong(receipt.paymentDate.replaceAll("-","/"))}</td><td className="whitespace-nowrap px-3 py-3 text-right font-bold tabular-nums text-slate-900">{money(receipt.amount)}</td></tr>)}</tbody></table></div>:<p className="p-5 text-sm text-slate-600">{history.error?"Recent receipts unavailable.":history.isLoading?"Loading receipts…":"No recent fee receipts."}</p>}
+      </section>
+      <details className="rounded-xl border border-slate-200 bg-white p-4 sm:p-5"><summary className="cursor-pointer font-semibold text-slate-700">Collection details and trends</summary><div className="mt-4 flex flex-wrap items-center gap-2" role="group" aria-label="Payment breakdown period">{(["Today","This Month","This Year"] as const).map(option=><button key={option} type="button" aria-pressed={period===option} onClick={()=>{setPeriod(option);if(option==="This Month")setSelectedMonth("");}} className={`rounded-lg px-3 py-2 text-sm font-semibold ${period===option?"bg-teal-700 text-white":"bg-slate-100 text-slate-700 hover:bg-[#e4f2ee]"}`}>{option}</button>)}</div><div className="mt-4 grid gap-4 xl:grid-cols-2"><Panel title="Collection by payment method" action={cash&&<span className="text-xs text-slate-600">{period==="Today"?"Today":period==="This Year"?`${cash.today.slice(0,4)} BS`:monthLabel}</span>}>{methods&&cash?<PaymentBreakdown methods={methods}/>:<p className="text-sm text-slate-600">Payment breakdown unavailable.</p>}</Panel><Panel title="Collection trend" icon={TrendingUp} action={<span className="text-xs text-slate-600">Last 7 days</span>}>{cash?<Trend values={cash.trend}/>:<p className="text-sm text-slate-600">Collection trend unavailable.</p>}</Panel></div></details>
     </main>
   );
 }

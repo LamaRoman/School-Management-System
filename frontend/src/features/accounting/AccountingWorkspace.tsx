@@ -3,6 +3,8 @@
 import { useState } from "react";
 import useSWR, { useSWRConfig } from "swr";
 import { useAuth } from "@/hooks/useAuth";
+import { useSchoolSubscription } from "@/hooks/useSchoolSubscription";
+import { canWrite } from "@/features/subscriptions/subscriptionTypes";
 import { AccountingNavigation, type Navigation } from "./AccountingNavigation";
 import { AccountingOverview } from "./AccountingOverview";
 import { ChartOfAccounts } from "./ChartOfAccounts";
@@ -17,7 +19,8 @@ import type { Ledger } from "./ledgers";
 
 export default function AccountingWorkspace() {
   const { user } = useAuth();
-  const readOnly = user?.role !== "ACCOUNTANT";
+  const { data: subscription } = useSchoolSubscription();
+  const readOnly = user?.role !== "ACCOUNTANT" || !canWrite(subscription, "ACCOUNTING") || !canWrite(subscription, "ACCOUNTANT");
   const [navigation, setNavigation] = useState<Navigation>({ view: "overview" });
   const view = readOnly && navigation.view === "voucher" ? "overview" : navigation.view;
   const [statementLedger, setStatementLedger] = useState("");

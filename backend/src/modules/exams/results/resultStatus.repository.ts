@@ -102,7 +102,7 @@ export function lockSectionAttendance(tx: Prisma.TransactionClient, sectionId: s
 export function findAttendancePeriod(tx: Prisma.TransactionClient, examTypeId: string, sectionId: string) {
   return tx.examResultStatus.findUnique({
     where: { examTypeId_sectionId: { examTypeId, sectionId } },
-    select: { attendanceStartDate: true, attendanceEndDate: true },
+    select: { attendanceStartDate: true, attendanceEndDate: true, attendanceSavedAt: true },
   });
 }
 

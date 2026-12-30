@@ -12,10 +12,12 @@ export function requireSchoolContext(req: Request, _res: Response, next: NextFun
 }
 
 export async function get(req: Request, res: Response) {
+  res.set("Cache-Control", "private, no-store");
   sendSuccess(res, await schools.getProfile(getSchoolId(req)));
 }
 
 export async function update(req: Request<{}, unknown, SchoolProfile>, res: Response) {
+  res.set("Cache-Control", "private, no-store");
   sendSuccess(res, await schools.updateProfile(getSchoolId(req), req.body));
 }
 
@@ -24,6 +26,7 @@ export async function updateWeek(req: Request<{}, unknown, SchoolWeek>, res: Res
 }
 
 export async function uploadLogo(req: Request, res: Response) {
+  res.set("Cache-Control", "private, no-store");
   const schoolId = getSchoolId(req);
   if (!req.file) throw new BusinessRuleError("No file uploaded");
   sendSuccess(res, await replaceSchoolLogo(schoolId, req.file));

@@ -1,6 +1,6 @@
 import React from 'react';
 import {
-  View, Text, TextInput, TouchableOpacity, ActivityIndicator,
+  View, Text, TextInput, TouchableOpacity, Pressable, ActivityIndicator,
   StyleSheet, ViewStyle,
 } from 'react-native';
 import { Colors, Spacing, Radius, FontSize, FontWeight, Shadow } from '../theme';
@@ -45,13 +45,13 @@ export function Button({ title, onPress, loading, variant = 'primary', disabled,
   ];
 
   return (
-    <TouchableOpacity style={btnStyle} onPress={onPress} disabled={disabled || loading} activeOpacity={0.8}>
+    <Pressable accessibilityRole="button" accessibilityState={{ disabled: !!(disabled || loading), busy: !!loading }} style={({ pressed }) => [btnStyle, pressed && !disabled && !loading && (variant === 'primary' ? styles.btnPressedPrimary : variant === 'danger' ? styles.btnPressedDanger : styles.btnPressedSecondary)]} onPress={onPress} disabled={disabled || loading}>
       {loading ? (
         <ActivityIndicator size="small" color={variant === 'primary' || variant === 'danger' ? Colors.white : Colors.primary} />
       ) : (
         <Text style={textStyle}>{title}</Text>
       )}
-    </TouchableOpacity>
+    </Pressable>
   );
 }
 
@@ -83,7 +83,7 @@ export function Badge({ label, color = 'default' }: {
     danger: { bg: Colors.dangerBg, text: Colors.danger },
     warning: { bg: Colors.warningBg, text: Colors.warning },
     info: { bg: Colors.infoBg, text: Colors.info },
-    primary: { bg: '#e8eef5', text: Colors.primary },
+    primary: { bg: Colors.primaryTint, text: Colors.primary },
   }[color];
 
   return (
@@ -163,19 +163,20 @@ const styles = StyleSheet.create({
     backgroundColor: Colors.white,
     borderRadius: Radius.lg,
     padding: Spacing.lg,
+    borderWidth: 1, borderColor: Colors.border,
     ...Shadow.sm,
   },
   statCard: {
-    alignItems: 'center',
+    alignItems: 'flex-start',
     padding: Spacing.md,
-    flex: 1,
+    flex: 1, minWidth: 0,
   },
   statIcon: { marginBottom: Spacing.xs },
   statValue: { fontSize: FontSize.xxl, fontWeight: FontWeight.bold, marginBottom: 2 },
-  statLabel: { fontSize: FontSize.xs, color: Colors.textMuted, textAlign: 'center' },
+  statLabel: { fontSize: FontSize.sm, color: Colors.textMuted, fontWeight: FontWeight.medium },
 
   btn: {
-    paddingVertical: Spacing.md,
+    minHeight: 48, paddingVertical: Spacing.md,
     paddingHorizontal: Spacing.xl,
     borderRadius: Radius.md,
     alignItems: 'center',
@@ -184,19 +185,22 @@ const styles = StyleSheet.create({
   },
   btnPrimary: { backgroundColor: Colors.primary },
   btnOutline: { backgroundColor: 'transparent', borderWidth: 1.5, borderColor: Colors.primary },
-  btnGhost: { backgroundColor: Colors.borderLight },
+  btnGhost: { backgroundColor: Colors.primaryTint },
+  btnPressedPrimary: { backgroundColor: Colors.primaryDark },
+  btnPressedSecondary: { backgroundColor: Colors.primaryTint },
+  btnPressedDanger: { backgroundColor: '#991b1b' },
   btnDanger: { backgroundColor: Colors.danger },
   btnDisabled: { opacity: 0.5 },
   btnText: { fontSize: FontSize.md, fontWeight: FontWeight.semibold, color: Colors.white },
   btnTextOutline: { color: Colors.primary },
-  btnTextGhost: { color: Colors.text },
+  btnTextGhost: { color: Colors.primaryDark },
   btnTextDanger: { color: Colors.white },
 
   inputWrapper: { marginBottom: Spacing.md },
   inputLabel: { fontSize: FontSize.sm, fontWeight: FontWeight.medium, color: Colors.text, marginBottom: Spacing.xs },
   input: {
     borderWidth: 1, borderColor: Colors.border, borderRadius: Radius.md,
-    paddingHorizontal: Spacing.md, paddingVertical: Spacing.md,
+    minHeight: 48, paddingHorizontal: Spacing.md, paddingVertical: Spacing.md,
     fontSize: FontSize.md, color: Colors.text, backgroundColor: Colors.white,
   },
   inputError: { borderColor: Colors.danger },
@@ -206,7 +210,7 @@ const styles = StyleSheet.create({
   badgeText: { fontSize: FontSize.xs, fontWeight: FontWeight.semibold },
 
   sectionHeader: { marginBottom: Spacing.lg },
-  sectionTitle: { fontSize: FontSize.xl, fontWeight: FontWeight.bold, color: Colors.primary },
+  sectionTitle: { fontSize: FontSize.xl, fontWeight: FontWeight.bold, color: Colors.text },
   sectionSubtitle: { fontSize: FontSize.sm, color: Colors.textMuted, marginTop: 3 },
 
   empty: { alignItems: 'center', paddingVertical: Spacing.xxxl, paddingHorizontal: Spacing.xl },
@@ -220,7 +224,7 @@ const styles = StyleSheet.create({
   loadingScreen: { flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: Colors.surface },
 
   screenHeader: { paddingHorizontal: Spacing.lg, paddingTop: Spacing.lg, paddingBottom: Spacing.md },
-  screenTitle: { fontSize: FontSize.xxl, fontWeight: FontWeight.bold, color: Colors.primary },
+  screenTitle: { fontSize: FontSize.xxl, fontWeight: FontWeight.bold, color: Colors.text },
   screenSubtitle: { fontSize: FontSize.sm, color: Colors.textMuted, marginTop: 3 },
 
   row: { flexDirection: 'row', alignItems: 'center' },

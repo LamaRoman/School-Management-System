@@ -140,9 +140,9 @@ function schoolHeaderHtml(school: SchoolInfo, settings: HeaderSettings = DEFAULT
 interface SeatingStudent {
   id: string;
   name: string;
-  className: string;
-  section: string;
-  rollNo?: number;
+  className: string | null;
+  section: string | null;
+  rollNo?: number | null;
   seatNumber?: number;
 }
 
@@ -164,9 +164,9 @@ export async function printSeatingArrangement(
       `<tr>
         <td class="text-center">${stu.seatNumber || i + 1}</td>
         <td class="bold">${stu.name}</td>
-        <td>${stu.className}</td>
-        <td>${stu.section}</td>
-        <td class="text-center">${stu.rollNo || "—"}</td>
+        <td>${stu.className ?? "Unknown"}</td>
+        <td>${stu.section ?? "Unknown"}</td>
+        <td class="text-center">${stu.rollNo ?? "—"}</td>
       </tr>`
     ).join("");
 
@@ -271,47 +271,62 @@ export async function printGradeSheet(data: {
   const showTotal = hasTotal(data);
 
   const subjectHeaders = data.subjects.map(s =>
-    `<th class="text-center" style="min-width:50px;background:#1a3a5c;color:white;border-color:#1a3a5c"><div>${s.name}</div><div style="font-size:9px;font-weight:normal;opacity:0.7">(${s.fullMarks})</div></th>`
+    `<th class="text-center"><div>${s.name}</div><div class="full-marks">(${s.fullMarks})</div></th>`
   ).join("");
 
-  const bodyRows = data.rows.map((row, i) => {
+  const bodyRows = data.rows.map((row) => {
     const subjectCells = row.subjects.map(s => {
       const value = isFinal ? s.weightedPercentage : s.obtained;
       return `<td class="text-center">${s.isAbsent ? "Ab" : s.notEntered ? "—" : (value ?? "—")}</td>`;
     }).join("");
 
-    return `<tr style="background:${i % 2 === 0 ? '#fff' : '#f9f9f9'}">
+    return `<tr>
       <td class="text-center muted">${row.rollNo || "—"}</td>
       <td class="bold">${row.studentName}</td>
       ${subjectCells}
-      ${showTotal ? `<td class="text-center bold">${totalCell(row, data)}</td>` : ""}
-      <td class="text-center bold" style="color:#1a3a5c">${row.incomplete ? "—" : row.gpa ?? "—"}</td>
+      ${showTotal ? `<td class="summary-cell text-center bold">${totalCell(row, data)}</td>` : ""}
+      <td class="summary-cell text-center bold">${row.incomplete ? "—" : row.gpa ?? "—"}</td>
     </tr>`;
   }).join("");
 
+  // Grade-sheet-specific widths leave generous room for names while fitting dense subject sets
+  // inside the existing A4 landscape margins. Header/rows may wrap rather than clip.
+  const subjectWidth = Math.max(0, 100 - 4 - 22 - (showTotal ? 7 : 0) - 5) / Math.max(1, data.subjects.length);
+  const columnWidths = `<col style="width:4%"><col style="width:22%">${data.subjects.map(() => `<col style="width:${subjectWidth}%">`).join("")}${showTotal ? '<col style="width:7%">' : ''}<col style="width:5%">`;
   const html = `<!DOCTYPE html>
 <html><head><meta charset="utf-8"><title>Grade Sheet — ${data.gradeName} ${data.sectionName} — ${data.examType}</title>
 <style>
   ${baseStyles}
   @page { size: A4 landscape; margin: 10mm; }
-  body { max-width: 100%; }
-  table { font-size: 10px; }
-  th, td { padding: 4px 6px; }
+  body { max-width: 100%; color: #17252c; }
+  .grade-sheet { width: 100%; table-layout: fixed; font-variant-numeric: tabular-nums; }
+  .grade-sheet thead { display: table-header-group; }
+  .grade-sheet th, .grade-sheet td { padding: 4px 5px; font-size: 10px; line-height: 1.3; overflow-wrap: anywhere; border: 1px solid #b4c6c9; vertical-align: middle; }
+  .grade-sheet th { background: #115e59; color: #fff; font-weight: 700; }
+  .grade-sheet th.summary { background: #deefea; color: #183d3a; }
+  .grade-sheet .full-marks { margin-top: 2px; font-size: 9px; font-weight: 400; }
+  .grade-sheet tbody td { background: #fff; }
+  .grade-sheet tbody td.summary-cell { background: #f1f7f5; color: #17252c; }
+  .grade-sheet tr { break-inside: avoid; page-break-inside: avoid; }
+  .grade-sheet-legend { margin-top: 8px; font-size: 9px; color: #46555b; }
+  .signatures { break-inside: avoid; page-break-inside: avoid; }
+  .footer { color: #46555b; }
 </style></head><body>
 ${schoolHeaderHtml(school, headerSettings)}
 <div class="title">${data.examType} — Grade Sheet</div>
 <div class="subtitle">${data.gradeName} — Section ${data.sectionName} · ${data.totalStudents} Students</div>
-<table>
-  <thead><tr style="background:#1a3a5c;color:white">
-    <th class="text-center" style="width:40px;background:#1a3a5c;color:white;border-color:#1a3a5c">Roll</th>
-    <th style="min-width:120px;background:#1a3a5c;color:white;border-color:#1a3a5c">Student Name</th>
+<table class="grade-sheet">
+  <colgroup>${columnWidths}</colgroup>
+  <thead><tr>
+    <th class="text-center">Roll</th>
+    <th>Student Name</th>
     ${subjectHeaders}
-    ${showTotal ? `<th class="text-center" style="background:#c8102e;border-color:#c8102e;min-width:45px"><div>Total</div><div style="font-size:9px;font-weight:normal;opacity:0.7">(${sheetFullMarks(data)})</div></th>` : ""}
-    <th class="text-center" style="background:#c8102e;border-color:#c8102e;min-width:40px">GPA</th>
+    ${showTotal ? `<th class="summary text-center"><div>Total</div><div class="full-marks">(${sheetFullMarks(data)})</div></th>` : ""}
+    <th class="summary text-center">GPA</th>
   </tr></thead>
   <tbody>${bodyRows}</tbody>
 </table>
-<div style="margin-top:8px;font-size:9px;color:#999">Ab = absent · GPA is credit-weighted, as on the report card${isFinal ? " · Values show weighted percentage per subject" : ""}</div>
+<div class="grade-sheet-legend">Ab = absent · GPA is credit-weighted, as on the report card${isFinal ? " · Values show weighted percentage per subject" : ""}</div>
 <div class="signatures">
   <div class="sig"><div class="sig-line"></div>Class Teacher</div>
   <div class="sig"><div class="sig-line"></div>Exam Coordinator</div>

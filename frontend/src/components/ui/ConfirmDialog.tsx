@@ -1,5 +1,5 @@
 "use client";
-import { useState, useCallback, useRef, useEffect } from "react";
+import { useState, useCallback, useRef, useEffect, useId } from "react";
 import { AlertTriangle, Trash2, AlertCircle } from "lucide-react";
 
 type Variant = "danger" | "warning" | "info";
@@ -36,6 +36,7 @@ export function useConfirm() {
 
 // ─── Dialog mount — add once to root layout ──────────────
 export function ConfirmDialogMount() {
+  const typedInputId = useId();
   const [dialog, setDialog] = useState<DialogState | null>(null);
   const [typed, setTyped] = useState("");
   const confirmRef = useRef<HTMLButtonElement>(null);
@@ -115,10 +116,11 @@ export function ConfirmDialogMount() {
 
         {dialog.typeToConfirm && (
           <div className="mt-4">
-            <label className="text-xs text-gray-600">
+            <label htmlFor={typedInputId} className="text-xs text-gray-600">
               Type <span className="font-mono font-semibold text-red-600">{dialog.typeToConfirm}</span> to confirm
             </label>
             <input
+              id={typedInputId}
               ref={typedRef}
               value={typed}
               onChange={(e) => setTyped(e.target.value)}

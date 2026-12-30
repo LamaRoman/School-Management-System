@@ -1,14 +1,24 @@
+import { BusinessRuleError } from "../../errors/BusinessRuleError";
+import { withPrivateLogo } from "../upload/upload.service";
 import * as schools from "./school.repository";
 import { sanitizeSchool } from "./sanitizeSchool";
 import type { SchoolProfile, SchoolWeek } from "./school.validation";
 
 export async function getProfile(schoolId: string) {
   const school = await schools.findSchool(schoolId);
-  return school ? sanitizeSchool(school) : null;
+  return school ? withPrivateLogo(sanitizeSchool(school), schoolId) : null;
 }
 
 export async function updateProfile(schoolId: string, profile: SchoolProfile) {
-  return sanitizeSchool(await schools.updateSchool(schoolId, profile));
+  const { logo, ...fields } = profile;
+  if (logo !== undefined) {
+    const current = await schools.findLogo(schoolId);
+    if (logo !== current?.logo && !(logo === "" && !current?.logo)) throw new BusinessRuleError("Use the dedicated school logo upload or removal action.");
+  }
+  return withPrivateLogo(sanitizeSchool(await schools.updateSchool(schoolId, {
+    ...fields,
+    email: profile.email === "" ? null : profile.email,
+  })), schoolId);
 }
 
 export async function updateWeek(schoolId: string, { weeklyOffDays }: SchoolWeek) {

@@ -1,4 +1,5 @@
 import prisma from "../../../utils/prisma";
+import type { Prisma } from "@prisma/client";
 import type { z } from "zod";
 import type * as validation from "./seating.validation";
 
@@ -40,13 +41,7 @@ export function listAllocations(examTypeId: string, academicYearId: string) {
       academicYearId,
     },
     include: {
-      student: {
-        include: {
-          section: {
-            include: { grade: true },
-          },
-        },
-      },
+      student: { select: { id: true, name: true, nameNp: true } },
       room: true,
     },
     orderBy: { seatNumber: "asc" },
@@ -81,10 +76,13 @@ export function deleteAllocations(examTypeId: string, academicYearId: string) {
   });
 }
 
+export type SeatPlacement = Pick<Prisma.SeatAllocationCreateManyInput,
+  "studentId" | "roomId" | "seatNumber" | "placementGradeName" | "placementSectionName" | "placementRollNo">;
+
 export function replaceAllocations(
   examTypeId: string,
   academicYearId: string,
-  allocations: { studentId: string; roomId: string; seatNumber: number }[],
+  allocations: SeatPlacement[],
 ) {
   return prisma.$transaction([
     prisma.seatAllocation.deleteMany({ where: { examTypeId, academicYearId } }),

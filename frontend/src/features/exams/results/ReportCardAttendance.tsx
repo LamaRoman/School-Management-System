@@ -12,6 +12,11 @@ export interface AttendancePeriod extends AttendanceDates {
   savedAt: string;
 }
 
+interface AttendanceDraft extends AttendanceDates {
+  original: AttendanceDates;
+  expectedSavedAt?: string;
+}
+
 export function ReportCardAttendance({ sectionId, examTypeId, saved, suggested, onSaved }: {
   sectionId: string;
   examTypeId: string;
@@ -19,19 +24,38 @@ export function ReportCardAttendance({ sectionId, examTypeId, saved, suggested, 
   suggested: AttendanceDates | null;
   onSaved: (snapshot: AttendancePeriod) => void;
 }) {
-  const [editedStart, setStartDate] = useState<string | null>(null);
-  const [editedEnd, setEndDate] = useState<string | null>(null);
+  const [draft, setDraft] = useState<AttendanceDraft | null>(null);
   const [saving, setSaving] = useState(false);
-  const startDate = editedStart ?? suggested?.startDate ?? "";
-  const endDate = editedEnd ?? suggested?.endDate ?? "";
+  const defaults = {
+    startDate: saved?.startDate ?? suggested?.startDate ?? "",
+    endDate: saved?.endDate ?? suggested?.endDate ?? "",
+  };
+  const { startDate, endDate } = draft ?? defaults;
+  const reversed = !!startDate && !!endDate && startDate > endDate;
+  const stale = !!draft && draft.expectedSavedAt !== saved?.savedAt;
+
+  const changeDate = (field: keyof AttendanceDates, date: string) => {
+    setDraft((current) => {
+      const next = {
+        ...(current ?? { ...defaults, original: defaults, expectedSavedAt: saved?.savedAt }),
+        [field]: date,
+      };
+      return next.startDate === next.original.startDate && next.endDate === next.original.endDate
+        ? null
+        : next;
+    });
+  };
 
   const save = async () => {
+    if (!draft || !startDate || !endDate || reversed || stale || saving) return;
     setSaving(true);
     try {
       const result = await api.post<AttendancePeriod & { studentCount: number }>("/result-status/attendance", {
-        sectionId, examTypeId, ...(saved ? {} : { startDate, endDate }),
+        sectionId, examTypeId, startDate, endDate,
+        ...(draft.expectedSavedAt ? { expectedSavedAt: draft.expectedSavedAt } : {}),
       });
       onSaved(result);
+      setDraft(null);
       toast.success(`Saved report-card attendance for ${result.studentCount} students`);
     } catch (err) {
       toast.error(getErrorMessage(err));
@@ -43,22 +67,28 @@ export function ReportCardAttendance({ sectionId, examTypeId, saved, suggested, 
   return (
     <section className="card p-5 mb-4">
       <h2 className="font-display font-bold text-primary mb-1">Report-card attendance</h2>
-      {saved ? (
-        <p className="text-sm text-gray-600 mb-3">Saved period {saved.startDate} to {saved.endDate}. Updating recalculates attendance for these dates.</p>
-      ) : (
-        <>
-          <p className="text-sm text-gray-500 mb-3">
-            {suggested ? "Check the suggested dates from the attendance register and adjust them if needed." : "Enter this terminal’s first and last attendance dates."}
-          </p>
-          <div className="grid gap-3 sm:grid-cols-2 mb-3">
-            <BSDatePicker label="Start date (BS)" value={startDate} onChange={setStartDate} disabled={saving} />
-            <BSDatePicker label="End date (BS)" value={endDate} onChange={setEndDate} disabled={saving} />
-          </div>
-        </>
+      <div className="grid gap-3 sm:grid-cols-2">
+        <div>
+          <BSDatePicker label="Start date (BS)" value={startDate} onChange={(date) => changeDate("startDate", date)} disabled={saving} />
+          {!startDate && <p className="mt-1 text-sm text-gray-500">The attendance register has no suggested start date for this terminal.</p>}
+        </div>
+        <div>
+          <BSDatePicker label="End date (BS)" value={endDate} onChange={(date) => changeDate("endDate", date)} disabled={saving} />
+          {!endDate && <p className="mt-1 text-sm text-gray-500">No end date was suggested. Choose an end date from the register.</p>}
+        </div>
+      </div>
+      {reversed && <p role="alert" className="mt-2 text-sm text-red-700">Choose an end date on or after the start date.</p>}
+      {stale && <p role="alert" className="mt-2 text-sm text-red-700">Saved attendance was updated elsewhere. Cancel your changes to see the latest dates.</p>}
+      {draft && (
+        <div className="mt-3 flex flex-wrap gap-2">
+          <button type="button" onClick={save} disabled={saving || !startDate || !endDate || reversed || stale} className="btn-primary text-sm">
+            {saving ? "Saving…" : "Save date changes"}
+          </button>
+          <button type="button" onClick={() => setDraft(null)} disabled={saving} className="btn-outline text-sm">
+            Cancel date changes
+          </button>
+        </div>
       )}
-      <button type="button" onClick={save} disabled={saving || (!saved && (!startDate || !endDate || startDate > endDate))} className="btn-primary text-sm">
-        {saving ? "Saving…" : saved ? "Update saved attendance" : "Save attendance"}
-      </button>
     </section>
   );
 }

@@ -41,8 +41,8 @@ async function addPublicContent(schoolId: string, createdById: string) {
     data: {
       schoolId,
       createdById,
-      url: "https://example.test/a.webp",
-      storageType: "s3",
+      url: "data:image/webp;base64," + (await sharp({ create: { width: 8, height: 8, channels: 3, background: "teal" } }).webp().toBuffer()).toString("base64"),
+      storageType: "base64",
       caption: "Sports day",
       displayOrder: 1,
     },
@@ -122,6 +122,18 @@ describe("S6a — only an active school with a website is served publicly", () =
     expect(calendar.body.data.map((e: { title: string }) => e.title)).toContain("Annual Day");
   });
 
+  it("never serves an arbitrary external URL or signs it as a published asset", async () => {
+    const creator = await fixturePrisma.user.findFirstOrThrow({ where: { schoolId: liveSchoolId, role: "ADMIN" } });
+    const bogus = await fixturePrisma.galleryPhoto.create({ data: { schoolId: liveSchoolId, createdById: creator.id,
+      url: "https://example.test/a.webp", storageType: "s3", caption: "Invalid legacy reference" } });
+    try {
+      const list = await request(app).get(`/public/gallery/${liveSchoolId}`).expect(200);
+      expect(list.body.data).toHaveLength(1);
+      expect(list.text).not.toContain("example.test");
+      await request(app).get(`/public/gallery/${liveSchoolId}/${bogus.id}/image`).expect(404);
+    } finally { await fixturePrisma.galleryPhoto.delete({ where: { id: bogus.id } }); }
+  });
+
   it("stops serving a suspended school, even though its content still exists", async () => {
     expect((await request(app).get(`/public/gallery/${suspendedSchoolId}`).expect(200)).body.data)
       .toEqual([]);
@@ -195,7 +207,7 @@ describe("S5 — exam types are school-scoped in the PDF builders", () => {
     const student = await createTestStudent(sectionId, { name: "Local Student", rollNo: 1 });
 
     const res = await request(app)
-      .get(`/pdf/term/${student.id}/${foreignExam.id}`)
+      .get(`/report-card-previews/term/${student.id}/${foreignExam.id}`)
       .set("Authorization", authHeader(adminToken));
 
     expect(res.status).toBe(404);

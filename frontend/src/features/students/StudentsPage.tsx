@@ -1,4 +1,5 @@
 "use client";
+import DataState from "@/components/ui/DataState";
 import { useState, useRef } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
@@ -25,7 +26,7 @@ const emptyForm = { name: "", nameNp: "", rollNo: undefined as number | undefine
 export default function StudentsPage() {
   const confirm = useConfirm();
   const router = useRouter();
-  const { grades, loading: loadingGrades } = useGrades();
+  const { grades, loading: loadingGrades, error: gradesError, retry: reloadGrades } = useGrades();
   const [pickedSection, setPickedSection] = useState("");
   const [pickedGrade, setPickedGrade] = useState("");
   const [showForm, setShowForm] = useState(false);
@@ -54,6 +55,7 @@ export default function StudentsPage() {
   const {
     data: studentsData,
     isLoading: loadingStudents,
+    error: studentsError,
     mutate: reloadStudents,
   } = useSWR<Student[]>(
     selectedSection ? `/students?sectionId=${selectedSection}${showDeactivated ? "&status=deactivated" : ""}` : null
@@ -106,8 +108,9 @@ export default function StudentsPage() {
   // Irreversible. Says what will be erased, with this student's numbers, and needs the
   // phrase typed; the server checks the phrase and that the student is deactivated too.
   const handlePermanentDelete = async (s: Student) => {
-    let impact: { marks: number; attendanceDays: number; feePayments: number; feeAmount: number };
+    let impact: { marks: number; attendanceDays: number; feePayments: number; feeAmount: number; parentPaymentProofs?: number };
     try { impact = await api.get(`/students/${s.id}/delete-impact`); } catch (err) { toast.error(getErrorMessage(err)); return; }
+    if ((impact.parentPaymentProofs ?? 0) > 0) { toast.error("This student has parent payment evidence and must remain deactivated to preserve the financial audit trail."); return; }
     if (impact.feePayments > 0) {
       toast.error("This student has fee history and must remain deactivated to preserve their receipts.");
       return;
@@ -138,47 +141,57 @@ export default function StudentsPage() {
       </>
     );
 
-  const filtered = students.filter((s) => s.name.toLowerCase().includes(search.toLowerCase()));
+  const filtered = students.filter((s) => s.name.toLowerCase().includes(search.trim().toLowerCase()) || String(s.rollNo ?? "").includes(search.trim()));
+  const emptyMessage = search.trim() && students.length ? "No students match your search" : selectedSection ? (showDeactivated ? "No deactivated students in this section" : "No students in this section") : "Select a grade and section";
+  const state = gradesError || studentsError ? <DataState kind="error" title="Could not load student records" detail="Try again. This does not mean the class has no students." retry={() => {reloadGrades(); if (studentsError) void reloadStudents();}}/>
+    : loadingGrades || loadingStudents ? <DataState kind="loading" title="Loading students…"/>
+    : <DataState kind="empty" title={emptyMessage} detail={search.trim() && students.length ? "Try a different name or roll number." : undefined}/>;
 
   return (
     <div>
-      <div className="flex items-center justify-between mb-6">
+      <div className="flex flex-wrap items-end justify-between gap-3 mb-6">
         <div>
           <h1 className="text-2xl font-display font-bold text-primary">Students</h1>
           <p className="text-sm text-gray-500 mt-1">Manage student records by class and section</p>
         </div>
         <div className="flex items-center gap-3">
-          {selectedSection && (
+          {selectedSection && !loadingGrades && !loadingStudents && !studentsError && !gradesError && (
             <span className="text-sm text-gray-500">
               {filtered.length} student{filtered.length !== 1 ? "s" : ""}
               {search && students.length !== filtered.length ? ` of ${students.length}` : ""}
             </span>
           )}
-          <Link href="/accountant/admissions" className="btn-primary">
+          <Link href="/admin/admissions" className="btn-primary">
             <UserPlus size={16} /> Admissions
           </Link>
         </div>
       </div>
 
       {/* Grade + Section selector */}
-      <div className="flex flex-wrap gap-4 mb-4">
+      <section aria-label="Choose grade and section" className="card grid gap-4 p-4 mb-4 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
+        <div>
+        <p className="mb-2 text-sm font-semibold text-slate-700">Grade</p>
         <div className="flex gap-2 flex-wrap">
           {grades.map((g) => (
-            <button key={g.id} onClick={() => handleGradeChange(g.id)}
-              className={`px-3 py-1.5 rounded-lg text-sm font-medium transition-all ${selectedGrade === g.id ? "bg-primary text-white" : "bg-white border border-gray-200 text-gray-600 hover:border-primary"}`}>
+            <button key={g.id} aria-pressed={selectedGrade === g.id} onClick={() => handleGradeChange(g.id)}
+              className={`px-3 py-1.5 rounded-lg text-sm font-medium transition-all ${selectedGrade === g.id ? "bg-[#e4f2ee] text-teal-800 border border-teal-200" : "bg-white border border-slate-200 text-slate-700 hover:bg-[#e4f2ee]"}`}>
               {g.name}
             </button>
           ))}
         </div>
-      </div>
-      <div className="flex flex-wrap gap-2 mb-6">
+        </div>
+        <div>
+        <p className="mb-2 text-sm font-semibold text-slate-700">Section</p>
+        <div className="flex flex-wrap gap-2">
         {sections.map((sec) => (
-          <button key={sec.id} onClick={() => setPickedSection(sec.id)}
-            className={`px-3 py-1 rounded-md text-xs font-medium transition-all ${selectedSection === sec.id ? "bg-accent text-white" : "bg-white border border-gray-200 text-gray-500 hover:border-accent"}`}>
+          <button key={sec.id} aria-pressed={selectedSection === sec.id} onClick={() => setPickedSection(sec.id)}
+            className={`px-3 py-1.5 rounded-lg text-sm font-medium transition-colors ${selectedSection === sec.id ? "bg-[#e4f2ee] text-teal-800 border border-teal-200" : "bg-white border border-slate-200 text-slate-700 hover:bg-[#e4f2ee]"}`}>
             Section {sec.name}
           </button>
         ))}
-      </div>
+        </div>
+        </div>
+      </section>
 
       {showForm && (
         <div className="card p-5 mb-6">
@@ -215,7 +228,7 @@ export default function StudentsPage() {
       <div className="flex flex-col sm:flex-row sm:items-center gap-3 mb-4">
         <div className="relative flex-1">
           <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
-          <input className="input pl-9" placeholder="Search students..." value={search} onChange={(e) => setSearch(e.target.value)} />
+          <input className="input pl-9" type="search" aria-label="Search students by name or roll number" placeholder="Search name or roll number" value={search} onChange={(e) => setSearch(e.target.value)} />
         </div>
         <label className="flex items-center gap-2 text-sm text-gray-600 cursor-pointer shrink-0">
           <input type="checkbox" checked={showDeactivated} onChange={(e) => setShowDeactivated(e.target.checked)} className="rounded" />
@@ -230,10 +243,8 @@ export default function StudentsPage() {
 
       {/* Mobile: one card per student (the table needs ~640px). */}
       <div className="md:hidden space-y-2">
-        {loadingGrades || loadingStudents ? (
-          <div className="card text-center py-8 text-gray-400 animate-pulse">Loading students...</div>
-        ) : filtered.length === 0 ? (
-          <div className="card text-center py-8 text-gray-400">{selectedSection ? (showDeactivated ? "No deactivated students in this section" : "No students in this section") : "Select a grade and section"}</div>
+        {gradesError || studentsError || loadingGrades || loadingStudents || filtered.length === 0 ? (
+          <div className="card">{state}</div>
         ) : filtered.map((s) => (
           <div
             key={s.id}
@@ -268,10 +279,8 @@ export default function StudentsPage() {
             </tr>
           </thead>
           <tbody>
-            {loadingGrades || loadingStudents ? (
-              <tr><td colSpan={6} className="text-center py-8 text-gray-400 animate-pulse">Loading students...</td></tr>
-            ) : filtered.length === 0 ? (
-              <tr><td colSpan={6} className="text-center py-8 text-gray-400">{selectedSection ? (showDeactivated ? "No deactivated students in this section" : "No students in this section") : "Select a grade and section"}</td></tr>
+            {gradesError || studentsError || loadingGrades || loadingStudents || filtered.length === 0 ? (
+              <tr><td colSpan={6}>{state}</td></tr>
             ) : filtered.map((s) => (
               <tr
                 key={s.id}

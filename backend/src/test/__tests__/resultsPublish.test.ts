@@ -15,7 +15,6 @@ import {
   loginAs,
   authHeader,
 } from "../helpers";
-import * as pdfService from "../../modules/pdf/pdf.service";
 
 let adminToken: string;
 let classTeacherToken: string;
@@ -134,7 +133,7 @@ afterAll(async () => {
 describe("staff report previews", () => {
   it("gives the class teacher the preview as the PDF's own HTML", async () => {
     const res = await request(app)
-      .get(`/pdf/term/${studentId}/${firstTermId}?format=html`)
+      .get(`/report-card-previews/term/${studentId}/${firstTermId}`)
       .set("Authorization", authHeader(classTeacherToken))
       .expect(200);
     expect(res.headers["content-type"]).toMatch(/json/);
@@ -170,35 +169,33 @@ it("gives staff the annual report using the grade's weighted terms", async () =>
   expect(res.body.data.subjects).toHaveLength(2);
 });
 
-describe("who may download the report card PDF (X5)", () => {
-  // Puppeteer is not what these assert — they are about who gets past the door.
-  let pdfSpy: jest.SpyInstance;
-
-  beforeAll(() => {
-    pdfSpy = jest
-      .spyOn(pdfService, "generatePdf")
-      .mockImplementation(async () => Buffer.from("%PDF-stub"));
+describe("report card preview access", () => {
+  it("requires authentication", async () => {
+    await request(app).get("/report-card-previews/term/" + studentId + "/" + firstTermId).expect(401);
   });
 
-  afterAll(() => pdfSpy.mockRestore());
-
-  const termPdf = (token: string, sid = studentId) =>
-    request(app).get(`/pdf/term/${sid}/${firstTermId}`).set("Authorization", authHeader(token));
-
-  it("gives an assigned teacher the PDF", async () => {
-    const res = await termPdf(classTeacherToken).expect(200);
-    expect(res.headers["content-type"]).toBe("application/pdf");
+  it("refuses individual and class previews for a teacher assigned to a different section", async () => {
+    const authorization = authHeader(otherTeacherToken);
+    await request(app).get("/report-card-previews/term/" + studentId + "/" + firstTermId)
+      .set("Authorization", authorization).expect(403);
+    await request(app).get("/report-card-previews/class/term/" + sectionId + "/" + firstTermId)
+      .set("Authorization", authorization).expect(403);
   });
 
-  it("refuses a teacher assigned to a different section", async () => {
-    await termPdf(otherTeacherToken).expect(403);
-  });
-
-  it("gives the admin the annual PDF", async () => {
-    await request(app).get(`/pdf/final/${studentId}/${yearId}`)
+  it("gives the admin the annual preview", async () => {
+    await request(app).get("/report-card-previews/final/" + studentId + "/" + yearId)
       .set("Authorization", authHeader(adminToken)).expect(200);
   });
 
+  it("has retired the PDF generation and download routes", async () => {
+    const authorization = authHeader(adminToken);
+    await request(app).post("/pdf/link").set("Authorization", authorization).send({}).expect(404);
+    for (const path of ["/pdf/dl/retired", "/pdf/term/" + studentId + "/" + firstTermId,
+      "/pdf/final/" + studentId + "/" + yearId, "/pdf/class/term/" + sectionId + "/" + firstTermId,
+      "/pdf/class/final/" + sectionId + "/" + yearId]) {
+      await request(app).get(path).set("Authorization", authorization).expect(404);
+    }
+  });
 });
 
 describe("who may mark a section's results complete (W1a)", () => {

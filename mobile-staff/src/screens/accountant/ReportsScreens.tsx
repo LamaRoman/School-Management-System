@@ -450,10 +450,10 @@ const st = StyleSheet.create({
 
   pills: { marginBottom: Spacing.sm },
   pillRow: { gap: Spacing.sm, flexDirection: 'row' },
-  pill: { paddingHorizontal: Spacing.lg, paddingVertical: Spacing.xs, borderRadius: Radius.full, backgroundColor: Colors.white, borderWidth: 1, borderColor: Colors.border },
-  pillActive: { backgroundColor: Colors.primary, borderColor: Colors.primary },
+  pill: { minHeight: 44, justifyContent: 'center', paddingHorizontal: Spacing.lg, paddingVertical: Spacing.xs, borderRadius: Radius.full, backgroundColor: Colors.white, borderWidth: 1, borderColor: Colors.border },
+  pillActive: { backgroundColor: Colors.primaryTint, borderColor: Colors.primary },
   pillText: { fontSize: FontSize.sm, color: Colors.textMuted },
-  pillTextActive: { color: Colors.white, fontWeight: FontWeight.medium },
+  pillTextActive: { color: Colors.primaryDark, fontWeight: FontWeight.medium },
   search: { backgroundColor: Colors.white, borderWidth: 1, borderColor: Colors.border, borderRadius: Radius.md, paddingHorizontal: Spacing.md, paddingVertical: Spacing.sm, fontSize: FontSize.md, color: Colors.text, marginBottom: Spacing.sm },
 
   dateBar: { flexDirection: 'row', alignItems: 'center', marginBottom: Spacing.md, padding: Spacing.sm },
@@ -479,7 +479,7 @@ const st = StyleSheet.create({
   rowTitle: { fontSize: FontSize.md, fontWeight: FontWeight.semibold, color: Colors.text },
   rowSub: { fontSize: FontSize.xs, color: Colors.textMuted, marginTop: 2, lineHeight: 16 },
   rowAmt: { fontSize: FontSize.md, fontWeight: FontWeight.bold, color: Colors.success },
-  callBtn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: Spacing.sm, marginTop: Spacing.sm, minHeight: 44, borderRadius: Radius.md, backgroundColor: Colors.primary + '10' },
+  callBtn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: Spacing.sm, marginTop: Spacing.sm, minHeight: 44, borderRadius: Radius.md, backgroundColor: Colors.primaryTint },
   callText: { color: Colors.primary, fontWeight: FontWeight.semibold, fontSize: FontSize.sm },
 
   monthRow: { marginBottom: Spacing.md },

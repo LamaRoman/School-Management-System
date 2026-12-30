@@ -3,7 +3,9 @@ import { useState, useEffect, useMemo, useRef } from "react";
 import toast from "react-hot-toast";
 import { Printer, Plus, X, Award } from "lucide-react";
 import BSDatePicker from "@/components/ui/BSDatePicker";
-import { getErrorMessage } from "@/lib/api";
+import { useSchoolSubscription } from "@/hooks/useSchoolSubscription";
+import { canWrite, type Entitlements } from "@/features/subscriptions/subscriptionTypes";
+import { api, getErrorMessage } from "@/lib/api";
 import { CERTIFICATE_DESIGNS, type CertificateData } from "@/lib/certificateDesigns";
 // printUtils.ts is ~500 lines of HTML template builders. This page needs
 // buildCertificateHtml continuously for the live preview (not just on
@@ -18,6 +20,8 @@ const CERT_W = 1123;
 const CERT_H = 794;
 
 export default function CertificatesPage() {
+  const { data: subscription } = useSchoolSubscription();
+  const writable = canWrite(subscription, "CERTIFICATES");
   const [form, setForm] = useState({
     title: "Certificate of Participation",
     recipient: "",
@@ -79,12 +83,18 @@ export default function CertificatesPage() {
       return;
     }
     try {
+      // A generated certificate is new output, not a stored historical record.
+      // Recheck live permission at print time to avoid issuing during a stale session.
+      const current = await api.get<Entitlements>("/school/subscription");
+      if (!canWrite(current, "CERTIFICATES")) { toast.error("Certificate creation is unavailable. Contact your school administrator."); return; }
       const mod = printMod ?? (await import("@/lib/printUtils"));
       await mod.printCertificate(certData);
     } catch (err) {
       toast.error(getErrorMessage(err, "Could not open print window"));
     }
   };
+
+  if (!writable) return <section className="card p-6" role="status"><h1 className="font-semibold text-xl">Certificate creation unavailable</h1><p className="mt-2 text-sm text-slate-600">Previously downloaded certificates remain available on your computer. Contact Zentara to restore certificate creation.</p></section>;
 
   return (
     <div>

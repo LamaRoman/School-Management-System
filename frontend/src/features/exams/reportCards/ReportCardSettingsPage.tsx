@@ -7,13 +7,12 @@ import toast from "react-hot-toast";
 import { Save, Settings, Upload, Trash2 } from "lucide-react";
 
 interface SettingsData {
-  design: "DESIGN_1" | "DESIGN_2";
+  design: "MODERN_ACADEMIC" | "REFINED_CLASSIC";
   showTheoryPrac: boolean;
   showGrade: boolean;
   showGpa: boolean;
   showAttendance: boolean;
   showAnnualAttendance: boolean;
-  showRemarks: boolean;
   showPromotion: boolean;
   showNepaliName: boolean;
   logoPosition: string;
@@ -42,7 +41,6 @@ const settingsConfig = [
     description: "Choose which sections appear below the subject table",
     items: [
       { key: "showAttendance", label: "Attendance", desc: "Show days present out of total recorded days" },
-      { key: "showRemarks", label: "Comments / Remarks", desc: "Show class teacher comments (Final report only)" },
       { key: "showPromotion", label: "Promotion Status", desc: "Show 'Promoted to Class X' banner (Final report only)" },
     ],
   },
@@ -187,16 +185,17 @@ export default function ReportCardSettingsPage() {
           <select
             id="report-card-design"
             className="input max-w-sm"
-            value={settings.design ?? "DESIGN_1"}
+            value={settings.design === "REFINED_CLASSIC" ? "REFINED_CLASSIC" : "MODERN_ACADEMIC"}
             onChange={(event) => {
-              const design = event.target.value === "DESIGN_2" ? "DESIGN_2" : "DESIGN_1";
+              const value = event.target.value;
+              const design = value === "REFINED_CLASSIC" ? "REFINED_CLASSIC" : "MODERN_ACADEMIC";
               const updated: SettingsData = { ...settings, design };
               setSettings(updated);
               setHasChanges(JSON.stringify(updated) !== JSON.stringify(originalSettings));
             }}
           >
-            <option value="DESIGN_1">Design 1 · Current Report Card</option>
-            <option value="DESIGN_2">Design 2 · Grade Sheet</option>
+            <option value="MODERN_ACADEMIC">Design A · Modern Academic</option>
+            <option value="REFINED_CLASSIC">Design B · Refined Classic</option>
           </select>
           <p className="mt-2 text-xs text-gray-500">
             Both designs support A4 and A5. Set the paper size for each exam in{" "}

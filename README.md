@@ -62,6 +62,14 @@ npm install
 npm run dev                # starts web app on http://localhost:3000
 ```
 
+### Staff account email
+
+Set `RESEND_API_KEY` and `RESEND_FROM` in the backend environment before rolling out staff email verification.
+Use a sender on a verified Resend domain and set `FRONTEND_URL` to the web app origin used in email links.
+New teachers and accountants receive a single-use 48-hour setup link that sets their password and verifies their email.
+School admins can resend setup links from Staff Accounts. Staff password-reset links and verification links for existing accounts expire after 10 minutes.
+School admin credentials are issued and reset manually by Super Admin.
+
 ### Staff mobile app (optional)
 
 ```bash
