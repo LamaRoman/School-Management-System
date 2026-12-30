@@ -5,6 +5,7 @@ import { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { useAuth } from "@/hooks/useAuth";
+import { workspacePathForRole } from "./workspacePath";
 import toast from "react-hot-toast";
 import { Eye, EyeOff } from "lucide-react";
 export default function LoginPage() {
@@ -12,33 +13,30 @@ export default function LoginPage() {
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [submitting, setSubmitting] = useState(false);
-  const { user, loading, login } = useAuth();
+  const { user, loading, login, logout } = useAuth();
   const router = useRouter();
+  const workspace = user ? workspacePathForRole(user.role) : null;
+  // The form is rendered during the session check, but submit remains disabled.
+  // Only a profile approved by /auth/me can trigger workspace navigation.
+  const busy = loading || submitting || Boolean(workspace);
   useEffect(() => {
-    if (!loading && user) {
-      router.replace("/");
-    }
-  }, [user, loading, router]);
+    if (!loading && workspace) router.replace(workspace);
+  }, [workspace, loading, router]);
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (loading || submitting || user) return;
     setSubmitting(true);
     try {
       await login(email, password);
+      setPassword("");
       toast.success("Welcome!");
-      router.push("/");
+      // The verified profile triggers one direct redirect in the effect.
     } catch (err) {
       toast.error(getErrorMessage(err, "Login failed"));
     } finally {
       setSubmitting(false);
     }
   };
-  if (loading || user) {
-    return (
-      <div className={`flex min-h-screen items-center justify-center ${styles.page}`}>
-        <div className="animate-pulse text-primary font-display text-xl">Loading...</div>
-      </div>
-    );
-  }
   return (
     <div className={`flex min-h-screen items-center justify-center px-4 ${styles.page} ${styles.login}`}>
       <div className="w-full max-w-md">
@@ -49,7 +47,7 @@ export default function LoginPage() {
         </div>
         {/* Form */}
         <div className="card p-6 sm:p-8">
-          <form onSubmit={handleSubmit} className="space-y-5">
+          <form onSubmit={handleSubmit} className="space-y-5" aria-busy={busy}>
             <div>
               <label className="label" htmlFor="auth-email">Email</label>
               <input
@@ -60,6 +58,7 @@ export default function LoginPage() {
                 placeholder="admin@school.edu.np"
                 value={email}
                 onChange={(e) => setEmail(e.target.value.toLowerCase())}
+                disabled={submitting || Boolean(user)}
                 required
               />
             </div>
@@ -74,6 +73,7 @@ export default function LoginPage() {
                   placeholder="Enter password"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
+                  disabled={submitting || Boolean(user)}
                   required
                 />
                 <button
@@ -86,9 +86,15 @@ export default function LoginPage() {
                 </button>
               </div>
             </div>
-            <button type="submit" disabled={submitting} className="btn-primary w-full py-3">
-              {submitting ? "Signing in..." : "Sign In"}
+            <button type="submit" disabled={busy || Boolean(user)} className="btn-primary w-full py-3">
+              {loading ? "Checking session…" : workspace ? "Opening workspace…" : submitting ? "Signing in..." : "Sign In"}
             </button>
+            {user && !workspace && !loading && (
+              <div role="alert" className="text-center text-sm">
+                This account does not have a web workspace.
+                <button type="button" onClick={() => void logout()} className="btn-ghost block w-full mt-2">Sign out</button>
+              </div>
+            )}
             <Link href="/forgot-password" className={`block text-center ${styles.link}`}>Forgot password?</Link>
           </form>
         </div>
