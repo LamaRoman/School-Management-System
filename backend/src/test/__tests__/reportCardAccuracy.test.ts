@@ -1,6 +1,6 @@
 import request from "supertest";
 import {
-  app, fixturePrisma, cleanDatabase, disconnectDatabase, seedSchoolContext, createTestStudent,
+  app, fixturePrisma, cleanDatabase, disconnectDatabase, seedSchoolContext, createTestStudent, createTestUser,
   authHeader, loginAs,
 } from "../helpers";
 
@@ -166,10 +166,16 @@ it("records VIII to IX promotion on the old report even after a later transfer, 
   await fixturePrisma.grade.update({where:{id:next.gradeId},data:{name:"IX"}});
   const before=(await annual(student.id).expect(200)).body.data;
   expect(before.promoted).not.toBe(true);
-  await request(app).post("/promotion/promote").set("Authorization",authHeader(adminToken)).send({sourceYearId:ctx.year.id,targetYearId:next.grade.academicYearId,sourceGradeId:ctx.grade.id,promotions:[{studentId:student.id,action:"PROMOTE",targetSectionId:nextSectionId}]}).expect(200);
-  const otherGrade=await fixturePrisma.grade.create({data:{academicYearId:next.grade.academicYearId,name:"X",displayOrder:next.grade.displayOrder+1}});
-  const otherSection=await fixturePrisma.section.create({data:{gradeId:otherGrade.id,name:"A"}});
-  await request(app).post("/promotion/transfer").set("Authorization",authHeader(adminToken)).send({studentId:student.id,newSectionId:otherSection.id,rollNo:17}).expect(200);
+
+  const accountant=await createTestUser(ctx.school.id,"ACCOUNTANT");
+  const accountantAuth=authHeader((await loginAs(accountant.email)).token);
+  await fixturePrisma.academicYear.update({where:{id:ctx.year.id},data:{isActive:false}});
+  await fixturePrisma.academicYear.update({where:{id:next.grade.academicYearId},data:{isActive:true}});
+  await request(app).post("/admissions/placements/returning").set("Authorization",accountantAuth).send({studentId:student.id,newSectionId:nextSectionId,rollNo:17,feeStartMonth:"Baisakh"}).expect(200);
+  const otherSection=await fixturePrisma.section.create({data:{gradeId:next.gradeId,name:"A"}});
+  await request(app).post("/admissions/placements/transfer").set("Authorization",accountantAuth).send({studentId:student.id,newSectionId:otherSection.id,rollNo:17}).expect(200);
+  await fixturePrisma.academicYear.update({where:{id:next.grade.academicYearId},data:{isActive:false}});
+  await fixturePrisma.academicYear.update({where:{id:ctx.year.id},data:{isActive:true}});
   const after=(await annual(student.id).expect(200)).body.data;
   expect(after.student).toMatchObject({className:"VIII",section:"A",rollNo:31});
   expect(after.overallGpa).toEqual(before.overallGpa); expect(after.subjects).toEqual(before.subjects);

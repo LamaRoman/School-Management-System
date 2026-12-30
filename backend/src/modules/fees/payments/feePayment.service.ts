@@ -172,6 +172,8 @@ export async function collectPayments(schoolId: string, ipAddress: string | unde
       throw new NotFoundError("Student, academic year, or fee category not found in this school.");
     }
 
+    if (Number(academicYear.yearBS) > Number(student.section.grade.academicYear.yearBS)) throw new ConflictError("Re-enroll the returning student before collecting fees for the new year.");
+
     if (items.some(item => item.paidMonth && nepaliMonths.indexOf(item.paidMonth) + 1 < startMonthFor(student))) {
       throw new ConflictError("Cannot collect fees for months before this student's fee start.");
     }

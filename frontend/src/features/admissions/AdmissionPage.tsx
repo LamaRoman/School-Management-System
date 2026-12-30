@@ -9,6 +9,9 @@ import toast from "react-hot-toast";
 import { Plus, Check, X, UserPlus, Trash2 } from "lucide-react";
 import { useConfirm } from "@/components/ui/ConfirmDialog";
 import { useGrades } from "@/hooks/useReferenceData";
+import { useAuth } from "@/hooks/useAuth";
+import { useSchoolSubscription } from "@/hooks/useSchoolSubscription";
+import StudentPlacementPanel from "./StudentPlacementPanel";
 import { AdmissionForm, newAdmissionForm } from "./AdmissionForm";
 
 interface Admission {
@@ -45,6 +48,10 @@ export default function AdmissionPage() {
 
 function Admissions() {
   const confirm = useConfirm();
+  const { user } = useAuth();
+  const { data: entitlement } = useSchoolSubscription(user?.role === "ADMIN");
+  const canPlace = user?.role === "ACCOUNTANT" || (user?.role === "ADMIN" && entitlement?.plan === "BASIC");
+  const [mode, setMode] = useState<"new" | "returning" | "transfer">("new");
   const { activeYear, grades, loading } = useGrades();
   const filter = useSearchParams().get("status") ?? "";
   const filterStatus = Object.hasOwn(statusColors, filter) ? filter : "";
@@ -217,17 +224,20 @@ function Admissions() {
     <div className="card"><DataState kind="error" title="Could not load admissions" retry={() => void reloadAdmissions()}/></div>
   );
 
+  const placementMode = canPlace && mode !== "new" ? mode : null;
   return (
-    <div>
+    <div className="mx-auto max-w-7xl p-4 sm:p-6">
       <div className="flex flex-wrap items-end justify-between gap-3 mb-6">
         <div>
           <h1 className="text-2xl font-display font-bold text-primary">Admissions</h1>
-          <p className="text-sm text-gray-500 mt-1">Manage new student admission applications</p>
+          <p className="text-sm text-gray-500 mt-1">Manage new and returning student admissions</p>
         </div>
-        <button disabled={submitting || processingPhoto} onClick={() => setShowForm(!showForm)} className="btn-primary text-xs">
+        {!placementMode && <button disabled={submitting || processingPhoto} onClick={() => setShowForm(!showForm)} className="btn-primary text-xs">
           <Plus size={14} /> New Application
-        </button>
+        </button>}
       </div>
+      {canPlace && <div className="flex flex-wrap gap-2 mb-5">{([ ["new", "New admissions"], ["returning", "Returning students"], ["transfer", "Section transfer"] ] as const).map(([id, label]) => <button key={id} aria-pressed={mode === id} disabled={submitting || processingPhoto} className={mode === id ? "btn-primary" : "btn-outline"} onClick={() => setMode(id)}>{label}</button>)}</div>}
+      {placementMode ? <StudentPlacementPanel key={placementMode} mode={placementMode} grades={grades} activeYear={activeYear}/> : <>
 
       {/* Application Form */}
       {showForm && (
@@ -455,6 +465,7 @@ function Admissions() {
           )}
         </>
       )}
+      </>}
     </div>
   );
 }

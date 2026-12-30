@@ -97,12 +97,12 @@ export function listActiveNotices(tx: Prisma.TransactionClient, schoolId: string
 export function findReceiptStudent(tx: Prisma.TransactionClient, studentId: string, schoolId: string, academicYearId: string) {
   return tx.student.findFirst({
     where: { id: studentId, section: { grade: { academicYear: { schoolId } } } },
-    select: { ...receiptStudentSelect, feeStarts: feeStartSelection(academicYearId) },
+    select: { ...receiptStudentSelect, feeStarts: feeStartSelection(academicYearId), section: { select: { name: true, grade: { select: { id: true, name: true, academicYear: { select: { yearBS: true } } } } } } },
   });
 }
 
 export function findAcademicYear(tx: Prisma.TransactionClient, academicYearId: string, schoolId: string) {
-  return tx.academicYear.findFirst({ where: { id: academicYearId, schoolId }, select: { id: true } });
+  return tx.academicYear.findFirst({ where: { id: academicYearId, schoolId }, select: { id: true, yearBS: true } });
 }
 
 export function findReceiptSchool(tx: Prisma.TransactionClient, schoolId: string) {

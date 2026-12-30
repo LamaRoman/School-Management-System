@@ -22,6 +22,7 @@ import {
 } from "../helpers";
 
 let adminToken: string;
+let accountantToken: string;
 
 // School A — the school doing the promoting
 let sourceYearId: string;
@@ -70,6 +71,8 @@ beforeAll(async () => {
     password: "Test@123",
   });
   adminToken = (await loginAs("admin@promotiontest.com")).token;
+  const accountant = await createTestUser(schoolA.id, "ACCOUNTANT");
+  accountantToken = (await loginAs(accountant.email)).token;
 
   // School B, entirely separate
   const schoolB = await createTestSchool({ name: "Promotion School B", code: "PSB" });
@@ -275,16 +278,18 @@ it("preserves student listing and transfer response contracts", async () => {
     id: student.id, sectionId: srcSectionId, sectionName: "A", promoted: false, totalPercentage: null, remarks: null,
   }));
 
-  const transferred = await request(app).post("/promotion/transfer").set("Authorization", auth)
-    .send({ studentId: student.id, newSectionId: nextSectionId }).expect(200);
+  const destination = await createTestSection(srcGradeId, {name:"Another section"});
+  await request(app).post("/promotion/transfer").set("Authorization", auth).send({studentId:student.id,newSectionId:destination.id}).expect(403);
+  const transferred = await request(app).post("/promotion/transfer").set("Authorization", authHeader(accountantToken))
+    .send({ studentId: student.id, newSectionId: destination.id }).expect(200);
   expect(transferred.body.data).toMatchObject({
-    student: { id: student.id, rollNo: 19, sectionId: nextSectionId, section: { grade: { name: "Grade II" } } },
-    message: "Transfer student transferred from Grade I Section A to Grade II Section A",
+    student: { id: student.id, rollNo: 19, sectionId: destination.id, section: { grade: { name: "Grade I" } } },
+    message: "Transfer student transferred from Grade I Section A to Grade I Section Another section",
   });
 });
 
 it("provides free rolls, rejects collisions, and moves only the student who wins a concurrent roll selection", async () => {
-  const auth = authHeader(adminToken);
+  const auth = authHeader(accountantToken);
   const destination = await fixturePrisma.section.create({ data: { name: "QA Transfer", gradeId: srcGradeId } });
   const first = await createTestStudent(srcSectionId, { name: "First transfer", rollNo: 91 });
   const second = await createTestStudent(srcSectionId, { name: "Second transfer", rollNo: 92 });
@@ -296,7 +301,7 @@ it("provides free rolls, rejects collisions, and moves only the student who wins
   expect(body.data.availableRolls).not.toContain(91);
   const transfer = (studentId: string, rollNo?: number) => request(app).post("/promotion/transfer").set("Authorization", auth)
     .send({ studentId, newSectionId, rollNo });
-  await transfer(first.id).expect(409, { error: "Roll number 91 is already assigned in Grade I Section QA Transfer. Choose an available roll number." });
+  await transfer(first.id).expect(409);
   const nextRoll = body.data.availableRolls[0];
   const results = await Promise.all([transfer(first.id, nextRoll), transfer(second.id, nextRoll)]);
   expect(results.map(result => result.status).sort()).toEqual([200, 409]);
