@@ -5,7 +5,7 @@ const content={subject:"Set up your Zentara Shikshya staff account",message:"Set
 
 it("renders branding, action and single-use expiry with the exact direct URL and no remote resources",()=>{
  const html=renderStaffAccountHtml(content);
- expect(html).toContain("Zentara");expect(html).toContain("शिक्षा");expect(html).toContain("Zentara Labs Pvt Ltd");
+ expect(html).toContain("font-size:34px;font-weight:bold");expect(html).toContain("Zentara");expect(html).toContain("शिक्षा");expect(html).toContain("Zentara Labs Pvt Ltd");
  expect(html).toContain(content.message);expect(html).toContain(content.actionLabel);expect(html).toContain("48 hours");
  expect(html).toContain("single-use");expect(html).toContain("If you weren't expecting this email");
  expect(html).toContain(`href="${link.href}"`);expect(html).toContain(link.href);
