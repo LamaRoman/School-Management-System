@@ -1,6 +1,8 @@
 import { Router } from "express";
 import { authenticate, authorize, requireSchoolContext } from "../auth/auth";
 import { validateBody } from "../../middleware/validate";
+import { z } from "zod";
+import { studentCreditRefundSchema } from "../inventory/inventory.validation";
 import * as validation from "./fee.validation";
 import * as controller from "./fee.controller";
 
@@ -37,6 +39,8 @@ router.get("/notices/:id/history", authenticate, authorize("ADMIN", "ACCOUNTANT"
 router.get("/notices", authenticate, authorize("ADMIN", "ACCOUNTANT"), controller.listNotices);
 router.put("/student-ledger/:studentId/fee-start", authenticate, financeWrite, requireSchoolContext,
   validateBody(validation.correctFeeStartSchema), controller.correctFeeStart);
+router.post("/student-credit/refunds/:id/correct", authenticate, accountantOnly, requireSchoolContext, validateBody(z.object({reason:z.string().trim().min(1).max(250)})), controller.correctStudentRefund);
+router.post("/student-credit/refund", authenticate, accountantOnly, requireSchoolContext, validateBody(studentCreditRefundSchema), controller.refundStudentCredit);
 router.post("/payments/bulk", authenticate, financeWrite, validateBody(validation.collectPaymentsSchema), controller.collectPayments);
 router.delete("/payments/:id", authenticate, financeWrite, validateBody(validation.correctPaymentSchema), controller.correctPayment);
 router.get("/section-overview", authenticate, authorize("ADMIN", "ACCOUNTANT"), controller.sectionOverview);

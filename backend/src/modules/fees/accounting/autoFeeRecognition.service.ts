@@ -62,7 +62,7 @@ export async function runAutomaticFeeRecognition({config=autoRecognitionConfig()
           const preview=await previewFeeRecognition(tx,period,exactOptions);
           if(!preview.data.closed||!preview.selected.length)continue;
           const origin=await tx.accountingJournal.findFirst({
-            where:{schoolId:period.schoolId,kind:"RECEIPT",feeReceiptNumber:{in:[...new Set(preview.selected.map(p=>p.receiptNumber))]}},
+            where:{schoolId:period.schoolId,kind:{in:["RECEIPT","JOURNAL"]},feeReceiptNumber:{in:[...new Set(preview.selected.map(p=>p.receiptNumber))]}},
             orderBy:[{postingDate:"asc"},{number:"asc"}],select:{createdById:true},
           });
           // The original receipt actor is a referential anchor only. The new

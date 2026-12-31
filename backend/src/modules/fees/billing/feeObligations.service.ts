@@ -1,5 +1,5 @@
 import { Prisma } from "@prisma/client";
-import { rowsAtMonth, type ScholarshipRate } from "./feeTimeline.service";
+import { atMonth, rowsAtMonth, type ScholarshipRate } from "./feeTimeline.service";
 
 export const nepaliMonths = [
   "Baisakh", "Jestha", "Ashadh", "Shrawan", "Bhadra", "Ashwin",
@@ -61,7 +61,7 @@ interface Fee {
   feeCategoryId: string;
   examTypeId?: string | null;
   monthChanges?: Prisma.JsonValue;
-  feeCategory?: { name: string };
+  feeCategory?: { name: string; stockLabel?: string | null };
   examType?: { name: string; displayOrder?: number } | null;
 }
 
@@ -77,7 +77,13 @@ type ResolvedFee = FeeObligation & {
   frequency: string;
   category?: string;
   examName?: string;
+  stockHistory?: Fee;
 };
+
+/** Stock returns reduce the current charge, without changing earlier fee periods. */
+export function obligationAmountAtMonth(fee: FeeObligation & { stockHistory?: Fee }, month: number): number {
+  return fee.stockHistory ? feeRupees(feeMinorUnits(atMonth(fee.stockHistory, month)?.amount ?? 0)) : fee.amount;
+}
 
 // Fetch only this academic year's setting, including in batched roster queries.
 export function feeStartSelection(academicYearId: string) {
@@ -108,15 +114,17 @@ export function feeObligations(
       (a.examType?.displayOrder ?? 0) - (b.examType?.displayOrder ?? 0));
     for (const fee of fees) {
       const { feeCategoryId, frequency, examTypeId } = fee;
-      const fixed = frequency === "ANNUAL" || frequency === "ONE_TIME";
+      const fixed = frequency === "ANNUAL" || frequency === "ONE_TIME" || frequency === "STOCK";
       if (fixed && billedFixed.has(feeCategoryId)) continue;
       if (frequency === "PER_EXAM" && (!examTypeId || examMonths[examTypeId] !== month)) continue;
       if (fixed) billedFixed.add(feeCategoryId);
+      const stockHistory = frequency === "STOCK" ? assignments.find(row => row.feeCategoryId === feeCategoryId) : undefined;
       obligations.push({
         feeCategoryId, paidMonth: fixed ? null : paidMonth, dueMonth: month, frequency,
-        originalAmount: feeRupees(feeMinorUnits(fee.amount)),
-        amount: applyDiscount(fee.amount, discounts.get(feeCategoryId)),
-        category: fee.feeCategory?.name, examName: fee.examType?.name,
+        originalAmount: feeRupees(feeMinorUnits(stockHistory?.amount ?? fee.amount)),
+        amount: stockHistory ? feeRupees(feeMinorUnits(stockHistory.amount)) : applyDiscount(fee.amount, discounts.get(feeCategoryId)),
+        ...(stockHistory ? { stockHistory } : {}),
+        category: fee.feeCategory?.stockLabel ?? fee.feeCategory?.name, examName: fee.examType?.name,
       });
     }
   }
@@ -143,7 +151,7 @@ export function createFeePaymentAllocator(payments: FeeObligation[]) {
   };
 }
 
-export function summarizeObligations(obligations: (FeeObligation & { dueMonth?: number })[], payments: FeeObligation[], monthIndex: number) {
+export function summarizeObligations(obligations: (FeeObligation & { dueMonth?: number; stockHistory?: Fee })[], payments: FeeObligation[], monthIndex: number) {
   const allocate = createFeePaymentAllocator(payments);
 
   let expected = 0;
@@ -153,8 +161,9 @@ export function summarizeObligations(obligations: (FeeObligation & { dueMonth?: 
   for (const obligation of obligations) {
     const index = obligation.dueMonth !== undefined ? obligation.dueMonth - 1 : obligation.paidMonth ? nepaliMonths.indexOf(obligation.paidMonth) : -1;
     if (index > monthIndex) continue;
-    const applied = allocate(obligation.feeCategoryId, obligation.paidMonth, obligation.amount);
-    const amount = feeMinorUnits(obligation.amount);
+    const periodAmount = obligationAmountAtMonth(obligation, monthIndex + 1);
+    const applied = allocate(obligation.feeCategoryId, obligation.paidMonth, periodAmount);
+    const amount = feeMinorUnits(periodAmount);
     const remaining = amount - feeMinorUnits(applied);
     expected += amount;
     balance += remaining;

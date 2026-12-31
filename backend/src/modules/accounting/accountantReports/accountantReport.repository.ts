@@ -10,6 +10,7 @@ export function sumDailyReceipts(schoolId: string, yearPrefix: string, dateVaria
     SELECT p.payment_date AS date, p.payment_method AS method, SUM(ROUND(p.amount::numeric, 2)) AS amount
     FROM fee_payments p JOIN academic_years y ON y.id = p.academic_year_id
     WHERE y.school_id = ${schoolId}
+      AND p.payment_method IS DISTINCT FROM 'STUDENT_CREDIT'
       AND (p.deleted_at IS NULL OR p.correction_date IS NOT NULL)
       AND (p.payment_date LIKE ${yearPrefix} OR p.payment_date IN (${Prisma.join(dateVariants)}))
     GROUP BY p.payment_date, p.payment_method
@@ -28,9 +29,25 @@ export function sumDailyCorrections(schoolId: string, yearPrefix: string, dates:
     SELECT p.correction_date AS date, p.payment_method AS method, -SUM(ROUND(p.amount::numeric, 2)) AS amount
     FROM fee_payments p JOIN academic_years y ON y.id = p.academic_year_id
     WHERE y.school_id = ${schoolId}
+      AND p.payment_method IS DISTINCT FROM 'STUDENT_CREDIT'
       AND (p.correction_date LIKE ${yearPrefix} OR p.correction_date IN (${Prisma.join(dates)}))
     GROUP BY p.correction_date, p.payment_method
   `;
+}
+
+export function sumDailyStudentRefunds(tx:Prisma.TransactionClient,schoolId:string,yearPrefix:string,dates:string[]){
+  return tx.$queryRaw<DailyMoney[]>`
+    SELECT j.posting_date AS date, e.refund_method AS method, SUM(e.amount) AS amount
+    FROM student_credit_entries e JOIN accounting_journals j ON j.id=e.journal_id AND j.school_id=e.school_id
+    WHERE e.school_id=${schoolId} AND e.kind IN ('REFUND','REFUND_REVERSAL')
+      AND (j.posting_date LIKE ${yearPrefix} OR j.posting_date IN (${Prisma.join(dates)}))
+    GROUP BY j.posting_date,e.refund_method
+  `;
+}
+
+export function listCashBookRefunds(tx:Prisma.TransactionClient, schoolId:string,date:string,academicYearId?:string) {
+  return tx.studentCreditEntry.findMany({where:{schoolId,kind:{in:["REFUND","REFUND_REVERSAL"]},...(academicYearId?{academicYearId}:{}),journal:{postingDate:date}},
+    select:{id:true,kind:true,amount:true,reason:true,refundMethod:true,student:{select:{name:true}},journal:{select:{fiscalRef:true}}},orderBy:{journal:{number:"asc"}}});
 }
 
 export function listCashBookPayments(where: Prisma.FeePaymentWhereInput) {
@@ -133,8 +150,9 @@ export function listMonthlyPayments(paymentWhere: Prisma.FeePaymentWhereInput) {
   return prisma.feePayment.findMany({
     where: paymentWhere,
     include: {
-      feeCategory: { select: { name: true } },
+      feeCategory: { select: { name: true, stockLabel: true } },
     },
+    orderBy: [{createdAt:"asc"},{id:"asc"}],
   });
 }
 
@@ -171,4 +189,8 @@ export function listGradeStudentCounts(academicYearId: string) {
       },
     },
   });
+}
+
+export function listStockFeeCaps(yearId:string,schoolId:string,categoryIds:string[]) {
+  return prisma.studentFeeAssignment.findMany({where:{academicYearId:yearId,academicYear:{schoolId},frequency:"STOCK",feeCategoryId:{in:categoryIds}},select:{studentId:true,feeCategoryId:true,amount:true}});
 }

@@ -51,7 +51,7 @@ export function FeeManagement({ initialStudentId = null }: { initialStudentId?: 
       {tab === "individual" && activeYear && <IndividualFeesTab activeYear={activeYear} categories={categories} grades={grades} readOnly={readOnly} />}
       {tab === "discounts" && activeYear && <DiscountsTab activeYear={activeYear} grades={grades} readOnly={readOnly} />}
       {tab === "notices" && showAdvanced && activeYear && <SentFeeNotices key={activeYear.id} year={activeYear.id} />}
-      {tab === "collection" && activeYear && <CollectionTab key={activeYear.id} activeYear={activeYear} grades={grades} initialStudentId={initialStudentId} readOnly={readOnly} canIssueNotices={!advancedReadOnly} canSendNotices={!advancedReadOnly && canWrite(subscription, "PARENT_PORTAL")} />}
+      {tab === "collection" && activeYear && <CollectionTab key={activeYear.id} activeYear={activeYear} grades={grades} initialStudentId={initialStudentId} readOnly={readOnly} canIssueNotices={!advancedReadOnly} canSendNotices={!advancedReadOnly && canWrite(subscription, "PARENT_PORTAL")} canUseCredit={user?.role === "ACCOUNTANT" && !readOnly && canWrite(subscription, "ACCOUNTING")} canIssueStock={user?.role === "ACCOUNTANT" && !readOnly && canWrite(subscription, "INVENTORY") && canWrite(subscription, "ACCOUNTING")} />}
     </div>
   );
 }

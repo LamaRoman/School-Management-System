@@ -110,7 +110,7 @@ export function findReceiptSchool(tx: Prisma.TransactionClient, schoolId: string
 }
 
 export function listReceiptCategories(tx: Prisma.TransactionClient, categoryIds: string[], schoolId: string) {
-  return tx.feeCategory.findMany({ where: { id: { in: categoryIds }, schoolId }, select: { id: true, name: true } });
+  return tx.feeCategory.findMany({ where: { id: { in: categoryIds }, schoolId }, select: { id: true, name: true, stockLabel: true } });
 }
 
 export function listReceiptOverrides(tx: Prisma.TransactionClient, studentId: string, academicYearId: string) {
@@ -153,6 +153,7 @@ export function recordPaymentsAudit(tx: Prisma.TransactionClient, data: Prisma.A
 export function findPaymentForCorrection(tx: Prisma.TransactionClient, id: string, schoolId: string) {
   return tx.feePayment.findFirst({
     where: { id: id, academicYear: { schoolId } },
+    include: { feeCategory: { select: { stockLabel: true } } },
   });
 }
 

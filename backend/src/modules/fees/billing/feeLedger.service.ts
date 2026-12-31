@@ -1,3 +1,4 @@
+import { creditDetails } from "../../inventory/studentCredit.service";
 import { withPrivateLogo } from "../../upload/upload.service";
 import { buildInvoice } from "../notices/feeNotice.service";
 import { rowsAtMonth } from "./feeTimeline.service";
@@ -49,7 +50,12 @@ export async function sectionOverview(schoolId: string, query: ReturnType<typeof
       structures, studentAssignments, studentOverrides, examMonthMap, startMonthFor(student),
     );
     const due = summarizeObligations(obligations, studentPayments, monthIndex);
-    const totalPaid = sumFeeAmounts(studentPayments, payment => payment.amount);
+    const stockAmounts = new Map(studentAssignments.filter(a=>a.frequency==="STOCK").map(a=>[a.feeCategoryId,a.amount]));
+    const totalPaid = sumFeeAmounts(studentPayments, payment => {
+      if(!stockAmounts.has(payment.feeCategoryId))return payment.amount;
+      const remaining=stockAmounts.get(payment.feeCategoryId)??0;
+      const applied=Math.min(remaining,payment.amount);stockAmounts.set(payment.feeCategoryId,remaining-applied);return applied;
+    });
 
     const yearBalance = summarizeObligations(obligations, studentPayments, nepaliMonths.length - 1);
     const scheduledMonths = new Set(obligations.filter(entry => entry.amount > 0).map(entry => entry.paidMonth));
@@ -89,11 +95,12 @@ export async function studentLedger(schoolId: string, params: { studentId: strin
     verifyAcademicYear(academicYearId, schoolId),
   ]);
 
-  const [student, overrides, payments, individualAssignments] = await Promise.all([
+  const [student, overrides, payments, individualAssignments, studentCredit] = await Promise.all([
     repository.findLedgerStudent(studentId, academicYearId),
     repository.listLedgerOverrides(studentId, academicYearId),
     inSchoolTransaction(schoolId, tx => repository.listLedgerPayments(tx, studentId, academicYearId)),
     repository.listLedgerAssignments(studentId, academicYearId),
+    inSchoolTransaction(schoolId,tx=>creditDetails(tx,schoolId,studentId)),
   ]);
 
   const gradeId = student.section.gradeId;
@@ -108,7 +115,7 @@ export async function studentLedger(schoolId: string, params: { studentId: strin
   const obligations = feeObligations(gradeStructures, individualAssignments, overrides, buildExamMonthMap(gradeExamRoutines), start);
   const allocatePayment = createFeePaymentAllocator(payments);
   const month = validation.resolveTimelineMonth(query.month);
-  const applicableFees = rowsAtMonth([...gradeStructures, ...individualAssignments], month);
+  const applicableFees = rowsAtMonth([...gradeStructures, ...individualAssignments.filter(fee => fee.frequency !== "STOCK")], month);
   const billedCategories = new Map(applicableFees
     .map(({ feeCategory }) => [feeCategory.id, { id: feeCategory.id, name: feeCategory.name }]));
   const scholarshipCategories = [...billedCategories.values()].sort((a, b) => a.name.localeCompare(b.name));
@@ -161,6 +168,7 @@ export async function studentLedger(schoolId: string, params: { studentId: strin
         className: student.section.grade.name,
         section: student.section.name,
       },
+      studentCredit,
       feeStartMonth: nepaliMonths[start - 1],
       monthGrid,
       fixedFees,
@@ -194,8 +202,12 @@ export async function getReceipt(schoolId: string, params: { receiptNumber: stri
       reason: typeof info?.reason === "string" ? info.reason : null,
     };
   });
+  const stockCategories=payments.filter(p=>p.feeCategory.stockLabel).map(p=>p.feeCategoryId);
+  const charges=params.canCorrect&&stockCategories.length?await repository.listReceiptStockCorrectionCharges(schoolId,first.studentId,first.academicYearId,stockCategories):[];
+  const correctable=new Set(charges.filter(c=>c.feeCategory.feePayments.reduce((sum,p)=>sum.plus(p.amount),new Prisma.Decimal(0)).lte(c.amount)).map(c=>c.feeCategoryId));
+  const hasReturnedStock=Boolean(params.canCorrect&&payments.some(p=>!p.deletedAt&&p.feeCategory.stockLabel&&!correctable.has(p.feeCategoryId)));
   const correctionOptions = params.canCorrect ? payments.flatMap((p, index) =>
-    !p.deletedAt ? [{ paymentId: p.id, ...items[index] }] : [],
+    !p.deletedAt && (!p.feeCategory.stockLabel||correctable.has(p.feeCategoryId)) ? [{ paymentId: p.id, ...items[index] }] : [],
   ) : [];
   const totalAmount = payments.reduce((sum, p) => sum.plus(p.amount), new Prisma.Decimal(0)).toNumber();
   return {
@@ -203,7 +215,7 @@ export async function getReceipt(schoolId: string, params: { receiptNumber: stri
       externalReceipt: first.externalReceipt,
       receiptNumber: params.receiptNumber, school: school ?? {}, student: receiptStudentDetails(first),
       paymentDate: first.paymentDate, paymentMethod: first.paymentMethod, remarks: first.remarks, receivedFrom: first.receivedFrom,
-      items, totalAmount, corrections, correctionHistory, correctionOptions, ...feeReceiptTiming(payments),
+      items, totalAmount, corrections, correctionHistory, correctionOptions, hasReturnedStock, ...feeReceiptTiming(payments),
     };
 }
 

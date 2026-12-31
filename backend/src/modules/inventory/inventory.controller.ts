@@ -60,3 +60,21 @@ export async function postDocument(req: Request, res: Response) {
 export async function settleDocument(req: Request, res: Response) {
   sendSuccess(res, await documents.settleDocument(getSchoolId(req), req.user!, req.params.id, req.body));
 }
+
+
+export async function listStudentIssues(req: Request, res: Response) {
+  sendSuccess(res, await documents.listStudentIssues(getSchoolId(req), validation.listStudentIssuesSchema.parse(req.query)));
+}
+export async function issueStudentStock(req: Request, res: Response) {
+  const { document, created } = await documents.issueStudentStock(getSchoolId(req), req.user!, req.body);
+  sendSuccess(res, document, created ? 201 : 200);
+}
+export async function returnStudentStock(req: Request, res: Response) {
+  const { document, created } = await documents.returnStudentStock(getSchoolId(req), req.user!, req.params.id, req.body);
+  sendSuccess(res, document, created ? 201 : 200);
+}
+
+export async function exchangeStudentStock(req:Request,res:Response){
+  const result=await documents.exchangeStudentStock(getSchoolId(req),req.user!,req.params.id,req.body);
+  sendSuccess(res,result,result.created?201:200);
+}

@@ -98,6 +98,27 @@ export const settleDocumentSchema = z.object({
   narration: z.string().trim().max(350).optional(),
 });
 
+
+export const studentStockScopeSchema = z.object({ studentId: id, academicYearId: id });
+export const listStudentIssuesSchema = studentStockScopeSchema.extend({ before: z.coerce.number().int().positive().max(2_147_483_647).optional() });
+export const studentIssueSchema = studentStockScopeSchema.extend({
+  requestKey: z.string().uuid(),
+  lines: z.array(z.object({ itemId: id, quantity, unitPrice: price, vatRate: vatRateInput.optional() })).min(1).max(50),
+});
+export const studentReturnSchema = studentStockScopeSchema.extend({
+  requestKey: z.string().uuid(),
+  reason: z.string().trim().min(1).max(250),
+  lines: z.array(z.object({ originalLineId: id, quantity })).min(1).max(50),
+});
+
+export const studentExchangeSchema = studentReturnSchema.extend({
+  replacements: studentIssueSchema.shape.lines,
+});
+export const studentCreditRefundSchema = studentStockScopeSchema.extend({
+  requestKey: z.string().uuid(), reason: z.string().trim().min(1).max(250),
+  ledgerId: id, amount: price,
+});
+
 export function decodeEvidence(value?: string) {
   if (!value) return {};
   const match = /^data:(application\/pdf|image\/png|image\/jpeg);base64,/.exec(value);

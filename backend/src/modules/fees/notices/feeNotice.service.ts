@@ -4,7 +4,7 @@ import { Prisma } from "@prisma/client";
 import { BusinessRuleError } from "../../../errors/BusinessRuleError";
 import { lockBooks } from "../../accounting/accounting.service";
 import { todayInNepalBS } from "../payments/feeReceiptDate.service";
-import { startMonthFor,buildExamMonthMap,nepaliMonths,feeObligations,createFeePaymentAllocator,feeAllocationKey,feeMinorUnits,feeRupees,sumFeeAmounts } from "../billing/feeObligations.service";
+import { startMonthFor,buildExamMonthMap,nepaliMonths,feeObligations,obligationAmountAtMonth,createFeePaymentAllocator,feeAllocationKey,feeMinorUnits,feeRupees,sumFeeAmounts } from "../billing/feeObligations.service";
 
 type FeeItem = {
   feeCategoryId: string;
@@ -67,8 +67,9 @@ export async function buildInvoice(
 
   for (const fee of obligations) {
     if (fee.dueMonth > monthIndex + 1 && fee.frequency !== "MONTHLY") continue;
-    const paid = allocate(fee.feeCategoryId, fee.paidMonth, fee.amount);
-    const amount = feeRupees(feeMinorUnits(fee.amount) - feeMinorUnits(paid));
+    const periodAmount = obligationAmountAtMonth(fee, monthIndex + 1);
+    const paid = allocate(fee.feeCategoryId, fee.paidMonth, periodAmount);
+    const amount = feeRupees(feeMinorUnits(periodAmount) - feeMinorUnits(paid));
     if (amount <= 0) continue;
     const item: FeeItem = {
       feeCategoryId: fee.feeCategoryId, amount,

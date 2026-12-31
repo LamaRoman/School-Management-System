@@ -27,6 +27,7 @@ interface InvoiceLine {
 }
 interface LinkedVoucher { number: number; fiscalRef?: string; postingDate: string; kind: "PAYMENT" | "RECEIPT"; lines: { debit: string }[] }
 interface Document {
+  studentStock?: boolean;
   linkedBalance: string; subsequentPayments: LinkedVoucher[];
   id: string; kind: Kind; total: string; vatAmount: string; externalRef: string | null; documentDate?: string; missingRefReason?: string;
   evidenceType?: string; partyPan?: string;
@@ -599,7 +600,8 @@ function DocumentDetails({ doc, onReturn, onOriginal, returnAction, ledgers }: {
       {doc.evidenceType && <button type="button" className="btn-outline text-xs" onClick={downloadEvidence}>Download supporting document</button>}
       {downloadError && <p role="alert">{downloadError}</p>}
       {doc.subsequentPayments?.map(p => <p className="text-sm" key={p.number}>{p.postingDate} · {voucherReference(p)} · {amount(p.lines[0].debit)}</p>)}
-      {onReturn && !doc.original && doc.journal.fiscalRef && <RecordSettlement doc={doc} ledgers={ledgers} />}
+      {doc.studentStock && !doc.original && <p className="my-2 text-sm text-teal-800">Student stock · Outstanding {amount(doc.linkedBalance)} · Settle or return in Fee Collection.</p>}
+      {onReturn && !doc.studentStock && !doc.original && doc.journal.fiscalRef && <RecordSettlement doc={doc} ledgers={ledgers} />}
       {doc.settlement && <p className="my-2 text-sm text-slate-600">
         Settled at posting · {voucherReference(doc.settlement)} · {amount(doc.settlement.lines[0].debit)}
       </p>}
@@ -632,7 +634,7 @@ function DocumentDetails({ doc, onReturn, onOriginal, returnAction, ledgers }: {
           </tbody>
         </table>
       </div>
-      {onReturn && !doc.original && doc.lines.some(line => availableReturn(line) > BigInt(0)) &&
+      {onReturn && !doc.studentStock && !doc.original && doc.lines.some(line => availableReturn(line) > BigInt(0)) &&
         <button className="btn-outline mt-3 text-sm" onClick={() => onReturn(doc)}><RotateCcw size={15} /> {returnAction}</button>}
     </details>
   );

@@ -173,14 +173,14 @@ export function printReceipt(receipt: PrintableReceipt) {
     <h2>${escapePrintText(school.nameNp || "")}</h2>
     <p>${escapePrintText(school.address || "")}${phoneLine}</p>
   </div>
-  <div class="receipt-label">${receipt.feeTiming === "ADVANCE" ? "Advance Fee Receipt" : "Fee Receipt"}</div>
+  <div class="receipt-label">${receipt.paymentMethod==="STUDENT_CREDIT"?"Student Credit Settlement":receipt.feeTiming === "ADVANCE" ? "Advance Fee Receipt" : "Fee Receipt"}</div>
   <div class="receipt-no">${escapePrintText(receipt.receiptNumber)}</div>
   <div class="info-grid">
     <div><span class="label">Student:</span> <b>${escapePrintText(student.name)}</b></div>
     <div><span class="label">Class:</span> <b>${escapePrintText(student.className)} — ${escapePrintText(student.section)}</b></div>
     <div><span class="label">Roll:</span> <b>${escapePrintText(student.rollNo || "—")}</b></div>
     <div><span class="label">Date:</span> <b>${escapePrintText(receipt.paymentDate)}</b></div>
-    <div><span class="label">Method:</span> <b>${escapePrintText(receipt.paymentMethod || "Cash")}</b></div>
+    <div><span class="label">Method:</span> <b>${escapePrintText(receipt.paymentMethod==="STUDENT_CREDIT"?"Refund credit applied (noncash)":receipt.paymentMethod || "Cash")}</b></div>
     ${receipt.receivedFrom ? `<div><span class="label">Received from:</span> <b>${escapePrintText(receipt.receivedFrom)}</b></div>` : ""}
   </div>
   <table>

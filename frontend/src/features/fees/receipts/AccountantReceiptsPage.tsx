@@ -32,12 +32,13 @@ interface ReceiptDetail {
   corrections?: { category: string; paidMonth: string | null; amount: number; date: string | null }[];
   correctionHistory?: CorrectionHistory[];
   correctionOptions?: CorrectionOption[];
+  hasReturnedStock?:boolean;
 }
 
 const money = (amount: number) => `Rs ${formatFeeAmount(amount)}`;
 const displayDate = (date: string) => formatBSDateLong(date.replaceAll("-", "/"));
 function paymentMethod(value: string | null) {
-  const names: Record<string, string> = { CASH: "Cash", BANK: "Bank Transfer", ONLINE: "Digital", CHEQUE: "Cheque" };
+  const names: Record<string, string> = { CASH: "Cash", BANK: "Bank Transfer", ONLINE: "Digital", CHEQUE: "Cheque", STUDENT_CREDIT:"Student refund credit" };
   return value ? names[value.toUpperCase()] ?? value : "Cash";
 }
 
@@ -56,6 +57,7 @@ function ReceiptContents({ receipt, showAudit = false }: { receipt: ReceiptDetai
     <>
       <p className="font-semibold text-primary">{receipt.student.name} · {receipt.student.className} {receipt.student.section}</p>
       <p className="mt-1 text-sm text-slate-600">{displayDate(receipt.paymentDate)} · {paymentMethod(receipt.paymentMethod)}</p>
+      {receipt.paymentMethod==="STUDENT_CREDIT"&&<p className="mt-2 text-sm font-medium text-teal-700">Noncash settlement: refund credit applied. No new money received.</p>}
       {receipt.receivedFrom && <p className="mt-2 text-sm text-slate-700">Received from <strong>{receipt.receivedFrom}</strong></p>}
       {receipt.feeTiming === "ADVANCE" && <p className="mt-2 text-sm font-medium text-primary">Advance fee payment</p>}
       {receipt.feeTiming === "MIXED" && <p className="mt-2 text-sm font-medium text-primary">Includes advance fees</p>}
@@ -184,6 +186,7 @@ function ReceiptPreview({ number, onClose }: { number: string; onClose: () => vo
       {!data && !error && <p role="status" className="text-sm text-slate-500">Loading receipt…</p>}
       {data && <>
         <ReceiptContents receipt={data} showAudit />
+        {data.hasReturnedStock&&<p className="mt-3 text-xs text-slate-600">Returned paid stock is handled through student refund credit. Its original payment cannot be corrected here.</p>}
         {options.length > 0 && !error && (
           <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 pt-4 print:hidden">
             <p className="text-sm text-slate-600">Only use this if a payment was recorded incorrectly.</p>

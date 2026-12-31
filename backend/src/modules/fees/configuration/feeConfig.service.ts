@@ -11,6 +11,12 @@ import { inTransaction } from "../fee.repository";
 
 type StructureEntry = z.infer<typeof validation.structureEntry>;
 
+async function verifyManualCategory(id: string, schoolId: string) {
+  const category = await verifyFeeCategory(id, schoolId);
+  if (category.stockLabel !== null) throw new BusinessRuleError("Stock charges are maintained through student stock issuance, not fee settings.");
+  return category;
+}
+
 async function verifyStructureReferences(
   schoolId: string, academicYearId: string, gradeId: string, entries: StructureEntry[],
 ) {
@@ -18,7 +24,7 @@ async function verifyStructureReferences(
   if (grade.academicYearId !== academicYearId) throw new BusinessRuleError("Grade does not belong to this academic year");
   const examIds = new Set(entries.flatMap(({ examTypeId }) => examTypeId ? [examTypeId] : []));
   await Promise.all([
-    ...[...new Set(entries.map(entry => entry.feeCategoryId))].map(id => verifyFeeCategory(id, schoolId)),
+    ...[...new Set(entries.map(entry => entry.feeCategoryId))].map(id => verifyManualCategory(id, schoolId)),
     ...[...examIds].map(async id => {
       const exam = await verifyExamType(id, schoolId);
       if (exam.academicYearId !== academicYearId) throw new BusinessRuleError("Exam does not belong to this academic year");
@@ -147,7 +153,7 @@ export async function saveOverride(schoolId: string, data: ReturnType<typeof val
 
   const [student] = await Promise.all([
     verifyStudent(data.studentId, schoolId),
-    verifyFeeCategory(data.feeCategoryId, schoolId),
+    verifyManualCategory(data.feeCategoryId, schoolId),
     verifyAcademicYear(data.academicYearId, schoolId),
   ]);
   const month = validation.resolveTimelineMonth(data.month);
@@ -196,7 +202,7 @@ export async function listAssignments(schoolId: string, query: ReturnType<typeof
 export async function saveAssignment(schoolId: string, data: ReturnType<typeof validation.parseAssignment>) {
   await Promise.all([
     verifyStudent(data.studentId, schoolId),
-    verifyFeeCategory(data.feeCategoryId, schoolId),
+    verifyManualCategory(data.feeCategoryId, schoolId),
     verifyAcademicYear(data.academicYearId, schoolId),
   ]);
 

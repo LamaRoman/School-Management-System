@@ -24,12 +24,15 @@ export function listUnrecognizedReceipts(tx: Prisma.TransactionClient, schoolId:
       JOIN fee_payments payment ON payment.academic_year_id = year.id
       JOIN students student ON student.id = payment.student_id
       JOIN accounting_journals receipt ON receipt.school_id = year.school_id
-        AND receipt.fee_receipt_number = payment.receipt_number AND receipt.kind = 'RECEIPT'
+        AND receipt.fee_receipt_number = payment.receipt_number AND receipt.kind IN ('RECEIPT','JOURNAL')
       LEFT JOIN accounting_journals recognition ON recognition.id = payment.recognition_journal_id
         AND recognition.school_id = year.school_id
+      LEFT JOIN accounting_journals stock_settlement ON stock_settlement.id = payment.stock_settlement_journal_id
+        AND stock_settlement.school_id = year.school_id
       WHERE year.school_id = ${schoolId} AND receipt.posting_date <= ${date}
         AND (payment.deleted_at IS NULL OR payment.correction_date > ${date})
         AND (recognition.id IS NULL OR recognition.posting_date > ${date})
+        AND (stock_settlement.id IS NULL OR stock_settlement.posting_date > ${date})
         AND EXISTS (
           SELECT 1 FROM accounting_lines line
           WHERE line.journal_id = receipt.id AND line.school_id = year.school_id

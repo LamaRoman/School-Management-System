@@ -67,3 +67,7 @@ For the later parent fee notice delivery migration, run the new guarded role-gra
 psql -X "$MIGRATION_DATABASE_URL" -v expected_db="$EXPECTED_DB" -v app_role="$APP_ROLE" -v purge_role="$PURGE_ROLE" -f scripts/fee-notice-rls/grant-release-20261230.sql
 ```
 The delivery table is separate from charge, receipt and original fee-notice tables. No existing row is changed.
+
+### Student stock refund-credit subledger (after student stock and refund migrations)
+
+After deploying the additive student-stock, refund-credit and refund-reversal migrations to an authorized database, the schema owner must apply `grant-student-refund-credit.sql` with the same verified distinct restricted runtime application and purge roles used above. The application role receives SELECT and INSERT only; no UPDATE, DELETE or TRUNCATE. The migration enables tenant RLS on the credit entries, and student credit operations must use the school transaction context. The purge role does not receive direct access: the existing tenant purge removes credit entries via their journal cascade. The runtime pre-deploy check verifies the grants and RLS and fails closed. Apply to separate staging first and run the stock/credit integration, restricted-role and school-purge regression before a production migration. Never use an owner connection for the API.

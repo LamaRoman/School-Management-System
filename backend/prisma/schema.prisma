@@ -46,6 +46,7 @@ enum ResultStatus {
 // ─── SCHOOL ─────────────────────────────────────────────
 
 model School {
+  studentCredits StudentCreditEntry[]
   feeNotices FeeNotice[]
   parentFeeNoticeDeliveries ParentFeeNoticeDelivery[]
   id        String   @id @default(cuid())
@@ -148,6 +149,7 @@ model Announcement {
 // ─── ACADEMIC YEAR ──────────────────────────────────────
 
 model AcademicYear {
+  studentCreditEntries StudentCreditEntry[]
   feeStarts StudentFeeStart[]
   feeNotices FeeNotice[]
   parentFeeNoticeDeliveries ParentFeeNoticeDelivery[]
@@ -374,6 +376,7 @@ model GradingPolicy {
 // ─── STUDENT ────────────────────────────────────────────
 
 model Student {
+  creditEntries StudentCreditEntry[]
   feeStarts StudentFeeStart[]
   feeNotices FeeNotice[]
   id            String   @id @default(cuid())
@@ -763,6 +766,7 @@ model SeatAllocation {
 // ─── FEE MANAGEMENT ─────────────────────────────────────
 
 model FeeCategory {
+  stockLabel String? @map("stock_label") // System-managed, one stock issue line.
   id           String   @id @default(cuid())
   schoolId     String   @map("school_id")
   name         String
@@ -904,12 +908,15 @@ model FeePayment {
   receiptStudent      Json?     @map("receipt_student")
   receiptSchool       Json?     @map("receipt_school")
   recognitionJournalId String? @map("recognition_journal_id")
+  stockSettlementJournalId String? @map("stock_settlement_journal_id")
 
   student       Student      @relation(fields: [studentId], references: [id], onDelete: Restrict)
   feeCategory   FeeCategory  @relation(fields: [feeCategoryId], references: [id], onDelete: Restrict)
   academicYear  AcademicYear @relation(fields: [academicYearId], references: [id], onDelete: Restrict)
 
   recognitionJournal AccountingJournal? @relation(fields: [recognitionJournalId], references: [id], onDelete: SetNull)
+  stockSettlementJournal AccountingJournal? @relation("StockFeeSettlement", fields: [stockSettlementJournalId], references: [id], onDelete: SetNull)
+  @@index([stockSettlementJournalId])
 
   // fee_payments had no index at all beyond its primary key.
   @@index([studentId, academicYearId])
@@ -1071,6 +1078,7 @@ model ParentStudent {
 // ─── STUDENT FEE ASSIGNMENT (Individual fees: hostel, food, etc.) ────────────
 
 model StudentFeeAssignment {
+  stockIssueLine StockDocumentLine?
   id              String   @id @default(cuid())
   studentId       String   @map("student_id")
   feeCategoryId   String   @map("fee_category_id")
@@ -1222,6 +1230,7 @@ model AccountingLedger {
 }
 
 model AccountingJournal {
+  studentCreditEntries StudentCreditEntry[]
   fiscalRef String? @map("fiscal_ref")
   settledDocumentId String? @map("settled_document_id")
   settledDocument StockDocument? @relation("LaterSettlement", fields: [settledDocumentId], references: [id], onDelete: SetNull)
@@ -1247,6 +1256,7 @@ model AccountingJournal {
   bankReconciliationMatches BankReconciliationMatch[]
 
   recognizedFeePayments FeePayment[]
+  stockSettledFeePayments FeePayment[] @relation("StockFeeSettlement")
 
   @@unique([schoolId, id])
   @@unique([schoolId, number])
@@ -1297,6 +1307,8 @@ model AccountingLine {
 }
 
 enum InventoryLedgerRole {
+  STUDENT_REFUND_CREDIT
+  STUDENT_STOCK_RECEIVABLE
   STOCK
   SALES
   COST_OF_SALES
@@ -1401,6 +1413,8 @@ model StockDocument {
 }
 
 model StockDocumentLine {
+  studentFeeAssignmentId String? @unique @map("student_fee_assignment_id")
+  studentFeeAssignment StudentFeeAssignment? @relation(fields: [studentFeeAssignmentId], references: [id], onDelete: Restrict)
   discount Decimal? @db.Decimal(16, 2)
   id             String  @id @default(cuid())
   schoolId       String  @map("school_id")
@@ -1578,4 +1592,28 @@ model ParentFeeNoticeDelivery {
   @@index([schoolId, academicYearId, createdAt, id], map: "pfn_delivery_school_year_date_idx")
   @@index([schoolId, parentId, studentId, createdAt], map: "pfn_delivery_parent_student_date_idx")
   @@map("parent_fee_notice_deliveries")
+}
+
+// Immutable, school-scoped refund-credit subledger. Positive amounts increase
+// the liability; negative amounts consume it. Journal and entry post atomically.
+model StudentCreditEntry {
+  id String @id @default(cuid())
+  schoolId String @map("school_id")
+  studentId String @map("student_id")
+  academicYearId String @map("academic_year_id")
+  journalId String @unique @map("journal_id")
+  kind String
+  amount Decimal @db.Decimal(16, 2)
+  reason String
+  refundMethod String? @map("refund_method")
+  reversesRefundId String? @unique @map("reverses_refund_id")
+  reversesRefund StudentCreditEntry? @relation("RefundReversal",fields:[reversesRefundId],references:[id],onDelete:NoAction)
+  refundReversal StudentCreditEntry? @relation("RefundReversal")
+  school School @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+  student Student @relation(fields: [studentId], references: [id], onDelete: Restrict)
+  academicYear AcademicYear @relation(fields: [academicYearId], references: [id], onDelete: Restrict)
+  journal AccountingJournal @relation(fields: [schoolId, journalId], references: [schoolId, id], onDelete: Cascade)
+  @@index([schoolId, studentId])
+  @@index([schoolId, academicYearId])
+  @@map("student_credit_entries")
 }

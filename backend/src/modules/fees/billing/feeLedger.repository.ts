@@ -95,7 +95,7 @@ export function findReceiptPayments(schoolId: string, receiptNumber: string) {
     where: { receiptNumber: receiptNumber, academicYear: { schoolId } },
     include: {
       student: { select: receiptStudentSelect },
-      feeCategory: { select: { name: true } },
+      feeCategory: { select: { name: true, stockLabel:true } },
       academicYear: { select: { yearBS: true } },
     },
     orderBy: [{ createdAt: "asc" }, { id: "asc" }],
@@ -123,4 +123,9 @@ export function listInvoiceStudents(sectionId: string) {
     where: { sectionId, isActive: true, status: "ACTIVE" },
     orderBy: { rollNo: "asc" },
   });
+}
+
+export function listReceiptStockCorrectionCharges(schoolId:string,studentId:string,academicYearId:string,categoryIds:string[]) {
+  return prisma.studentFeeAssignment.findMany({where:{studentId,academicYearId,academicYear:{schoolId},feeCategoryId:{in:categoryIds},frequency:"STOCK"},
+    select:{feeCategoryId:true,amount:true,feeCategory:{select:{feePayments:{where:{deletedAt:null},select:{amount:true}}}}}});
 }

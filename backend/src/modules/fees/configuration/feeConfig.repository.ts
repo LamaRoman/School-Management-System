@@ -10,7 +10,7 @@ const structureDetails = {
 
 export function findCategories(schoolId: string) {
   return prisma.feeCategory.findMany({
-    where: { isActive: true, schoolId },
+    where: { isActive: true, schoolId, stockLabel: null },
     orderBy: { name: "asc" },
   });
 }
@@ -20,7 +20,7 @@ export function createCategory(schoolId: string, data: z.infer<typeof validation
 }
 
 export function requireCategory(schoolId: string, id: string) {
-  return prisma.feeCategory.findFirstOrThrow({ where: { id: id, schoolId } });
+  return prisma.feeCategory.findFirstOrThrow({ where: { id: id, schoolId, stockLabel: null } });
 }
 
 export function updateCategory(id: string, data: z.infer<typeof validation.updateCategorySchema>) {
@@ -118,7 +118,7 @@ export function updateOverride(tx: Prisma.TransactionClient, id: string, data: P
 
 export function listAssignments(studentId: string, academicYearId: string) {
   return prisma.studentFeeAssignment.findMany({
-    where: { studentId, academicYearId },
+    where: { studentId, academicYearId, feeCategory: { stockLabel: null } },
     include: { feeCategory: { select: { id: true, name: true } } },
     orderBy: { createdAt: "desc" },
   });
@@ -142,7 +142,7 @@ export function saveAssignment(tx: Prisma.TransactionClient, key: { studentId: s
 }
 
 export function findAssignmentInSchool(tx: Prisma.TransactionClient, id: string, schoolId: string) {
-  return tx.studentFeeAssignment.findFirst({ where: { id: id, academicYear: { schoolId } } });
+  return tx.studentFeeAssignment.findFirst({ where: { id: id, academicYear: { schoolId }, feeCategory: { stockLabel: null } } });
 }
 
 export function updateAssignment(tx: Prisma.TransactionClient, id: string, data: Prisma.StudentFeeAssignmentUncheckedUpdateInput) {

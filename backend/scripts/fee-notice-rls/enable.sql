@@ -111,3 +111,6 @@ ALTER TABLE public.fee_notices FORCE ROW LEVEL SECURITY;
 ALTER TABLE public.fee_notice_revisions ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.fee_notice_revisions FORCE ROW LEVEL SECURITY;
 COMMIT;
+
+-- Student credit is immutable and scoped by its own migration RLS policies.
+\i scripts/fee-notice-rls/grant-student-refund-credit.sql
