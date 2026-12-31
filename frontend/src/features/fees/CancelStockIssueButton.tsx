@@ -46,30 +46,30 @@ export function CancelStockIssueButton({studentId,academicYearId,categoryId,labe
     event.preventDefault();
     if(!target||pending.current||disabled)return;
     pending.current=true;setSaving(true);setError("");
-    const payload={studentId,academicYearId,reason:"Unpaid issuance cancelled: items returned or never handed out",unpaidOnly:true,lines:[{originalLineId:target.lineId,quantity:target.quantity}]};
+    const payload={studentId,academicYearId,reason:"Unpaid item removed before handover",unpaidOnly:true,lines:[{originalLineId:target.lineId,quantity:target.quantity}]};
     const signature=JSON.stringify(payload);
     if(key.current?.signature!==signature)key.current={signature,key:crypto.randomUUID()};
     try{
       await api.post("/inventory/student-issues/"+encodeURIComponent(target.documentId)+"/returns",{...payload,requestKey:key.current.key});
       key.current=null;dialog.current?.close();setTarget(null);
       await onChange();
-      toast.success("Issuance cancelled. Stock restored and outstanding charge removed.");
+      toast.success("Item removed from fees. Stock is available again.");
     }catch(e){setError(getErrorMessage(e,"Could not cancel the issuance."))}
     finally{pending.current=false;setSaving(false)}
   }
 
   return <>
-    <button type="button" aria-label={"Cancel issuance: "+label} title="Cancel unpaid issuance / return item" disabled={disabled} onClick={()=>void open()} className="flex shrink-0 items-center justify-center self-stretch px-3 text-red-700 hover:bg-red-50 disabled:opacity-40"><Trash2 size={16}/></button>
-    <dialog ref={dialog} className="m-auto w-[calc(100%-2rem)] max-w-lg rounded-xl bg-white p-5 text-slate-800 shadow-xl backdrop:bg-slate-900/40" aria-label="Cancel stock issuance" onCancel={e=>{e.preventDefault();close()}}>
+    <button type="button" aria-label={"Cancel issuance: "+label} title="Remove unpaid item" disabled={disabled} onClick={()=>void open()} className="flex shrink-0 items-center justify-center self-stretch px-3 text-red-700 hover:bg-red-50 disabled:opacity-40"><Trash2 size={16}/></button>
+    <dialog ref={dialog} className="m-auto w-[calc(100%-2rem)] max-w-lg rounded-xl bg-white p-5 text-slate-800 shadow-xl backdrop:bg-slate-900/40" aria-label="Remove unpaid stock item" onCancel={e=>{e.preventDefault();close()}}>
       <form onSubmit={submit}>
-        <h3 className="text-lg font-bold text-primary">Cancel stock issuance</h3>
-        <p className="mt-2 text-sm text-slate-600">Confirm only if the items were returned or never handed out. Stock will be restored and the unpaid charge reversed.</p>
+        <h3 className="text-lg font-bold text-primary">Remove unpaid item?</h3>
+        <p className="mt-2 text-sm text-slate-600">Use this if the parent changes their mind before the items are handed out. The charge will be removed from fees and the stock will become available again.</p>
         {loading&&<p role="status" className="mt-4 text-sm">Finding original stock issue…</p>}
         {error&&<p role="alert" className="mt-3 rounded-lg bg-red-50 p-3 text-sm text-red-700">{error}</p>}
         {target&&<>
           <div className="mt-4 rounded-lg bg-teal-50 p-3 text-sm"><p className="font-semibold">{target.itemName} × {target.quantity}</p><p className="text-xs text-slate-600">{target.reference}</p><p className="mt-2 font-semibold">Remove outstanding charge: Rs {formatFeeAmount(Number(target.amount))}</p></div>
         </>}
-        <div className="mt-5 flex justify-end gap-2"><button type="button" className="btn-outline text-sm" disabled={saving} onClick={close}>Close</button>{target&&<button type="submit" className="btn-primary text-sm" disabled={saving||disabled}>{saving?"Recording…":"Return & cancel"}</button>}</div>
+        <div className="mt-5 flex justify-end gap-2"><button type="button" className="btn-outline text-sm" disabled={saving} onClick={close}>Close</button>{target&&<button type="submit" className="btn-primary text-sm" disabled={saving||disabled}>{saving?"Recording…":"Remove item"}</button>}</div>
       </form>
     </dialog>
   </>;
