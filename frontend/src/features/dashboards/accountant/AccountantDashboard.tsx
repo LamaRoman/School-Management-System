@@ -5,12 +5,10 @@ import { useState, type ReactNode } from "react";
 import Link from "next/link";
 import useSWR from "swr";
 import {
-  AlertTriangle, ArrowRight, BarChart3, Banknote, CalendarDays, Clock3,
-  Coins, FileText, Receipt, Search, TrendingUp, Wallet, ChevronRight, Plus,
+  AlertTriangle, BarChart3, Banknote, CalendarDays, Clock3,
+  Coins, Receipt, Search, TrendingUp, Wallet, ChevronRight, Plus,
   type LucideIcon,
 } from "lucide-react";
-import toast from "react-hot-toast";
-import { api } from "@/lib/api";
 import { useAuth } from "@/hooks/useAuth";
 import { usePendingPaymentProofs, PAYMENT_PROOFS_HREF } from "@/features/parentPortal/usePendingPaymentProofs";
 import { useSchoolSubscription } from "@/hooks/useSchoolSubscription";
@@ -167,23 +165,11 @@ const quickActions = [
   { title: "Fee reports", href: "/accountant/reports", icon: BarChart3 },
 ];
 
-async function printReceipt(receiptNumber: string) {
-  try {
-    const [data, utils] = await Promise.all([
-      api.get<import("@/lib/feePrintUtils").PrintableReceipt>(`/fees/receipt/${encodeURIComponent(receiptNumber)}`),
-      import("@/lib/feePrintUtils"),
-    ]);
-    utils.printReceipt(data);
-  } catch (error) {
-    toast.error(error instanceof Error ? error.message : "Could not print receipt.");
-  }
-}
-
 function ReceiptNumber({ number }: { number: string }) {
   return number === "—" ? number : (
-    <button className="font-semibold text-teal-700 hover:underline" title="Print receipt" onClick={() => printReceipt(number)}>
+    <Link className="font-semibold text-teal-700 hover:underline" title="View receipt" href={`/accountant/receipts?receipt=${encodeURIComponent(number)}`}>
       {number}
-    </button>
+    </Link>
   );
 }
 

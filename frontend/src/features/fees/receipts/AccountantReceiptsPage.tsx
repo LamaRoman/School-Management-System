@@ -4,14 +4,14 @@ import { formatFeeAmount } from "@/lib/feeAmounts";
 import { Suspense, useEffect, useRef, useState, type FormEvent } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { createPortal } from "react-dom";
 import useSWR, { useSWRConfig } from "swr";
 import toast from "react-hot-toast";
 import { api, getErrorMessage } from "@/lib/api";
-import { CalendarDays, ChevronDown, ChevronLeft, ChevronRight, Printer, Search } from "lucide-react";
+import { CalendarDays, ChevronDown, ChevronLeft, ChevronRight, Search } from "lucide-react";
 import BSDatePicker from "@/components/ui/BSDatePicker";
 import { formatBSDateLong, getTodayBS } from "@/lib/bsDate";
 import { FeeEmailDialog } from "../FeeEmailDialog";
+import { ReceiptDocument } from "./ReceiptDocument";
 import { groupReceipts, type Payment } from "./accountantReceipts";
 
 interface CorrectionOption { paymentId: string; category: string; paidMonth: string | null; amount: number }
@@ -111,30 +111,6 @@ function ReceiptContents({ receipt, showAudit = false }: { receipt: ReceiptDetai
   );
 }
 
-function PrintCopy({ receipt }: { receipt: ReceiptDetail }) {
-  return createPortal(
-    <div id="receipt-print-copy" className="hidden">
-      <style>{`
-        @media print {
-          body:has(> #receipt-print-copy) > :not(#receipt-print-copy) { display: none !important; }
-          #receipt-print-copy { display: block !important; max-width: 100mm; margin: 0 auto; color: black; }
-          @page { margin: 12mm; }
-        }
-      `}</style>
-      <header className="mb-4 space-y-1 border-b border-slate-300 pb-3 text-center">
-        <p className="text-lg font-bold">{receipt.school.name}</p>
-        {receipt.school.nameNp && <p>{receipt.school.nameNp}</p>}
-        <p className="text-xs">{[receipt.school.address, receipt.school.phone].filter(Boolean).join(" · ")}</p>
-        <h1 className="text-sm font-semibold">Fee Receipt {receipt.receiptNumber}</h1>
-      </header>
-      <ReceiptContents receipt={receipt} />
-      <footer className="mt-10 flex justify-between text-xs"><span className="border-t pt-1">Received By</span><span className="border-t pt-1">Accountant</span></footer>
-      <div className="mt-4 border-t pt-2 text-center text-[10px]">Powered by <strong className="font-serif">Zentara <span lang="ne" style={{color:"#c8102e"}}>शिक्षा</span></strong><br/>{(receipt.brand?.website??"https://www.zentaralabs.com").replace("https://","")}{(receipt.brand?receipt.brand.phone:"+977 9761154213")&&" · "+(receipt.brand?receipt.brand.phone:"+977 9761154213")}</div>
-    </div>,
-    document.body,
-  );
-}
-
 function ReceiptPreview({ number, onClose }: { number: string; onClose: () => void }) {
   const { data, error, mutate } = useSWR<ReceiptDetail>(`/fees/receipt/${encodeURIComponent(number)}`);
   const { mutate: revalidate } = useSWRConfig();
@@ -189,15 +165,20 @@ function ReceiptPreview({ number, onClose }: { number: string; onClose: () => vo
       <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
         <h2 id="receipt-preview" className="text-lg font-bold text-primary">Receipt {number}</h2>
         <div className="flex flex-wrap gap-2">
-          {data && data.printAllowed !== false && <button type="button" className="btn-primary text-sm" onClick={() => window.print()}><Printer size={16} /> Print Receipt</button>}
-          {data && <FeeEmailDialog key={number} target={{kind:"RECEIPT",receiptNumber:number}} label="Email receipt" />}
+          {data && data.printAllowed === false && <FeeEmailDialog key={number} target={{kind:"RECEIPT",receiptNumber:number}} label="Email receipt" />}
           <button type="button" className="btn-outline text-sm" onClick={onClose}>Close Preview</button>
         </div>
       </div>
       {error && <p role="alert" className="text-sm text-red-700">Could not load this receipt. <button type="button" className="underline" onClick={() => void mutate()}>Retry</button></p>}
       {!data && !error && <p role="status" className="text-sm text-slate-500">Loading receipt…</p>}
       {data && <>
-        <ReceiptContents receipt={data} showAudit />
+        {data.printAllowed === false ? <ReceiptContents receipt={data} showAudit /> : <>
+          {!error && <ReceiptDocument receipt={data} actions={<FeeEmailDialog key={number} target={{kind:"RECEIPT",receiptNumber:number}} label="Email receipt" />} />}
+          {!!data.corrections?.length && <details className="mt-4 rounded-lg border border-slate-200 p-3" open>
+            <summary className="cursor-pointer font-semibold text-primary">Payment correction history</summary>
+            <ReceiptContents receipt={data} showAudit />
+          </details>}
+        </>}
         {data.hasReturnedStock&&<p className="mt-3 text-xs text-slate-600">Returned paid stock is handled through student refund credit. Its original payment cannot be corrected here.</p>}
         {options.length > 0 && !error && (
           <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 pt-4 print:hidden">
@@ -220,7 +201,7 @@ function ReceiptPreview({ number, onClose }: { number: string; onClose: () => vo
               <div className="flex justify-between gap-2"><span>{chosen.category}{chosen.paidMonth && ` · ${chosen.paidMonth}`}</span><strong>{money(chosen.amount)}</strong></div>
               <p className="mt-1 text-xs text-slate-600">Original payment method: {paymentMethod(data.paymentMethod)}</p>
             </div>}
-            <p className="mt-4 text-sm leading-relaxed text-slate-600">This reverses the selected recorded payment and its accounting posting, restores the student's outstanding fee, and preserves the original receipt. It does not move or refund money.</p>
+            <p className="mt-4 text-sm leading-relaxed text-slate-600">This reverses the selected recorded payment and its accounting posting, restores the student&apos;s outstanding fee, and preserves the original receipt. It does not move or refund money.</p>
             <label className="mt-4 block text-sm font-semibold">Reason for correction <span className="text-red-700">*</span>
               <textarea className="input mt-1 w-full" rows={3} maxLength={500} required value={reason} onChange={e => setReason(e.target.value)} disabled={saving} />
             </label>
@@ -231,7 +212,7 @@ function ReceiptPreview({ number, onClose }: { number: string; onClose: () => vo
             </div>
           </form>
         </dialog>
-        {data.printAllowed === false ? <p className="text-sm">{data.externalReceipt ? "External receipt · " + data.externalReceipt : "Internal record only"}</p> : <PrintCopy receipt={data} />}
+        {data.printAllowed === false ? <p className="text-sm">{data.externalReceipt ? "External receipt · " + data.externalReceipt : "Internal record only"}</p> : null}
       </>}
     </section>
   );
