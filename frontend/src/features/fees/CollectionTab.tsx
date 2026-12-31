@@ -1,5 +1,6 @@
 import { ReceiptDocument } from "./receipts/ReceiptDocument";
 import { FeeEmailDialog } from "./FeeEmailDialog";
+import { FeeWhatsAppDialog } from "./FeeWhatsAppDialog";
 import DataState from "@/components/ui/DataState";
 import { allocateCollection, formatFeeAmount, remainingFee, sumFeeAmounts } from "@/lib/feeAmounts";
 import type { PrintableNotice, PrintableReceipt } from "@/lib/feePrintUtils";
@@ -265,7 +266,7 @@ export function CollectionTab({ activeYear, grades, initialStudentId, readOnly, 
           </div>
           {!printableReceipt && !printError && <p role="status" className="mt-3 text-sm text-slate-600">Loading receipt preview…</p>}
           {printableReceipt && !printError && printableReceipt.printAllowed !== false && <ReceiptDocument receipt={printableReceipt}
-            actions={canSendNotices ? <FeeEmailDialog key={receipt.receiptNumber} target={{kind:"RECEIPT",receiptNumber:receipt.receiptNumber}}/> : undefined} />}
+            actions={canSendNotices ? <><FeeEmailDialog key={receipt.receiptNumber} target={{kind:"RECEIPT",receiptNumber:receipt.receiptNumber}}/><FeeWhatsAppDialog key={"wa-"+receipt.receiptNumber} target={{kind:"RECEIPT",receiptNumber:receipt.receiptNumber}}/></> : undefined} />}
         </div>
       )}
 
@@ -285,7 +286,7 @@ export function CollectionTab({ activeYear, grades, initialStudentId, readOnly, 
               <select aria-label="Notice month" className="rounded border px-2 text-sm" value={currentMonth} onChange={e => setCurrentMonth(e.target.value)}>
                 {BS_MONTH_NAMES.map((month, i) => <option disabled={i < BS_MONTH_NAMES.indexOf(ledger.feeStartMonth)} key={month}>{month}</option>)}
               </select>
-              <button disabled={printing || BS_MONTH_NAMES.indexOf(currentMonth) < BS_MONTH_NAMES.indexOf(ledger.feeStartMonth)} onClick={() => void printNotices("single")} className="btn-outline text-xs"><FileText size={14} /> {canIssueNotices ? "Print fee notice" : "Preview fee statement"}</button>{canSendNotices && <button disabled={sending} onClick={()=>void sendNotices(true)} className="btn-primary text-xs"><Send size={14}/> Send to parents</button>}{canSendNotices && <FeeEmailDialog key={ledger.student.id+currentMonth+dueDate} target={{kind:"NOTICE",studentId:ledger.student.id,academicYearId:activeYear.id,month:currentMonth,dueDate:dueDate||undefined}} label="Email notice"/>}</div>
+              <button disabled={printing || BS_MONTH_NAMES.indexOf(currentMonth) < BS_MONTH_NAMES.indexOf(ledger.feeStartMonth)} onClick={() => void printNotices("single")} className="btn-outline text-xs"><FileText size={14} /> {canIssueNotices ? "Print fee notice" : "Preview fee statement"}</button>{canSendNotices && <button disabled={sending} onClick={()=>void sendNotices(true)} className="btn-primary text-xs"><Send size={14}/> Send to parents</button>}{canSendNotices && <FeeEmailDialog key={ledger.student.id+currentMonth+dueDate} target={{kind:"NOTICE",studentId:ledger.student.id,academicYearId:activeYear.id,month:currentMonth,dueDate:dueDate||undefined}} label="Email notice"/>}{canSendNotices&&<FeeWhatsAppDialog key={"wa-"+ledger.student.id+currentMonth+dueDate} target={{kind:"NOTICE",studentId:ledger.student.id,academicYearId:activeYear.id,month:currentMonth,dueDate:dueDate||undefined}}/>}</div>
           </div>
 
           <div className="card p-4 mb-4">

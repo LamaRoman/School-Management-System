@@ -7,7 +7,7 @@ import * as validation from "./fee.validation";
 import * as controller from "./fee.controller";
 import { getSchoolId } from "../auth/auth";
 import { sendSuccess } from "../../shared/http/response";
-import { parseEmailTarget, previewDocument, sendDocumentSchema, sendDocument } from "./email/feeDocumentEmail.service";
+import { parseEmailTarget, previewDocument, previewWhatsAppDocument, sendDocumentSchema, sendDocument } from "./email/feeDocumentEmail.service";
 
 const router = Router();
 // Existing Standard/Pro/legacy customers retain segregation of finance duties.
@@ -21,6 +21,10 @@ const financeWrite: import('express').RequestHandler = (req,res,next) => {
 router.get("/document-email", authenticate, authorize("ADMIN", "ACCOUNTANT"), async (req,res) => {
   res.set("Cache-Control","private, no-store");
   sendSuccess(res,await previewDocument(getSchoolId(req),req.user!,parseEmailTarget(req.query)));
+});
+router.get("/document-whatsapp", authenticate, accountantOnly, async (req,res) => {
+  res.set("Cache-Control","private, no-store");
+  sendSuccess(res,await previewWhatsAppDocument(getSchoolId(req),req.user!,parseEmailTarget(req.query)));
 });
 router.post("/document-email", authenticate, accountantOnly, validateBody(sendDocumentSchema), async (req,res) => {
   res.set("Cache-Control","private, no-store");
