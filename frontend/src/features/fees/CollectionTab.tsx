@@ -15,6 +15,7 @@ import type { Grade, FeeLedgerLine, LedgerData } from "./feeTypes";
 import { studentLedgerPath } from "./feePaths";
 import { StudentCreditCard } from "./StudentCreditCard";
 import { StudentStockPanel } from "./StudentStockPanel";
+import { CancelStockIssueButton } from "./CancelStockIssueButton";
 
 interface StudentOverview { beforeFeeStart?: boolean; id: string; name: string; rollNo?: number; totalDueUpToNow: number; totalPaid: number; paidAgainstDue?: number; balance: number; paidUpTo: string; pendingMonths: number }
 
@@ -163,6 +164,7 @@ export function CollectionTab({ activeYear, grades, initialStudentId, readOnly, 
         .map(({ categoryId, amount, paid }) => ({ feeCategoryId: categoryId, amount: remainingFee(amount, paid), paidMonth: month })),
     }))
     .filter(({ items }) => items.length > 0);
+  const visibleFixedFees=(ledger?.fixedFees??[]).filter(fee=>fee.frequency!=="STOCK"||fee.amount>0);
   const selectedFixed = payFixed.flatMap(({ categoryId }) => (ledger?.fixedFees ?? [])
     .filter(fee => fee.categoryId === categoryId && fee.amount > fee.paid)
     .map(fee => ({ label: fee.categoryName, feeCategoryId: categoryId, amount: remainingFee(fee.amount, fee.paid) })));
@@ -374,26 +376,30 @@ export function CollectionTab({ activeYear, grades, initialStudentId, readOnly, 
                 </div>
               </section>
 
-              {ledger.fixedFees.length > 0 && (
+              {visibleFixedFees.length > 0 && (
                 <section className="card overflow-hidden">
-                  <h3 className="border-b bg-gray-50 px-4 py-3 text-sm font-semibold text-primary">Annual / One-time Fees{ledger.fixedFees.some(fee => fee.frequency === "STOCK") ? " & stock items" : ""}</h3>
+                  <h3 className="border-b bg-gray-50 px-4 py-3 text-sm font-semibold text-primary">Annual / One-time Fees{visibleFixedFees.some(fee => fee.frequency === "STOCK") ? " & stock items" : ""}</h3>
                   <ul className="divide-y divide-slate-100">
-                    {ledger.fixedFees.map((fee) => {
+                    {visibleFixedFees.map((fee) => {
                       const remaining = remainingFee(fee.amount, fee.paid);
                       const isSelected = payFixed.some(({ categoryId }) => categoryId === fee.categoryId);
                       const dueIndex = ledger.monthGrid.findIndex(({ month }) => month === fee.dueMonth);
                       const currentIndex = ledger.monthGrid.findIndex(({ month }) => month === currentMonth);
                       const carriedForward = remaining > 0 && dueIndex >= 0 && dueIndex < currentIndex;
                       return (
-                        <li key={fee.categoryId}>
+                        <li key={fee.categoryId} className="flex items-stretch">
                           <button type="button" disabled={readOnly || remaining <= 0 || saving} aria-pressed={isSelected}
                             onClick={() => togglePayFixed(fee.categoryId, remaining)}
-                            className={`flex w-full justify-between gap-2 px-4 py-2.5 text-left text-sm ${isSelected ? "bg-blue-50 ring-2 ring-inset ring-primary" : "enabled:hover:bg-slate-50"}`}>
+                            className={`flex min-w-0 flex-1 justify-between gap-2 px-4 py-2.5 text-left text-sm ${isSelected ? "bg-blue-50 ring-2 ring-inset ring-primary" : "enabled:hover:bg-slate-50"}`}>
                             <span className="font-medium">{fee.categoryName}{fee.dueMonth && (
                               <span className="block text-xs text-slate-600">{carriedForward ? "Carried forward from" : "Due in"} {fee.dueMonth}</span>
                             )}<ScholarshipReduction fee={fee} /></span>
                             <span className={remaining > 0 ? "font-semibold text-primary" : "font-semibold text-emerald-700"}>{remaining > 0 ? `Rs ${formatFeeAmount(remaining)}` : "Paid"}</span>
                           </button>
+                          {canIssueStock&&!readOnly&&fee.frequency==="STOCK"&&fee.paid===0&&remaining>0&&<CancelStockIssueButton key={`${ledger.student.id}:${activeYear.id}:${fee.categoryId}`} studentId={ledger.student.id} academicYearId={activeYear.id} categoryId={fee.categoryId} label={fee.categoryName} disabled={saving} onChange={async()=>{
+                            setPayMonths([]);setPayFixed([]);setPartial("");
+                            await Promise.allSettled([reloadLedger(),reloadOverview(),mutate(key=>typeof key==="string"&&(key.startsWith("/inventory/")||key.startsWith("/accounting/")||key.startsWith("/accountant-reports/")))]);
+                          }}/>}
                         </li>
                       );
                     })}

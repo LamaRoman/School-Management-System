@@ -155,6 +155,7 @@ export async function postDocument(
   requiresEntryReference: boolean,
   studentScope?: StudentStockScope,
   enclosingTx?: Prisma.TransactionClient,
+  unpaidOnly = false,
 ) {
   assertPostingDate(input.postingDate);
   // The entries endpoint requires a document reference or a reason it is missing.
@@ -168,7 +169,7 @@ export async function postDocument(
   }
   if (input.externalRef && input.missingRefReason) throw new BusinessRuleError("Choose a reference or a reason, not both.");
   const { requestKey, ...payload } = input;
-  const requestHash = createHash("sha256").update(JSON.stringify(studentScope ? { payload, studentScope } : payload)).digest("hex");
+  const requestHash = createHash("sha256").update(JSON.stringify(studentScope ? { payload, studentScope, ...(unpaidOnly?{unpaidOnly:true}:{}) } : payload)).digest("hex");
   const run = async (tx: Prisma.TransactionClient) => {
     // Shares the lock used by payment/receipt vouchers and prevents overselling and over-returning.
     await lockBooks(tx, schoolId);
@@ -195,6 +196,7 @@ export async function postDocument(
         throw new BusinessRuleError(isStudentReturn ? "Return student stock from the student's fee account." : "Choose a student stock issue.");
       if (studentScope) for (const line of returned.lines) {
         if (!line.studentCharge) throw new ConflictError("Stock charge link is missing.");
+        if (unpaidOnly && (!stockChargePaid(line.studentCharge).isZero() || !new Prisma.Decimal(line.studentCharge.amount).equals(line.amount.plus(line.vatAmount)))) throw new ConflictError("This charge has changed or has a payment. Use the regular stock return workflow.");
         refundCredit = refundCredit.plus(await reduceStockCharge(tx, line.studentCharge, studentScope, studentIssue!.month, line.amount.plus(line.vatAmount)));
       }
       partyLedgerId = returned.original.partyLedgerId;
@@ -360,7 +362,7 @@ export async function exchangeStudentStock(schoolId:string,actor:AuthPayload,ori
 export async function listStudentIssues(schoolId: string, filters: z.infer<typeof validation.listStudentIssuesSchema>) {
   const docs = await repository.listDocuments({
     schoolId, kind: "SALE", partyLedger: { inventoryRole: studentStockRole },
-    lines: { some: { studentFeeAssignment: { studentId: filters.studentId, academicYearId: filters.academicYearId } } },
+    lines: { some: { studentFeeAssignment: { studentId: filters.studentId, academicYearId: filters.academicYearId, ...(filters.feeCategoryId ? {feeCategoryId:filters.feeCategoryId} : {}) } } },
     journal: { number: filters.before ? { lt: filters.before } : undefined },
   });
   return { documents: docs.slice(0, 30).map(invoiceDisplay), nextBefore: docs.length > 30 ? docs[29].journal.number : null };
@@ -373,9 +375,9 @@ export async function issueStudentStock(schoolId: string, actor: AuthPayload, bo
 }
 
 export async function returnStudentStock(schoolId: string, actor: AuthPayload, originalId: string, body: z.infer<typeof validation.studentReturnSchema>) {
-  const { studentId, academicYearId, requestKey, lines, reason } = body;
+  const { studentId, academicYearId, requestKey, lines, reason, unpaidOnly } = body;
   return postDocument(schoolId, actor, { kind: "CREDIT_NOTE", originalId, postingDate: todayInNepalBS(),
-    narration: "Student stock return · " + reason, requestKey, lines }, {}, false, { studentId, academicYearId });
+    narration: "Student stock return · " + reason, requestKey, lines }, {}, false, { studentId, academicYearId }, undefined, unpaidOnly === true);
 }
 
 export async function settleDocument(schoolId: string, actor: AuthPayload, id: string, body: z.infer<typeof validation.settleDocumentSchema>) {

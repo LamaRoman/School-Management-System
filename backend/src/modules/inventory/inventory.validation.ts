@@ -100,7 +100,7 @@ export const settleDocumentSchema = z.object({
 
 
 export const studentStockScopeSchema = z.object({ studentId: id, academicYearId: id });
-export const listStudentIssuesSchema = studentStockScopeSchema.extend({ before: z.coerce.number().int().positive().max(2_147_483_647).optional() });
+export const listStudentIssuesSchema = studentStockScopeSchema.extend({ feeCategoryId: id.optional(), before: z.coerce.number().int().positive().max(2_147_483_647).optional() });
 export const studentIssueSchema = studentStockScopeSchema.extend({
   requestKey: z.string().uuid(),
   lines: z.array(z.object({ itemId: id, quantity, unitPrice: price, vatRate: vatRateInput.optional() })).min(1).max(50),
@@ -108,6 +108,7 @@ export const studentIssueSchema = studentStockScopeSchema.extend({
 export const studentReturnSchema = studentStockScopeSchema.extend({
   requestKey: z.string().uuid(),
   reason: z.string().trim().min(1).max(250),
+  unpaidOnly: z.boolean().optional(),
   lines: z.array(z.object({ originalLineId: id, quantity })).min(1).max(50),
 });
 

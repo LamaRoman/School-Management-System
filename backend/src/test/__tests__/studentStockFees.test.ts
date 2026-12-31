@@ -56,6 +56,10 @@ it("issues credit stock to a student once, shares fees and receipts, and reconci
   const issues = async () => (await get("/inventory/student-issues", scope).expect(200)).body.data.documents;
   expect((await get("/inventory/student-issues", scope, other).expect(200)).body.data.documents).toEqual([]);
   await get("/inventory/student-issues", scope, teacher).expect(403);
+  expect((await get("/inventory/student-issues",{...scope,feeCategoryId:tieFee}).expect(200)).body.data.documents.map(doc=>doc.id)).toEqual([issued.id]);
+  expect((await get("/inventory/student-issues",{...scope,feeCategoryId:"nonexistent"}).expect(200)).body.data.documents).toEqual([]);
+  expect((await get("/inventory/student-issues",{...scope,studentId:second.id,feeCategoryId:tieFee}).expect(200)).body.data.documents).toEqual([]);
+  expect((await get("/inventory/student-issues",{...scope,feeCategoryId:tieFee},other).expect(200)).body.data.documents).toEqual([]);
   expect(await balances()).toMatchObject({ "Student Stock Receivables": "1000.00", "Stock Sales": "-1000.00", "Cost of Goods Sold": "600.00", "Stock-in-Hand": "2400.00" });
   expect(await catalog()).toEqual(expect.arrayContaining([expect.objectContaining({ id: sweater.id, quantity: "4", stockValue: "2000" }),expect.objectContaining({ id: tie.id, quantity: "4", stockValue: "400" })]));
   expect((await ledger()).fixedFees).toEqual(expect.arrayContaining([expect.objectContaining({ categoryId: sweaterFee, categoryName: "Sweater × 1", amount: 800, paid: 0, frequency: "STOCK" }), expect.objectContaining({ categoryId: tieFee, amount: 200, paid: 0 })]));
@@ -84,7 +88,10 @@ it("issues credit stock to a student once, shares fees and receipts, and reconci
   const ret = (lineId:string)=>({...scope,requestKey:randomUUID(),reason:"Returned unused item",lines:[{originalLineId:lineId,quantity:"1"}]});
   await post("/inventory/documents",{kind:"CREDIT_NOTE",originalId:issued.id,postingDate:date,narration:"Attempted generic return",requestKey:randomUUID(),lines:[{originalLineId:tieLine.id,quantity:"1"}]}).expect(400);
   await post("/inventory/student-issues/"+issued.id+"/returns",{...ret(sweaterLine.id),lines:[{originalLineId:sweaterLine.id,quantity:"2"}]}).expect(409);
-  const tieReturn=ret(tieLine.id);
+  const beforeCancellation=await balances();
+  await post("/inventory/student-issues/"+issued.id+"/returns",{...ret(sweaterLine.id),unpaidOnly:true}).expect(409);
+  expect(await balances()).toEqual(beforeCancellation);
+  const tieReturn={...ret(tieLine.id),unpaidOnly:true};
   await post("/inventory/student-issues/"+issued.id+"/returns",tieReturn).expect(201);
   await post("/inventory/student-issues/"+issued.id+"/returns",tieReturn).expect(200);
   expect(await balances()).toMatchObject({ Cash:"1400.00","Student Stock Receivables":"400.00","Stock Sales":"-800.00","Cost of Goods Sold":"500.00","Stock-in-Hand":"2500.00" });
