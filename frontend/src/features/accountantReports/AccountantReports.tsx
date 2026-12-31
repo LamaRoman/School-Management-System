@@ -2,16 +2,15 @@
 
 import { Suspense, useState } from "react";
 import { useSearchParams } from "next/navigation";
-import { type LucideIcon, AlertTriangle, BookOpen, FileBarChart, Users, Calendar, Receipt } from "lucide-react";
+import { type LucideIcon, AlertTriangle, BookOpen, FileBarChart, Calendar, Receipt } from "lucide-react";
 import { useActiveYear } from "@/hooks/useReferenceData";
 import { DailyCashBook } from "./DailyCashBook";
 import { PaymentHistory } from "./PaymentHistory";
 import { DefaulterReport } from "./DefaulterReport";
 import { DiscountReport } from "./DiscountReport";
 import { MonthlySummary } from "./MonthlySummary";
-import { StudentCount } from "./StudentCount";
 
-type ReportView = "menu" | "daily-cashbook" | "payment-history" | "defaulters" | "discounts" | "monthly-summary" | "student-count";
+type ReportView = "menu" | "daily-cashbook" | "payment-history" | "defaulters" | "discounts" | "monthly-summary";
 
 export default function AccountantReportsPage() {
   return <Suspense fallback={null}><ReportRoute /></Suspense>;
@@ -37,7 +36,6 @@ function Reports({ initialView }: { initialView: ReportView }) {
       {view === "defaulters" && <DefaulterReport activeYear={activeYear} onBack={() => setView("menu")} />}
       {view === "discounts" && <DiscountReport activeYear={activeYear} onBack={() => setView("menu")} />}
       {view === "monthly-summary" && <MonthlySummary activeYear={activeYear} onBack={() => setView("menu")} />}
-      {view === "student-count" && <StudentCount activeYear={activeYear} onBack={() => setView("menu")} />}
     </div>
   );
 }
@@ -49,7 +47,6 @@ function ReportMenu({ onSelect }: { onSelect: (v: ReportView) => void }) {
     { key: "defaulters", title: "Fee Defaulter Report", description: "Students with overdue fees by grade/section", icon: AlertTriangle },
     { key: "discounts", title: "Fee Discount Report", description: "All scholarships and discounts applied", icon: BookOpen },
     { key: "monthly-summary", title: "Monthly Summary", description: "Total collected vs expected, by fee category", icon: FileBarChart },
-    { key: "student-count", title: "Student Count", description: "Grade-wise enrollment for government reporting", icon: Users },
   ];
 
   return (

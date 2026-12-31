@@ -219,7 +219,7 @@ function ReceiptPreview({ number, onClose }: { number: string; onClose: () => vo
 }
 
 function AccountantReceipts({ initialReceipt }: { initialReceipt: string }) {
-  const [draft, setDraft] = useState({ search: initialReceipt, date: "" });
+  const [draft, setDraft] = useState(() => ({ search: initialReceipt, date: initialReceipt ? "" : getTodayBS() }));
   const [filters, setFilters] = useState(draft);
   const [page, setPage] = useState(1);
   const [selected, setSelected] = useState(initialReceipt);
@@ -312,14 +312,14 @@ function AccountantReceipts({ initialReceipt }: { initialReceipt: string }) {
           </div>
         )}
         {data && !error && (
-          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 px-4 py-3 text-sm">
+          <nav aria-label="Receipt pagination" className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 px-4 py-3 text-sm">
             <span className="text-slate-600" aria-live="polite">{receipts.length ? `Showing ${(page - 1) * pageSize + 1}–${(page - 1) * pageSize + receipts.length} receipts` : "No receipts"}</span>
             <div className="flex items-center gap-3">
             <button type="button" className="btn-outline text-xs" onClick={() => { setPage(page - 1); setSelected(""); }} disabled={page === 1}><ChevronLeft size={15} /> Previous</button>
             <span>Page {page}</span>
             <button type="button" className="btn-outline text-xs" onClick={() => { setPage(page + 1); setSelected(""); }} disabled={!data?.hasMore}>Next <ChevronRight size={15} /></button>
             </div>
-          </div>
+          </nav>
         )}
       </section>
     </main>

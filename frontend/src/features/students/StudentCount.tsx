@@ -14,15 +14,17 @@ interface StudentCountData {
 }
 
 export function StudentCount({ activeYear, onBack }: { activeYear: AcademicYear; onBack: () => void }) {
-  const { data, isLoading: loading } = useSWR<StudentCountData>(
+  const { data, isLoading: loading, error, mutate } = useSWR<StudentCountData>(
     `/accountant-reports/student-count?academicYearId=${activeYear.id}`
   );
 
   if (loading) return <div className="card p-8 text-center text-gray-400 animate-pulse">Loading...</div>;
 
+  if (error || !data) return <div className="space-y-4"><button onClick={onBack} className="btn-outline text-sm">← Back to Students</button><p role="alert" className="card p-4 text-sm text-red-700">Student counts unavailable. <button type="button" className="underline" onClick={() => void mutate()}>Retry</button></p></div>;
+
   return (
     <div>
-      <button onClick={onBack} className="text-sm text-primary hover:underline mb-4">← Back to Fee Reports</button>
+      <button onClick={onBack} className="text-sm text-primary hover:underline mb-4">← Back to Students</button>
       <h1 className="text-2xl font-display font-bold text-primary mb-4">Student Count Report</h1>
 
       <div className="flex gap-4 mb-4">
@@ -36,7 +38,7 @@ export function StudentCount({ activeYear, onBack }: { activeYear: AcademicYear;
           <table className="w-full text-sm">
             <thead><tr className="table-header"><th className="text-left px-4 py-2">Grade</th><th className="text-right px-4 py-2">Male</th><th className="text-right px-4 py-2">Female</th><th className="text-right px-4 py-2">Other</th><th className="text-right px-4 py-2 font-bold">Total</th></tr></thead>
             <tbody>{data.grades.map((g) => (
-              <tr key={g.gradeName} className="border-t border-gray-100">
+              <tr key={g.gradeName} className="border-t border-gray-100 hover:bg-[#e4f2ee]">
                 <td className="px-4 py-2 font-medium text-primary">{g.gradeName}</td>
                 <td className="px-4 py-2 text-right">{g.male}</td>
                 <td className="px-4 py-2 text-right">{g.female}</td>

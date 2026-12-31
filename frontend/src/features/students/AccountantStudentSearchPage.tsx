@@ -2,7 +2,7 @@
 import { useState, useEffect } from "react";
 import Link from "next/link";
 import useSWR from "swr";
-import { Search, User, UserMinus, RotateCcw, Trash2, AlertTriangle } from "lucide-react";
+import { Search, User, UserMinus, RotateCcw, Trash2, AlertTriangle, Users } from "lucide-react";
 import { api, getErrorMessage } from "@/lib/api";
 import { useConfirm } from "@/components/ui/ConfirmDialog";
 import toast from "react-hot-toast";
@@ -10,6 +10,9 @@ import { StudentDetailsPrint } from "./StudentDetailsPrint";
 import { GovernmentStudentIdField, StudentProfileExtraFields, StudentProfileExtraDetails, studentProfileExtraValues, type StudentProfileExtraData } from "./StudentProfileExtraFields";
 import { useAuth } from "@/hooks/useAuth";
 import { useGrades } from "@/hooks/useReferenceData";
+import { useSchoolSubscription } from "@/hooks/useSchoolSubscription";
+import { canRead } from "@/features/subscriptions/subscriptionTypes";
+import { StudentCount } from "./StudentCount";
 
 interface Student extends StudentProfileExtraData {
   id: string; name: string; nameNp?: string; rollNo?: number;
@@ -31,7 +34,10 @@ export default function AccountantStudentSearchPage() {
   const [busy,setBusy]=useState(false);
   const [profileEdit,setProfileEdit]=useState(false);
   const [profileForm,setProfileForm]=useState({...studentProfileExtraValues(),name:"",nameNp:"",fatherName:"",motherName:"",guardianName:"",guardianPhone:""});
-  const { grades, loading } = useGrades();
+  const { grades, loading, activeYear } = useGrades();
+  const { data: subscription } = useSchoolSubscription();
+  const [showCount, setShowCount] = useState(false);
+  const canViewCount = canRead(subscription, "ADVANCED_FEES");
   const [selectedGrade, setSelectedGrade] = useState("");
   const [selectedSection, setSelectedSection] = useState("");
   const { data: sectionStudents, mutate: reloadSection } = useSWR<Student[]>(
@@ -87,10 +93,12 @@ export default function AccountantStudentSearchPage() {
     return <div className="max-w-4xl mx-auto p-4 sm:p-6"><div className="card p-8 text-center text-gray-400">Loading...</div></div>;
   }
 
+  if (showCount && activeYear && canViewCount) return <div className="max-w-4xl mx-auto p-4 sm:p-6"><StudentCount activeYear={activeYear} onBack={() => setShowCount(false)}/></div>;
+
   return (
     <div className="max-w-4xl mx-auto p-4 sm:p-6">
-      <div className="mb-5 flex flex-wrap items-center justify-between gap-3"><h1 className="text-2xl font-display font-bold text-primary">Students</h1>
-        {user?.role==="ACCOUNTANT"&&<div className="flex rounded-lg border border-gray-200 bg-white p-1 gap-1"><button onClick={()=>{setShowDeactivated(false);setSelectedStudent(null);setDeleteImpact(null)}} className={`px-3 py-2 rounded-md text-sm ${!showDeactivated?"bg-teal-50 text-teal-800 font-semibold":"text-gray-600"}`}>Active</button><button onClick={()=>{setShowDeactivated(true);setSelectedStudent(null);setDeleteImpact(null)}} className={`px-3 py-2 rounded-md text-sm ${showDeactivated?"bg-teal-50 text-teal-800 font-semibold":"text-gray-600"}`}>Deactivated</button></div>}
+      <div className="mb-5 flex flex-wrap items-center justify-between gap-3"><h1 className="text-2xl font-display font-bold text-primary">Students</h1><div className="flex flex-wrap items-center gap-2">{activeYear && canViewCount && <button type="button" className="btn-outline text-sm" onClick={() => setShowCount(true)}><Users size={16}/> Student count</button>}
+        {user?.role==="ACCOUNTANT"&&<div className="flex rounded-lg border border-gray-200 bg-white p-1 gap-1"><button onClick={()=>{setShowDeactivated(false);setSelectedStudent(null);setDeleteImpact(null)}} className={`px-3 py-2 rounded-md text-sm ${!showDeactivated?"bg-teal-50 text-teal-800 font-semibold":"text-gray-600"}`}>Active</button><button onClick={()=>{setShowDeactivated(true);setSelectedStudent(null);setDeleteImpact(null)}} className={`px-3 py-2 rounded-md text-sm ${showDeactivated?"bg-teal-50 text-teal-800 font-semibold":"text-gray-600"}`}>Deactivated</button></div>}</div>
       </div>
 
       {/* Global Search */}
