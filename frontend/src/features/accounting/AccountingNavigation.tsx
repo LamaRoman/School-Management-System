@@ -7,7 +7,8 @@ export type View = "overview" | "chart" | "voucher" | "journals" | "stock" | "pu
 export type Navigation =
   | { view: "voucher"; voucherKind?: Kind }
   | { view: "reports"; report?: "ledger" }
-  | { view: Exclude<View, "voucher" | "reports"> };
+  | { view: "bills"; billsSide?: "payable" | "receivable" }
+  | { view: Exclude<View, "voucher" | "reports" | "bills"> };
 
 const sections = [
   { label: "Overview", entry: "overview", pages: [{ view: "overview", label: "Overview" }] },

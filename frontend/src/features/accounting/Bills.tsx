@@ -73,9 +73,9 @@ function BillActivity({ party, side, asOf }: { party: Party; side: Side; asOf: s
   );
 }
 
-export function Bills() {
+export function Bills({ initialSide = "payable" }: { initialSide?: Side }) {
   const [asOf, setAsOf] = useState(getTodayBS);
-  const [side, setSide] = useState<Side>("payable");
+  const [side, setSide] = useState<Side>(initialSide);
   const [search, setSearch] = useState("");
   const [selected, setSelected] = useState<string | null>(null);
   const { data, error, mutate } = useSWR<BillsData>(asOf ? `/accounting/bills?asOf=${encodeURIComponent(asOf)}` : null);

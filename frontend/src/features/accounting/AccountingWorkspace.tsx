@@ -4,7 +4,7 @@ import { useState } from "react";
 import useSWR, { useSWRConfig } from "swr";
 import { useAuth } from "@/hooks/useAuth";
 import { useSchoolSubscription } from "@/hooks/useSchoolSubscription";
-import { canWrite } from "@/features/subscriptions/subscriptionTypes";
+import { canRead, canWrite } from "@/features/subscriptions/subscriptionTypes";
 import { AccountingNavigation, type Navigation } from "./AccountingNavigation";
 import { AccountingOverview } from "./AccountingOverview";
 import { ChartOfAccounts } from "./ChartOfAccounts";
@@ -35,13 +35,13 @@ export default function AccountingWorkspace() {
     <main className="mx-auto max-w-[96rem] space-y-4 px-4 py-5 sm:px-6 xl:px-8">
       <h1 className="font-display text-3xl font-bold tracking-tight text-primary">Accounting</h1>
       <AccountingNavigation view={view} readOnly={readOnly} onNavigate={setNavigation} />
-      {view === "overview" ? <AccountingOverview onNavigate={setNavigation} onStatement={openStatement} readOnly={readOnly} />
+      {view === "overview" ? <AccountingOverview onNavigate={setNavigation} onStatement={openStatement} readOnly={readOnly} inventoryReadable={canRead(subscription, "INVENTORY")} />
         : view === "stock" || view === "purchases" || view === "sales"
         ? <InventoryWorkspace key={view} view={view} readOnly={readOnly} ledgers={ledgers.data ?? []} />
         : view === "journals" ? <DayBook />
         : view === "reconciliation" ? <BankReconciliation readOnly={readOnly} />
         : view === "feeRecognition" ? <FeeRecognition />
-        : view === "bills" ? <Bills />
+        : view === "bills" ? <Bills initialSide={navigation.view === "bills" ? navigation.billsSide : undefined} />
         : view === "reports" ? <AccountingReports ledgers={ledgers.data ?? []} ledgerId={statementLedger} onLedgerChange={setStatementLedger}
           initialReport={navigation.view === "reports" ? navigation.report : undefined} />
         : ledgers.error ? (
