@@ -29,7 +29,7 @@ export async function findTeacherId(userId: string) {
 }
 
 export function countSectionStudents(sectionId: string, ids: string[]) {
-  return prisma.student.count({ where: { sectionId, id: { in: ids } } });
+  return prisma.student.count({ where: { sectionId, archivedAt: null, id: { in: ids } } });
 }
 
 export function inTransaction<T>(run: (tx: Prisma.TransactionClient) => Promise<T>) {

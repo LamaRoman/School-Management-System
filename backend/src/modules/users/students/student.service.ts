@@ -1,18 +1,16 @@
 import NepaliDate from "nepali-date-converter";
 import { BusinessRuleError } from "../../../errors/BusinessRuleError";
-import { ConflictError } from "../../../errors/ConflictError";
 import { ForbiddenError } from "../../../errors/ForbiddenError";
 import logger from "../../../utils/logger";
-import { lockBooks } from "../../accounting/accounting.service";
 import type { AuthPayload } from "../../auth/auth";
-import { inSchoolTransaction } from "../../schools/schoolTransaction";
 import { verifySection, verifyStudent, verifySubject } from "../../schools/schoolScope";
 import { deleteStudentPhoto, uploadStudentPhoto, validateStudentPhoto, privateMediaDataUri } from "../../upload/upload.service";
 import * as students from "./student.repository";
+import { profileFieldNames, profileFieldsFrom, withoutProfileFields } from "./studentProfileFields";
 import type { AssignRolls, BulkStudents, CreateStudent, StudentQuery, UpdateStudent } from "./student.validation";
 
 type Actor = Pick<AuthPayload, "userId" | "role">;
-const permanentDeletePhrase = "delete permanently";
+
 
 async function authorizeForSection(user: Actor, sectionId: string) {
   if (user.role === "ADMIN") return;
@@ -38,7 +36,7 @@ async function authorizeStudentRead(user: Actor, sectionId: string) {
 
 export async function list(schoolId: string, user: Actor, query: StudentQuery) {
   const { sectionId, gradeId, search, subjectId, page, limit, status: deactivated } = query;
-  if (deactivated && user.role !== "ADMIN") throw new ForbiddenError("Only an admin can list deactivated students");
+  if (deactivated && !["ADMIN", "ACCOUNTANT"].includes(user.role)) throw new ForbiddenError("Only school administrators and accountants can list deactivated students");
   if (sectionId !== undefined) await verifySection(sectionId, schoolId);
 
   // Only elective rosters are restricted to enrolled students.
@@ -61,6 +59,7 @@ export async function list(schoolId: string, user: Actor, query: StudentQuery) {
 
   const [rows, total] = await students.list(schoolId, {
     sectionId, allowedSections, gradeId, search, electiveId, deactivated,
+    includeProfileFields: user.role === "ADMIN" || user.role === "ACCOUNTANT",
   }, page, limit);
   return { rows, pagination: { page, limit, total, totalPages: Math.ceil(total / limit) } };
 }
@@ -73,7 +72,7 @@ export async function get(schoolId: string, user: Actor, id: string) {
   await requireStudent(schoolId, id);
   const student = await students.findDetail(schoolId, id);
   await authorizeStudentRead(user, student.sectionId);
-  return { ...student, photo: await privateMediaDataUri(student.photo, schoolId, "students") };
+  return { ...(user.role === "TEACHER" ? withoutProfileFields(student) : student), photo: await privateMediaDataUri(student.photo, schoolId, "students") };
 }
 
 export async function listOptionalSubjects(schoolId: string, user: Actor, id: string) {
@@ -113,6 +112,7 @@ export async function create(schoolId: string, userId: string, { photo, ...input
   try {
     const todayBS = new NepaliDate().format("YYYY/MM/DD");
     await students.recordAdmission({
+      studentId: student.id,
       studentName: student.name,
       studentNameNp: student.nameNp || null,
       dateOfBirth: student.dateOfBirth || null,
@@ -121,6 +121,7 @@ export async function create(schoolId: string, userId: string, { photo, ...input
       motherName: student.motherName || null,
       guardianName: student.guardianName || null,
       guardianPhone: student.guardianPhone || null,
+      ...profileFieldsFrom(student),
       address: student.address || null,
       applyingForGradeId: section.grade.id,
       academicYearId: section.grade.academicYearId,
@@ -146,9 +147,13 @@ export async function createBulk(schoolId: string, user: Actor, input: BulkStude
 
 export async function update(schoolId: string, user: Actor, id: string, input: UpdateStudent) {
   const student = await students.find(schoolId, id);
-  await authorizeForSection(user, student.sectionId);
+  if (user.role !== "ACCOUNTANT") await authorizeForSection(user, student.sectionId);
+  if (input.isActive !== undefined && input.isActive !== student.isActive) throw new ForbiddenError("Use the accountant’s student status actions to change activation.");
+  if (user.role === "ACCOUNTANT" && (input.rollNo !== undefined || input.sectionId !== undefined)) throw new ForbiddenError("Use Admissions to transfer or change student placement.");
 
-  const { photo, sectionId, ...fields } = input;
+  if (user.role === "TEACHER" && profileFieldNames.some(key => input[key] !== undefined))
+    throw new ForbiddenError("Only school office staff can edit these student profile fields");
+  const { photo, sectionId, isActive: _isActive, ...fields } = input;
   const destination = user.role === "TEACHER" ? undefined : sectionId;
   if (destination) {
     await verifySection(destination, schoolId);
@@ -169,7 +174,7 @@ export async function update(schoolId: string, user: Actor, id: string, input: U
   if (replacement !== undefined && student.photo && student.photo !== replacement) {
     await deleteStudentPhoto(student.photo, schoolId);
   }
-  return { ...updated, photo: replacement !== undefined ? photo || null : await privateMediaDataUri(updated.photo, schoolId, "students") };
+  return { ...(user.role === "TEACHER" ? withoutProfileFields(updated) : updated), photo: replacement !== undefined ? photo || null : await privateMediaDataUri(updated.photo, schoolId, "students") };
 }
 
 export async function assignRolls(schoolId: string, user: Actor, { sectionId, assignments }: AssignRolls) {
@@ -207,30 +212,9 @@ export async function deactivate(schoolId: string, id: string) {
   await students.update(schoolId, id, { isActive: false });
 }
 
-export async function getDeleteImpact(schoolId: string, id: string) {
+export async function reactivate(schoolId: string, id: string) {
   await requireStudent(schoolId, id);
-  const [impact, parentPaymentProofs] = await Promise.all([students.deleteImpact(id), inSchoolTransaction(schoolId, tx=>students.countParentPaymentProofs(tx,schoolId,id))]);
-  return {...impact,parentPaymentProofs};
+  await students.update(schoolId, id, { isActive: true });
 }
 
-export async function remove(schoolId: string, userId: string, id: string, confirm: string) {
-  if (confirm.trim().toLowerCase() !== permanentDeletePhrase) {
-    throw new BusinessRuleError(`Type "${permanentDeletePhrase}" to confirm`);
-  }
-
-  const student = await inSchoolTransaction(schoolId,async tx => {
-    await lockBooks(tx, schoolId);
-    const student = await students.findForDeletion(tx, schoolId, id);
-    if (student.isActive) throw new BusinessRuleError("Deactivate the student first, then delete permanently");
-    if (await students.countPayments(tx, student.id)) {
-      throw new ConflictError("This student has fee history and must remain deactivated to preserve their receipts.");
-    }
-    if (await students.countParentPaymentProofs(tx, schoolId, id)) throw new ConflictError("This student has parent payment evidence and must remain deactivated to preserve the financial audit trail.");
-    await students.remove(tx, schoolId, id);
-    return student;
-  });
-
-  if (student.photo) await deleteStudentPhoto(student.photo, schoolId).catch(err => logger.warn({ err }, "Photo cleanup failed"));
-  logger.info({ studentId: student.id, by: userId }, "Student permanently deleted");
-  return student.name;
-}
+export { getDeleteImpact, remove } from "./studentArchive.service";

@@ -53,7 +53,7 @@ export function listSectionElectives(studentIds: string[]) {
 
 export function findStudentWithSection(studentId: string) {
   return prisma.student.findUniqueOrThrow({
-    where: { id: studentId },
+    where: { id: studentId, archivedAt: null },
     include: { section: { include: { grade: true } } },
   });
 }

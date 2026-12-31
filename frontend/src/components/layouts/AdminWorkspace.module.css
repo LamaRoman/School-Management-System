@@ -79,8 +79,8 @@
   .workspace :global(button.bg-primary.text-white) { background: #0f766e; }
   .workspace :global(button.bg-primary.text-white):not(:disabled):hover { background: #115e59; }
   .workspace :global(.table-header) {
-    background: #f5f7fa;
-    color: #34465b;
+    background: #d8ebe5;
+    color: #234a45;
     text-transform: none;
     letter-spacing: 0;
     font-size: 13px;

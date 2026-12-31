@@ -6,7 +6,7 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import useSWR, { useSWRConfig } from "swr";
 import { api, getErrorMessage } from "@/lib/api";
 import toast from "react-hot-toast";
-import { Plus, Search, Check, X, UserPlus, Trash2 } from "lucide-react";
+import { Plus, Search, Check, X, UserPlus, Trash2, Edit2 } from "lucide-react";
 import { useConfirm } from "@/components/ui/ConfirmDialog";
 import { useGrades } from "@/hooks/useReferenceData";
 import { useAuth } from "@/hooks/useAuth";
@@ -14,8 +14,9 @@ import { useSchoolSubscription } from "@/hooks/useSchoolSubscription";
 import StudentPlacementPanel from "./StudentPlacementPanel";
 import AdmissionFinder, { AdmissionNameMatches, type AdmissionMatch } from "./AdmissionFinder";
 import { AdmissionForm, newAdmissionForm } from "./AdmissionForm";
+import { studentProfileExtraValues, type StudentProfileExtraData } from "@/features/students/StudentProfileExtraFields";
 
-interface Admission {
+interface Admission extends StudentProfileExtraData {
   id: string;
   studentName: string;
   studentNameNp?: string;
@@ -70,6 +71,7 @@ function Admissions() {
   const [processingPhoto, setProcessingPhoto] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [showForm, setShowForm] = useState(false);
+  const [editingId, setEditingId] = useState<string | null>(null);
   const [returningMatch, setReturningMatch] = useState<AdmissionMatch | null>(null);
   const [feeStartMonth, setFeeStartMonth] = useState(getCurrentBSMonthName);
   const [enrollingId, setEnrollingId] = useState<string | null>(null);
@@ -88,6 +90,7 @@ function Admissions() {
     setProcessingPhoto(false);
     setForm(newAdmissionForm());
     setShowForm(false);
+    setEditingId(null);
     setReturningMatch(null);
   };
 
@@ -99,24 +102,25 @@ function Admissions() {
     }
     setSubmitting(true);
     try {
-      await api.post("/admissions", {
-        photo: photo || undefined,
+      const optional = (value: string) => value.trim() || (editingId ? null : undefined);
+      const fields = {
         studentName: form.studentName.trim(),
-        studentNameNp: form.studentNameNp.trim() || undefined,
-        dateOfBirth: form.dateOfBirth || undefined,
-        gender: form.gender || undefined,
-        fatherName: form.fatherName.trim() || undefined,
-        motherName: form.motherName.trim() || undefined,
-        guardianName: form.guardianName.trim() || undefined,
-        guardianPhone: form.guardianPhone.trim() || undefined,
-        address: form.address.trim() || undefined,
-        previousSchool: form.previousSchool.trim() || undefined,
+        studentNameNp: optional(form.studentNameNp),
+        dateOfBirth: optional(form.dateOfBirth),
+        gender: optional(form.gender),
+        fatherName: optional(form.fatherName),
+        motherName: optional(form.motherName),
+        guardianName: optional(form.guardianName),
+        guardianPhone: optional(form.guardianPhone),
+        ...studentProfileExtraValues(form),
+        address: optional(form.address),
+        previousSchool: optional(form.previousSchool),
         applyingForGradeId: form.applyingForGradeId,
-        academicYearId: activeYear.id,
-        appliedDate: form.appliedDate,
-        remarks: form.remarks.trim() || undefined,
-      });
-      toast.success("Admission application created");
+        remarks: optional(form.remarks),
+      };
+      if (editingId) await api.put(`/admissions/${editingId}`, fields);
+      else await api.post("/admissions", { ...fields, photo: photo || undefined, academicYearId: activeYear.id, appliedDate: form.appliedDate });
+      toast.success(editingId ? "Admission application updated" : "Admission application created");
       resetForm();
       reloadAdmissions();
       void mutate(key => typeof key === "string" && key.startsWith("/admissions/search-students?"));
@@ -125,6 +129,16 @@ function Admissions() {
     } finally {
       setSubmitting(false);
     }
+  };
+
+  const handleStartEdit = (admission: Admission) => {
+    resetForm(); setEditingId(admission.id); setEnrollingId(null); setShowFinder(false); setShowForm(true);
+    setForm({ ...newAdmissionForm(), ...studentProfileExtraValues(admission), studentName: admission.studentName,
+      studentNameNp: admission.studentNameNp ?? "", dateOfBirth: admission.dateOfBirth ?? "", gender: admission.gender ?? "",
+      fatherName: admission.fatherName ?? "", motherName: admission.motherName ?? "", guardianName: admission.guardianName ?? "",
+      guardianPhone: admission.guardianPhone ?? "", address: admission.address ?? "", previousSchool: admission.previousSchool ?? "",
+      applyingForGradeId: admission.applyingForGrade.id, appliedDate: admission.appliedDate, remarks: admission.remarks ?? "" });
+    window.scrollTo({ top: 0, behavior: "smooth" });
   };
 
   const handleApprove = async (id: string) => {
@@ -270,7 +284,8 @@ function Admissions() {
           submitting={submitting}
           resetForm={resetForm}
           handleSubmit={handleSubmit}
-          nameMatches={form.studentName.trim().length >= 2 && <AdmissionNameMatches name={form.studentName} activeYear={activeYear} canPlace={canPlace} busy={submitting || processingPhoto}
+          editing={!!editingId}
+          nameMatches={!editingId && form.studentName.trim().length >= 2 && <AdmissionNameMatches name={form.studentName} activeYear={activeYear} canPlace={canPlace} busy={submitting || processingPhoto}
             onSelect={setReturningMatch} onApplication={(id,status)=>{resetForm();handleFilterChange(status);setFocusedApplication(id);setCurrentPage(1);}}/>}
         />
       )}
@@ -399,6 +414,7 @@ function Admissions() {
                   </div>
                   {adm.status !== "ENROLLED" && (
                     <div className="flex justify-end gap-1 mt-1 -mb-1">
+                      <button disabled={showForm || submitting} onClick={() => handleStartEdit(adm)} className="p-1.5 rounded hover:bg-surface text-gray-400 hover:text-primary" aria-label="Edit admission"><Edit2 size={16}/></button>
                       {adm.status === "PENDING" && (
                         <>
                           <button onClick={() => handleApprove(adm.id)} className="p-1.5 rounded hover:bg-emerald-50 text-gray-400 hover:text-emerald-600" aria-label="Approve"><Check size={16} /></button>
@@ -445,6 +461,7 @@ function Admissions() {
                     </td>
                     <td className="px-4 py-2 text-right">
                       <div className="flex justify-end gap-1">
+                        {adm.status !== "ENROLLED" && <button disabled={showForm || submitting} onClick={() => handleStartEdit(adm)} className="p-1.5 rounded hover:bg-surface text-gray-400 hover:text-primary" title="Edit admission" aria-label="Edit admission"><Edit2 size={14}/></button>}
                         {adm.status === "PENDING" && (
                           <>
                             <button onClick={() => handleApprove(adm.id)} className="p-1.5 rounded hover:bg-emerald-50 text-gray-400 hover:text-emerald-600 transition-all" title="Approve">

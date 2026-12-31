@@ -7,6 +7,7 @@ import { todayInNepalBS } from "../../fees/payments/feeReceiptDate.service";
 import { verifyAcademicYear, verifyGrade, verifySection } from "../../schools/schoolScope";
 import { validateStudentPhoto, uploadStudentPhoto, deleteStudentPhoto } from "../../upload/upload.service";
 import * as admissions from "./admission.repository";
+import { profileFieldsFrom } from "../../users/students/studentProfileFields";
 import type {
   AdmissionQuery, CreateAdmission, EnrollAdmission, ReviewAdmission, UpdateAdmission,
 } from "./admission.validation";
@@ -39,6 +40,7 @@ export async function create(schoolId: string, input: CreateAdmission) {
       motherName: input.motherName || null,
       guardianName: input.guardianName || null,
       guardianPhone: input.guardianPhone || null,
+      ...profileFieldsFrom(input),
       address: input.address || null,
       previousSchool: input.previousSchool || null,
       applyingForGradeId: input.applyingForGradeId,
@@ -107,8 +109,10 @@ export async function enroll(schoolId: string, id: string, userId: string, input
       name: admission.studentName, nameNp: admission.studentNameNp, dateOfBirth: admission.dateOfBirth,
       gender: admission.gender, fatherName: admission.fatherName, motherName: admission.motherName,
       guardianName: admission.guardianName, guardianPhone: admission.guardianPhone, address: admission.address,
+      ...profileFieldsFrom(admission),
       sectionId, isActive: true, status: "ACTIVE",
     });
+    await tx.admission.update({ where: { id: admission.id }, data: { studentId: student.id } });
     await admissions.recordFeeStart(tx, {
       userId, action: "FEE_START_SET", entity: "Student", entityId: student.id,
       detail: { academicYearId: admission.academicYearId, admissionId: admission.id, month: nepaliMonths[month - 1] },

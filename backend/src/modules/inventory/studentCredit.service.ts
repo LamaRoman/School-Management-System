@@ -68,7 +68,7 @@ export async function refundStudentCredit(schoolId:string,actor:AuthPayload,body
       return {created:false,reference:prior.fiscalRef,balance:(await creditBalance(tx,schoolId,studentId)).toFixed(2)};
     }
     const [student,year,ledger]=await Promise.all([
-      tx.student.findFirst({where:{id:studentId,section:{grade:{academicYear:{schoolId}}}},select:{name:true}}),
+      tx.student.findFirst({where:{id:studentId,archivedAt:null,section:{grade:{academicYear:{schoolId}}}},select:{name:true}}),
       tx.academicYear.findFirst({where:{id:academicYearId,schoolId,isActive:true,yearBS:date.slice(0,4)},select:{id:true}}),
       tx.accountingLedger.findFirst({where:{schoolId,id:ledgerId,inventoryRole:null,group:{in:["CASH_IN_HAND","BANK_ACCOUNTS"]}},select:{id:true,name:true,group:true}}),
     ]);
@@ -91,7 +91,7 @@ export async function correctStudentRefund(schoolId:string,actor:AuthPayload,ent
   return inSchoolTransaction(schoolId,async tx=>{
     await lockBooks(tx,schoolId);
     await assertCreditAccess(tx,schoolId,actor);
-    const entry=await tx.studentCreditEntry.findFirst({where:{schoolId,id:entryId,kind:"REFUND"},
+    const entry=await tx.studentCreditEntry.findFirst({where:{schoolId,id:entryId,kind:"REFUND",student:{archivedAt:null}},
       select:{studentId:true,academicYearId:true,amount:true,refundMethod:true,journal:{select:{fiscalRef:true,lines:{select:{ledgerId:true,debit:true,credit:true}}}}}});
     if(!entry)throw new NotFoundError("Student refund not found.");
     const requestKey="student-refund-correction:"+entryId;

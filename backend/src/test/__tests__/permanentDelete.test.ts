@@ -24,9 +24,10 @@ import {
 
 let ctx: Awaited<ReturnType<typeof seedSchoolContext>>;
 let adminToken: string;
+let accountantToken: string;
 
 const del = (path: string, confirm?: string) =>
-  request(app).delete(path).set("Authorization", authHeader(adminToken)).send(confirm === undefined ? {} : { confirm });
+  request(app).delete(path).set("Authorization", authHeader(path.startsWith("/students/")?accountantToken:adminToken)).send(confirm === undefined ? {} : { confirm, reason:"QA cleanup" });
 const deactivated = () =>
   request(app).get("/students?status=deactivated").set("Authorization", authHeader(adminToken)).expect(200);
 
@@ -34,6 +35,8 @@ beforeAll(async () => {
   await cleanDatabase();
   ctx = await seedSchoolContext({ schoolName: "Delete Test School", schoolCode: "DTS" });
   adminToken = (await loginAs(ctx.admin.email, ctx.adminPassword)).token;
+  await createTestUser(ctx.school.id,"ACCOUNTANT",{email:"accountant@deletion.test"});
+  accountantToken=(await loginAs("accountant@deletion.test")).token;
 }, 60000);
 
 afterAll(async () => {
@@ -72,7 +75,7 @@ describe("students", () => {
     });
   });
 
-  it("lists deactivated students only for an admin, and only once deactivated", async () => {
+  it("lists deactivated students for school administration, and only once deactivated", async () => {
     expect((await deactivated()).body.data.map((s: any) => s.id)).not.toContain(gone.id);
     await del(`/students/${gone.id}`).expect(200); // deactivate
     expect((await deactivated()).body.data.map((s: any) => s.id)).toContain(gone.id);
@@ -83,20 +86,23 @@ describe("students", () => {
   });
 
   it("reports existing fee history in the deletion impact", async () => {
-    const res = await request(app).get(`/students/${paidStudent.id}/delete-impact`).set("Authorization", authHeader(adminToken)).expect(200);
+    const res = await request(app).get(`/students/${paidStudent.id}/delete-impact`).set("Authorization", authHeader(accountantToken)).expect(200);
     expect(res.body.data).toMatchObject({ feePayments: 1, feeAmount: 1500 });
   });
 
-  it("refuses without the typed phrase, and refuses an active student", async () => {
+  it("refuses missing confirmation and incorrect name", async () => {
     await del(`/students/${gone.id}/permanent`).expect(400);
     await del(`/students/${gone.id}/permanent`, "delete").expect(400);
     await del(`/students/${sibling.id}/permanent`, "delete permanently").expect(400);
     expect(await fixturePrisma.student.findUnique({ where: { id: sibling.id } })).not.toBeNull();
   });
 
-  it("protects the receipt and student records after deactivation and attempted permanent deletion", async () => {
+  it("archives a paid student without changing the receipt", async () => {
     await del(`/students/${paidStudent.id}`).expect(200);
-    await del(`/students/${paidStudent.id}/permanent`, "delete permanently").expect(409);
+    await del(`/students/${paidStudent.id}/permanent`, "DELETE Student with Fee History").expect(200);
+    expect((await fixturePrisma.student.findUniqueOrThrow({where:{id:paidStudent.id}})).archivedAt).not.toBeNull();
+    await request(app).get(`/students/${paidStudent.id}`).set("Authorization",authHeader(accountantToken)).expect(404);
+    expect((await deactivated()).body.data.map((s:any)=>s.id)).not.toContain(paidStudent.id);
     const receipt = await request(app).get("/fees/receipt/RCP-DTS-000001")
       .set("Authorization", authHeader(adminToken)).expect(200);
     expect(receipt.body.data.totalAmount).toBe(1500);
@@ -104,7 +110,7 @@ describe("students", () => {
   });
 
   it("deletes the student and their legacy login while preserving archived parent accounts", async () => {
-    await del(`/students/${gone.id}/permanent`, "  Delete Permanently ").expect(200);
+    await del(`/students/${gone.id}/permanent`, "DELETE Leaving Student").expect(200);
 
     expect(await fixturePrisma.student.findUnique({ where: { id: gone.id } })).toBeNull();
     expect(await fixturePrisma.feePayment.count({ where: { studentId: gone.id } })).toBe(0);
@@ -114,6 +120,18 @@ describe("students", () => {
     // An archive link to another student remains.
     expect(await fixturePrisma.user.findUnique({ where: { id: sharedParentId } })).not.toBeNull();
     expect(await fixturePrisma.parentStudent.count({ where: { parentId: sharedParentId } })).toBe(1);
+  });
+
+  it("lets the accountant explicitly review same-name legacy admissions without deleting those left unchecked",async()=>{
+    const student=await createTestStudent(ctx.section.id,{name:"Same Name QA",rollNo:9});
+    const base={studentName:student.name,applyingForGradeId:ctx.grade.id,academicYearId:ctx.year.id,status:"ENROLLED",appliedDate:"2081/01/05"};
+    const selected=await fixturePrisma.admission.create({data:{...base,guardianName:"Confirmed guardian"}});
+    const unselected=await fixturePrisma.admission.create({data:{...base,guardianName:"Other guardian"}});
+    const impact=(await request(app).get(`/students/${student.id}/delete-impact`).set("Authorization",authHeader(accountantToken)).expect(200)).body.data;
+    expect(impact.legacyAdmissionCandidates.map((x:any)=>x.id)).toEqual(expect.arrayContaining([selected.id,unselected.id]));
+    await request(app).delete(`/students/${student.id}/permanent`).set("Authorization",authHeader(accountantToken)).send({confirm:"DELETE Same Name QA",reason:"QA",legacyAdmissionIds:["not-a-candidate"]}).expect(409);
+    await request(app).delete(`/students/${student.id}/permanent`).set("Authorization",authHeader(accountantToken)).send({confirm:"DELETE Same Name QA",reason:"QA",legacyAdmissionIds:[selected.id]}).expect(200);
+    expect(await fixturePrisma.admission.findUnique({where:{id:selected.id}})).toBeNull();expect(await fixturePrisma.admission.findUnique({where:{id:unselected.id}})).not.toBeNull();
   });
 
   it("does not delete another school's student", async () => {

@@ -26,7 +26,7 @@ export function findSectionInSchool(id: string, schoolId: string) {
 
 export function findStudentInSchool(id: string, schoolId: string) {
   return prisma.student.findFirst({
-    where: { id, section: { grade: { academicYear: { schoolId } } } },
+    where: { id, archivedAt: null, section: { grade: { academicYear: { schoolId } } } },
   });
 }
 

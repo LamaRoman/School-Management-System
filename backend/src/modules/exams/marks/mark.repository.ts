@@ -23,7 +23,7 @@ export function findSubject(subjectId: string) {
 export function listStudentSections(gradeId: string, schoolId: string, uniqueStudentIds: string[]) {
   return prisma.student.findMany({
     where: {
-      id: { in: uniqueStudentIds },
+      id: { in: uniqueStudentIds }, archivedAt: null,
       section: { grade: { id: gradeId, academicYear: { schoolId } } },
     },
     select: { sectionId: true },

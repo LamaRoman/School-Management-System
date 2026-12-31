@@ -12,6 +12,8 @@ import {
 } from "lucide-react";
 import { Empty, Field, Pill, Section, Stat } from "./profileFields";
 import { StudentFees, type Ledger } from "./StudentFees";
+import { StudentDetailsPrint } from "../StudentDetailsPrint";
+import { StudentProfileExtraDetails, type StudentProfileExtraData } from "../StudentProfileExtraFields";
 
 // ─── Types ──────────────────────────────────────────────
 interface Subject { id: string; name: string; fullTheoryMarks: number; fullPracticalMarks: number; displayOrder: number }
@@ -19,7 +21,7 @@ interface ExamTypeRef { id: string; name: string; isFinal: boolean; displayOrder
 interface Mark { theoryMarks: number | null; practicalMarks: number | null; isAbsent: boolean; academicYearId: string; subject: Subject; examType: ExamTypeRef }
 interface AttendanceRow { academicYearId: string; totalDays: number; presentDays: number; absentDays: number }
 interface ResultRow { academicYearId: string; totalGpa: number | null; totalPercentage: number | null; promoted: boolean; promotedTo: string | null; remarks: string | null }
-interface StudentDetail {
+interface StudentDetail extends StudentProfileExtraData {
   id: string; name: string; nameNp?: string; dateOfBirth?: string; rollNo?: number; symbolNumber?: string;
   gender?: string; fatherName?: string; motherName?: string; guardianName?: string; guardianPhone?: string;
   address?: string; photo?: string; status: string; isActive: boolean;
@@ -165,6 +167,7 @@ export default function StudentProfilePage() {
             </div>
           )}
           <div className="flex-1">
+            <p className="text-xs font-medium text-teal-800 mb-1">Student ID: {student.governmentStudentId||"Not issued / not recorded"}</p>
             <div className="flex items-center gap-2 flex-wrap">
               <h1 className="text-2xl font-display font-bold text-primary">{student.name}</h1>
               <span className={`text-xs px-2 py-0.5 rounded-full ${student.isActive ? "bg-emerald-50 text-emerald-700" : "bg-gray-200 text-gray-500"}`}>
@@ -178,6 +181,7 @@ export default function StudentProfilePage() {
               {yearBS ? ` · ${yearBS} B.S.` : ""}
             </p>
           </div>
+          <StudentDetailsPrint key={student.id} studentId={student.id}/>
         </div>
 
         {/* Quick stats */}
@@ -201,6 +205,7 @@ export default function StudentProfilePage() {
           <Field label="Guardian" value={student.guardianName} />
           <Field label="Guardian Phone" value={student.guardianPhone} icon={<Phone size={12} />} />
           <Field label="Address" value={student.address} icon={<MapPin size={12} />} />
+          <StudentProfileExtraDetails values={student}/>
         </div>
       </Section>
 

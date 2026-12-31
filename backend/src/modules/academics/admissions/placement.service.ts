@@ -1,3 +1,4 @@
+import { profileFieldsFrom } from "../../users/students/studentProfileFields";
 import { Prisma } from "@prisma/client";
 import prisma from "../../../utils/prisma";
 import { BusinessRuleError } from "../../../errors/BusinessRuleError";
@@ -11,7 +12,7 @@ import { lockBooks } from "../../accounting/accounting.service";
 const selection = { id: true, name: true, rollNo: true, sectionId: true, isActive: true, status: true,
   section: { select: { id: true, name: true, grade: { select: { id: true, name: true, displayOrder: true, academicYear: { select: { id: true, yearBS: true, isActive: true } } } } } },
 } as const;
-const scope = (schoolId: string) => ({ section: { grade: { academicYear: { schoolId } } } });
+const scope = (schoolId: string) => ({ archivedAt: null, section: { grade: { academicYear: { schoolId } } } });
 const active = { isActive: true, status: "ACTIVE" as const };
 type Client = Prisma.TransactionClient;
 type Mode = "transfer" | "returning";
@@ -129,8 +130,9 @@ export async function moveStudent(schoolId: string, actorId: string, input: {stu
       const updatedStudent = await tx.student.findFirstOrThrow({ where: { id: student.id, ...scope(schoolId) }, include: { section: { include: { grade: true } } } });
       if (mode === "returning") {
         const date = todayInNepalBS();
-        await tx.admission.create({ data: { studentName: updatedStudent.name, studentNameNp: updatedStudent.nameNp, dateOfBirth: updatedStudent.dateOfBirth, gender: updatedStudent.gender,
+        await tx.admission.create({ data: { studentId: updatedStudent.id, studentName: updatedStudent.name, studentNameNp: updatedStudent.nameNp, dateOfBirth: updatedStudent.dateOfBirth, gender: updatedStudent.gender,
           fatherName: updatedStudent.fatherName, motherName: updatedStudent.motherName, guardianName: updatedStudent.guardianName, guardianPhone: updatedStudent.guardianPhone, address: updatedStudent.address,
+          ...profileFieldsFrom(updatedStudent),
           applyingForGradeId: section.gradeId, academicYearId: section.grade.academicYearId, status: "ENROLLED", appliedDate: date, reviewedDate: date, reviewedById: actorId, remarks: "Returning student — existing record re-enrolled" } });
       }
       await tx.auditLog.create({ data: { userId: actorId, action: mode === "returning" ? "RETURNING_STUDENT_ENROLLED" : "STUDENT_SECTION_TRANSFERRED", entity: "Student", entityId: student.id,

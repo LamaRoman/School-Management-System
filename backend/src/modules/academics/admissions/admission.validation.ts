@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { profileFieldSchemas } from "../../users/students/studentProfileFields";
 import { nepaliMonths } from "../../fees/billing/feeObligations.service";
 
 export const createAdmissionSchema = z.object({
@@ -11,6 +12,7 @@ export const createAdmissionSchema = z.object({
   motherName: z.string().max(200).optional(),
   guardianName: z.string().max(200).optional(),
   guardianPhone: z.string().max(30).optional(),
+  ...profileFieldSchemas,
   address: z.string().max(500).optional(),
   previousSchool: z.string().max(200).optional(),
   applyingForGradeId: z.string().min(1),
@@ -30,6 +32,7 @@ export const updateAdmissionSchema = z.object({
   motherName: z.string().max(200).nullable().optional(),
   guardianName: z.string().max(200).nullable().optional(),
   guardianPhone: z.string().max(30).nullable().optional(),
+  ...profileFieldSchemas,
   address: z.string().max(500).nullable().optional(),
   previousSchool: z.string().max(200).nullable().optional(),
   applyingForGradeId: z.string().optional(),

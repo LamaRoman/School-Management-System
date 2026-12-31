@@ -2,24 +2,40 @@
 import { useState, useEffect } from "react";
 import Link from "next/link";
 import useSWR from "swr";
-import { Search, User } from "lucide-react";
+import { Search, User, UserMinus, RotateCcw, Trash2, AlertTriangle } from "lucide-react";
+import { api, getErrorMessage } from "@/lib/api";
+import { useConfirm } from "@/components/ui/ConfirmDialog";
+import toast from "react-hot-toast";
+import { StudentDetailsPrint } from "./StudentDetailsPrint";
+import { GovernmentStudentIdField, StudentProfileExtraFields, StudentProfileExtraDetails, studentProfileExtraValues, type StudentProfileExtraData } from "./StudentProfileExtraFields";
 import { useAuth } from "@/hooks/useAuth";
 import { useGrades } from "@/hooks/useReferenceData";
 
-interface Student {
+interface Student extends StudentProfileExtraData {
   id: string; name: string; nameNp?: string; rollNo?: number;
-  dateOfBirth?: string; gender?: string; guardianName?: string; guardianPhone?: string;
-  address?: string; status: string;
+  dateOfBirth?: string; gender?: string; guardianName?: string; guardianPhone?: string; fatherName?: string; motherName?: string;
+  address?: string; status: string; isActive: boolean;
   section: { name: string; grade: { name: string } };
 }
 
+type DeleteImpact = { studentId:string; name:string; className:string; sectionName:string; rollNo:number|null; marks:number; attendanceDays:number; feePayments:number; feeAmount:number; feeNotices:number; stockCharges:number; parentPaymentProofs:number; creditEntries:number; financialHistory:boolean; legacyAdmissions:number; legacyAdmissionCandidates:{id:string;studentName:string;dateOfBirth?:string|null;guardianName?:string|null;guardianPhone?:string|null;appliedDate:string;applyingForGrade:{name:string};academicYear:{yearBS:string}}[]; blockers:string[] };
+
 export default function AccountantStudentSearchPage() {
   const { user } = useAuth();
+  const confirm = useConfirm();
+  const [showDeactivated, setShowDeactivated] = useState(false);
+  const [deleteImpact,setDeleteImpact] = useState<DeleteImpact|null>(null);
+  const [typed,setTyped]=useState("");
+  const [legacyAdmissionIds,setLegacyAdmissionIds]=useState<string[]>([]);
+  const [reason,setReason]=useState("");
+  const [busy,setBusy]=useState(false);
+  const [profileEdit,setProfileEdit]=useState(false);
+  const [profileForm,setProfileForm]=useState({...studentProfileExtraValues(),name:"",nameNp:"",fatherName:"",motherName:"",guardianName:"",guardianPhone:""});
   const { grades, loading } = useGrades();
   const [selectedGrade, setSelectedGrade] = useState("");
   const [selectedSection, setSelectedSection] = useState("");
-  const { data: sectionStudents } = useSWR<Student[]>(
-    selectedSection ? `/students?sectionId=${selectedSection}` : null
+  const { data: sectionStudents, mutate: reloadSection } = useSWR<Student[]>(
+    selectedSection ? `/students?sectionId=${selectedSection}${showDeactivated ? "&status=deactivated" : ""}` : null
   );
   const students = sectionStudents ?? [];
   const [selectedStudent, setSelectedStudent] = useState<Student | null>(null);
@@ -33,10 +49,27 @@ export default function AccountantStudentSearchPage() {
     return () => clearTimeout(timer);
   }, [query]);
   const ready = query.length >= 2 && query === searchTerm;
-  const search = useSWR<Student[]>(ready ? `/students?search=${encodeURIComponent(searchTerm)}` : null);
+  const search = useSWR<Student[]>(ready ? `/students?search=${encodeURIComponent(searchTerm)}${showDeactivated ? "&status=deactivated" : ""}` : null);
   const globalResults = ready ? search.data ?? [] : [];
   const globalSearching = query.length >= 2 && (!ready || search.isLoading);
 
+  const reload = async () => { setSelectedStudent(null); setDeleteImpact(null); setProfileEdit(false); await Promise.all([reloadSection(),search.mutate()]); };
+  async function changeStatus(student:Student) {
+    if(busy || user?.role!=="ACCOUNTANT") return;
+    if(!await confirm({title:student.isActive?"Deactivate student":"Reactivate student",message:student.isActive?`${student.name} will be hidden from active student lists. Records and financial history are kept.`:`Restore ${student.name} to the active student lists?`,confirmLabel:student.isActive?"Deactivate":"Reactivate",variant:student.isActive?"warning":"info"}))return;
+    setBusy(true);try{if(student.isActive)await api.delete(`/students/${student.id}`);else await api.post(`/students/${student.id}/reactivate`,{});toast.success(student.isActive?"Student deactivated":"Student reactivated");await reload();}catch(e){toast.error(getErrorMessage(e));}finally{setBusy(false);}
+  }
+  async function reviewDelete(student:Student) {
+    if(busy||user?.role!=="ACCOUNTANT") return;
+    setBusy(true); try{const result=await api.get<DeleteImpact>(`/students/${student.id}/delete-impact`);setTyped("");setReason("");setLegacyAdmissionIds([]);setDeleteImpact(result);}catch(e){toast.error(getErrorMessage(e));}finally{setBusy(false);}
+  }
+  async function permanentDelete() {
+    if(busy||!selectedStudent||!deleteImpact||selectedStudent.id!==deleteImpact.studentId||deleteImpact.blockers.length||typed.trim()!==`DELETE ${deleteImpact.name}`||!reason.trim())return;
+    setBusy(true);try{await api.delete(`/students/${deleteImpact.studentId}/permanent`,{confirm:typed,reason,legacyAdmissionIds});toast.success(`${deleteImpact.name} permanently deleted`);await reload();}catch(e){toast.error(getErrorMessage(e));}finally{setBusy(false);}
+  }
+
+  function openProfileEdit(student:Student) {setProfileForm({...studentProfileExtraValues(student),name:student.name,nameNp:student.nameNp??"",fatherName:student.fatherName??"",motherName:student.motherName??"",guardianName:student.guardianName??"",guardianPhone:student.guardianPhone??""});setProfileEdit(true);}
+  async function saveProfile(e:React.FormEvent) {e.preventDefault();if(busy||!selectedStudent||user?.role!=="ACCOUNTANT")return;setBusy(true);try{const saved=await api.put<Student>(`/students/${selectedStudent.id}`,profileForm);setSelectedStudent(current=>current?{...current,...profileForm,...saved}:null);setProfileEdit(false);await Promise.all([reloadSection(),search.mutate()]);toast.success("Student profile updated");}catch(e){toast.error(getErrorMessage(e));}finally{setBusy(false);}}
   const sections = grades.find((g) => g.id === selectedGrade)?.sections ?? [];
 
   const handleGradeChange = (gradeId: string) => {
@@ -56,7 +89,9 @@ export default function AccountantStudentSearchPage() {
 
   return (
     <div className="max-w-4xl mx-auto p-4 sm:p-6">
-      <h1 className="text-2xl font-display font-bold text-primary mb-6">Student Search</h1>
+      <div className="mb-5 flex flex-wrap items-center justify-between gap-3"><h1 className="text-2xl font-display font-bold text-primary">Students</h1>
+        {user?.role==="ACCOUNTANT"&&<div className="flex rounded-lg border border-gray-200 bg-white p-1 gap-1"><button onClick={()=>{setShowDeactivated(false);setSelectedStudent(null);setDeleteImpact(null)}} className={`px-3 py-2 rounded-md text-sm ${!showDeactivated?"bg-teal-50 text-teal-800 font-semibold":"text-gray-600"}`}>Active</button><button onClick={()=>{setShowDeactivated(true);setSelectedStudent(null);setDeleteImpact(null)}} className={`px-3 py-2 rounded-md text-sm ${showDeactivated?"bg-teal-50 text-teal-800 font-semibold":"text-gray-600"}`}>Deactivated</button></div>}
+      </div>
 
       {/* Global Search */}
       <div className="card p-5 mb-6">
@@ -76,7 +111,7 @@ export default function AccountantStudentSearchPage() {
             {globalResults.map((s) => (
               <div
                 key={s.id}
-                onClick={() => { setSelectedStudent(s); setGlobalQuery(""); }}
+                onClick={() => { setSelectedStudent(s); setDeleteImpact(null); setProfileEdit(false); setGlobalQuery(""); }}
                 className={`flex items-center justify-between px-4 py-3 border-b border-gray-50 cursor-pointer hover:bg-surface transition-colors ${selectedStudent?.id === s.id ? "bg-primary/5" : ""}`}
               >
                 <div>
@@ -108,15 +143,22 @@ export default function AccountantStudentSearchPage() {
                 <User size={24} className="text-primary" />
               </div>
               <div>
+                <p className="text-xs font-medium text-teal-800">Student ID: {selectedStudent.governmentStudentId||"Not issued / not recorded"}</p>
                 <h2 className="font-display font-bold text-primary text-lg">{selectedStudent.name}</h2>
                 {selectedStudent.nameNp && <p className="text-sm text-gray-500">{selectedStudent.nameNp}</p>}
               </div>
             </div>
             <div className="flex flex-wrap items-center justify-end gap-2">
-              {selectedStudent.status === "ACTIVE" && (
+              {selectedStudent.isActive && selectedStudent.status === "ACTIVE" && (
                 <Link href={`/accountant/fees?student=${encodeURIComponent(selectedStudent.id)}`} className="btn-primary text-xs">{user?.role === "ACCOUNTANT" ? "Collect Fee" : "View Fee Ledger"}</Link>
               )}
-              <button onClick={() => setSelectedStudent(null)} className="btn-ghost text-xs">Close</button>
+              {user?.role==="ACCOUNTANT"&&<>
+                <StudentDetailsPrint key={selectedStudent.id} studentId={selectedStudent.id} />
+                <button disabled={busy} onClick={()=>openProfileEdit(selectedStudent)} className="btn-ghost text-xs">Edit profile</button>
+                <button disabled={busy} onClick={()=>void changeStatus(selectedStudent)} className="btn-ghost text-xs flex items-center gap-1">{selectedStudent.isActive?<UserMinus size={15}/>:<RotateCcw size={15}/>} {selectedStudent.isActive?"Deactivate":"Reactivate"}</button>
+                <button disabled={busy} onClick={()=>void reviewDelete(selectedStudent)} className="px-3 py-2 rounded-lg text-xs font-semibold text-red-700 hover:bg-red-50 flex items-center gap-1"><Trash2 size={15}/> Delete permanently</button>
+              </>}
+              <button onClick={() => {setSelectedStudent(null);setDeleteImpact(null)}} className="btn-ghost text-xs">Close</button>
             </div>
           </div>
           <div className="grid grid-cols-2 gap-3 text-sm">
@@ -125,12 +167,37 @@ export default function AccountantStudentSearchPage() {
             <div><span className="text-gray-500">DOB:</span> <b>{selectedStudent.dateOfBirth || "—"}</b></div>
             <div><span className="text-gray-500">Gender:</span> <b>{selectedStudent.gender || "—"}</b></div>
             <div><span className="text-gray-500">Guardian:</span> <b>{selectedStudent.guardianName || "—"}</b></div>
-            <div><span className="text-gray-500">Phone:</span> <b>{selectedStudent.guardianPhone || "—"}</b></div>
+            <div><span className="text-gray-500">Guardian phone:</span> <b>{selectedStudent.guardianPhone || "—"}</b></div>
             <div className="col-span-2"><span className="text-gray-500">Address:</span> <b>{selectedStudent.address || "—"}</b></div>
-            <div><span className="text-gray-500">Status:</span> <span className={`text-xs px-2 py-0.5 rounded-full font-semibold ${selectedStudent.status === "ACTIVE" ? "bg-emerald-50 text-emerald-700" : "bg-gray-100 text-gray-600"}`}>{selectedStudent.status}</span></div>
+            <div><span className="text-gray-500">Status:</span> <span className={`text-xs px-2 py-0.5 rounded-full font-semibold ${selectedStudent.status === "ACTIVE" ? "bg-emerald-50 text-emerald-700" : "bg-gray-100 text-gray-600"}`}>{selectedStudent.isActive?selectedStudent.status:"DEACTIVATED"}</span></div>
+          </div>
+          <div className="mt-5 pt-4 border-t border-gray-100"><h3 className="font-semibold text-primary text-sm mb-3">Family, health and additional information</h3>
+          {profileEdit&&user?.role==="ACCOUNTANT"?<form onSubmit={saveProfile} className="space-y-4"><div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="sm:col-span-2 max-w-sm"><GovernmentStudentIdField value={profileForm.governmentStudentId} onChange={governmentStudentId=>setProfileForm(f=>({...f,governmentStudentId}))} disabled={busy}/></div>
+            <label className="label">Student name (English) *<input className="input mt-1" required maxLength={200} value={profileForm.name} onChange={e=>setProfileForm(f=>({...f,name:e.target.value}))}/></label>
+            <label className="label">Student name (Nepali)<input className="input mt-1" value={profileForm.nameNp} onChange={e=>setProfileForm(f=>({...f,nameNp:e.target.value}))}/></label>
+            {([['fatherName',"Father's name"],['motherName',"Mother's name"],['guardianName',"Guardian name"],['guardianPhone',"Guardian phone"]] as const).map(([key,label])=><label className="label" key={key}>{label}<input className="input mt-1" value={profileForm[key]} onChange={e=>setProfileForm(f=>({...f,[key]:e.target.value}))}/></label>)}
+            <StudentProfileExtraFields values={profileForm} onChange={(key,value)=>setProfileForm(f=>({...f,[key]:value}))} disabled={busy}/>
+          </div><div className="flex justify-end gap-2"><button type="button" className="btn-ghost" onClick={()=>setProfileEdit(false)}>Cancel</button><button type="submit" disabled={busy} className="btn-primary">Save profile</button></div></form>:<div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 text-sm"><div><span className="text-xs text-gray-400">Father's name</span><div>{selectedStudent.fatherName||"—"}</div></div><div><span className="text-xs text-gray-400">Mother's name</span><div>{selectedStudent.motherName||"—"}</div></div><StudentProfileExtraDetails values={selectedStudent}/></div>}
           </div>
         </div>
       )}
+
+      {deleteImpact&&selectedStudent&&<div role="dialog" aria-modal="true" aria-labelledby="delete-student-title" className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" onKeyDown={e=>{if(e.key==="Escape"&&!busy)setDeleteImpact(null)}}>
+        <div className="bg-white rounded-xl shadow-xl max-w-lg w-full max-h-[90vh] overflow-y-auto p-5 sm:p-6">
+          <div className="flex items-start gap-3"><span className="p-2 bg-red-50 text-red-700 rounded-lg"><AlertTriangle size={22}/></span><div><h2 id="delete-student-title" className="font-bold text-lg text-red-800">Permanently delete {deleteImpact.name}?</h2><p className="text-sm text-gray-500 mt-1">Class {deleteImpact.className} · Section {deleteImpact.sectionName} · Roll {deleteImpact.rollNo??"—"}. This action cannot be undone.</p></div></div>
+          <div className="mt-4 space-y-3 text-sm">
+            <div className="rounded-lg border border-red-100 bg-red-50/70 p-3"><p className="font-semibold text-red-800 mb-1">Will be removed</p><p className="text-gray-700">Student profile, contacts, photo, parent access, academic records, {deleteImpact.marks} marks and {deleteImpact.attendanceDays} attendance days. The student cannot be reactivated. Private photo cleanup is retried automatically if storage is temporarily unavailable.</p></div>
+            <div className="rounded-lg border border-teal-100 bg-teal-50/70 p-3"><p className="font-semibold text-teal-800 mb-1">Will remain in accounting</p><p className="text-gray-700">Original receipts ({deleteImpact.feePayments} payment lines, Rs {deleteImpact.feeAmount.toLocaleString("en-NP",{minimumFractionDigits:2})}), fee notices ({deleteImpact.feeNotices}), stock entries ({deleteImpact.stockCharges}), refund history and payment evidence. No cash, stock balances or accounting vouchers will change.</p></div>
+            {deleteImpact.legacyAdmissions>0&&<div className="rounded-lg border border-amber-200 p-3 text-amber-800"><p className="font-semibold">Review older admission records</p><p className="text-xs mt-1">Select only records you have verified belong to this student. Unselected records are kept; a matching name alone is not proof.</p><div className="mt-2 max-h-40 overflow-auto space-y-2">{deleteImpact.legacyAdmissionCandidates.map(a=><label key={a.id} className="flex gap-2 items-start p-2 border border-amber-100 rounded bg-white"><input type="checkbox" checked={legacyAdmissionIds.includes(a.id)} onChange={e=>setLegacyAdmissionIds(ids=>e.target.checked?[...ids,a.id]:ids.filter(id=>id!==a.id))}/><span className="text-xs"><b>{a.studentName} · {a.applyingForGrade.name} · {a.academicYear.yearBS} B.S.</b><br/>Applied {a.appliedDate}; DOB {a.dateOfBirth||"—"}; Guardian {a.guardianName||"—"} {a.guardianPhone||""}</span></label>)}</div></div>}
+            {deleteImpact.blockers.length>0?<div role="alert" className="rounded-lg border border-amber-200 bg-amber-50 p-3"><p className="font-semibold text-amber-900">Resolve before deletion</p><ul className="list-disc pl-5 text-amber-800 mt-2 space-y-1">{deleteImpact.blockers.map(b=><li key={b}>{b}</li>)}</ul></div>:<>
+              <label className="block font-medium text-gray-700">Reason for deletion<textarea className="input mt-1 w-full" value={reason} onChange={e=>setReason(e.target.value)} maxLength={500} rows={2} placeholder="Enter reason"/></label>
+              <label className="block font-medium text-gray-700">Type <span className="text-red-700 font-semibold break-words">DELETE {deleteImpact.name}</span> to confirm<input autoFocus autoComplete="off" spellCheck={false} className="input mt-1 w-full" value={typed} onChange={e=>setTyped(e.target.value)}/></label>
+            </>}
+          </div>
+          <div className="flex gap-2 justify-end mt-5"><button disabled={busy} className="btn-ghost" onClick={()=>setDeleteImpact(null)}>Cancel</button><button disabled={busy||deleteImpact.blockers.length>0||typed.trim()!==`DELETE ${deleteImpact.name}`||!reason.trim()} className="rounded-lg bg-red-700 hover:bg-red-800 disabled:opacity-40 disabled:cursor-not-allowed text-white font-semibold px-4 py-2 text-sm" onClick={()=>void permanentDelete()}>{busy?"Deleting…":"Delete permanently"}</button></div>
+        </div>
+      </div>}
 
       {/* Browse by Grade/Section */}
       <div className="border-t border-gray-200 pt-6 mt-2">
@@ -168,7 +235,7 @@ export default function AccountantStudentSearchPage() {
               {students.map((s) => (
                 <tr
                   key={s.id}
-                  onClick={() => setSelectedStudent(s)}
+                  onClick={() => {setSelectedStudent(s);setDeleteImpact(null);setProfileEdit(false);}}
                   className={`border-t border-gray-100 cursor-pointer transition-colors ${selectedStudent?.id === s.id ? "bg-primary/5" : "hover:bg-surface"}`}
                 >
                   <td className="px-4 py-2 text-gray-400">{s.rollNo || "—"}</td>
@@ -177,7 +244,7 @@ export default function AccountantStudentSearchPage() {
                   <td className="px-4 py-2 text-gray-600">{s.guardianPhone || "—"}</td>
                   <td className="px-4 py-2">
                     <span className={`text-xs px-2 py-0.5 rounded-full ${s.status === "ACTIVE" ? "bg-emerald-50 text-emerald-700" : "bg-gray-100 text-gray-600"}`}>
-                      {s.status}
+                      {s.isActive?s.status:"DEACTIVATED"}
                     </span>
                   </td>
                 </tr>

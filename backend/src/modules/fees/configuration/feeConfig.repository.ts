@@ -107,7 +107,7 @@ export function saveOverride(tx: Prisma.TransactionClient, key: { studentId: str
 }
 
 export function findOverrideInSchool(tx: Prisma.TransactionClient, id: string, schoolId: string) {
-  return tx.studentFeeOverride.findFirst({ where: { id: id, academicYear: { schoolId } } });
+  return tx.studentFeeOverride.findFirst({ where: { id: id, academicYear: { schoolId }, student: { archivedAt: null } } });
 }
 
 export function updateOverride(tx: Prisma.TransactionClient, id: string, data: Prisma.StudentFeeOverrideUncheckedUpdateInput) {
@@ -128,7 +128,7 @@ export function listStudentCategoryRates(tx: Prisma.TransactionClient, key: { st
   return tx.feeStructure.findMany({
     where: {
       academicYearId: key.academicYearId, feeCategoryId: key.feeCategoryId,
-      grade: { sections: { some: { students: { some: { id: key.studentId } } } } },
+      grade: { sections: { some: { students: { some: { id: key.studentId, archivedAt: null } } } } },
     },
   });
 }
@@ -142,7 +142,7 @@ export function saveAssignment(tx: Prisma.TransactionClient, key: { studentId: s
 }
 
 export function findAssignmentInSchool(tx: Prisma.TransactionClient, id: string, schoolId: string) {
-  return tx.studentFeeAssignment.findFirst({ where: { id: id, academicYear: { schoolId }, feeCategory: { stockLabel: null } } });
+  return tx.studentFeeAssignment.findFirst({ where: { id: id, academicYear: { schoolId }, feeCategory: { stockLabel: null }, student: { archivedAt: null } } });
 }
 
 export function updateAssignment(tx: Prisma.TransactionClient, id: string, data: Prisma.StudentFeeAssignmentUncheckedUpdateInput) {

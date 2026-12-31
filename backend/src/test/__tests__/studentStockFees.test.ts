@@ -75,6 +75,7 @@ it("issues credit stock to a student once, shares fees and receipts, and reconci
   expect(await balances()).toMatchObject({ Cash:"1400.00", "School Fee Receipts Clearing":"-1000.00", "Student Stock Receivables":"600.00", "Stock Sales":"-1000.00", "Stock-in-Hand":"2400.00" });
   expect((await get("/accounting/fee-clearing",{date}).expect(200)).body.data.total).toBe("1000.00");
   expect((await issues())[0].linkedBalance).toBe("600.00");
+  await request(app).delete(`/students/${scope.studentId}/permanent`).set("Authorization",auth).send({confirm:"DELETE Aarav Rai",reason:"Unsettled"}).expect(409);
   expect(await notice()).toMatchObject({ grandTotal:1600,totalCurrent:1000,totalOther:600 });
   await post("/fees/payments/bulk",{...collection,requestKey:randomUUID(),items:[{feeCategoryId:sweaterFee,amount:401}]}).expect(409);
   await post("/fees/payments/bulk",{...collection,studentId:second.id,requestKey:randomUUID(),items:[{feeCategoryId:sweaterFee,amount:1}]}).expect(409);
@@ -102,6 +103,28 @@ it("issues credit stock to a student once, shares fees and receipts, and reconci
   expect(statements.trialBalance.difference).toBe("0.00");expect(statements.balanceSheet.difference).toBe("0.00");
   expect(await fixturePrisma.stockDocument.count({where:{schoolId:school.school.id}})).toBe(3);
   expect(await fixturePrisma.feePayment.count({where:{academicYearId:scope.academicYearId,stockSettlementJournalId:{not:null}}})).toBe(2);
+  // The same student has paid tuition and stock; preserve every posted transaction.
+  await fixturePrisma.student.update({where:{id:scope.studentId},data:{fatherPhone:"9800000001",motherPhone:"9800000002",fatherOccupation:"Demo",motherOccupation:"Demo",foodAllergy:"Synthetic allergy",governmentStudentId:"0000123",parentEmail:"parent@synthetic.test",transportationRequired:true,medicalCondition:"Synthetic condition",medicalDetails:"Synthetic details",guardianPhone:"9800000003",address:"Synthetic address"}});
+  const parent=await createTestUser(school.school.id,"PARENT",{email:"parent@archive-stock.test",isActive:false});
+  await fixturePrisma.parentStudent.create({data:{parentId:parent.id,studentId:scope.studentId}});
+  const beforeBooks=await balances(), beforeStock=await catalog();
+  const receiptCount=await fixturePrisma.feePayment.count({where:{studentId:scope.studentId}});
+  const journalCount=await fixturePrisma.accountingJournal.count({where:{schoolId:school.school.id}});
+  const impact=(await get(`/students/${scope.studentId}/delete-impact`).expect(200)).body.data;
+  expect(impact).toMatchObject({financialHistory:true,blockers:[]});
+  await request(app).delete(`/students/${scope.studentId}/permanent`).set("Authorization",admin).send({confirm:"DELETE Aarav Rai",reason:"QA"}).expect(403);
+  await request(app).delete(`/students/${scope.studentId}/permanent`).set("Authorization",auth).send({confirm:"DELETE Aarav Rai",reason:"Synthetic profile archive"}).expect(200);
+  const archived=await fixturePrisma.student.findUniqueOrThrow({where:{id:scope.studentId}});
+  expect(archived).toMatchObject({name:"Aarav Rai",isActive:false,rollNo:null,archivedAt:expect.any(Date),fatherPhone:null,motherPhone:null,fatherOccupation:null,motherOccupation:null,foodAllergy:null,governmentStudentId:null,parentEmail:null,transportationRequired:null,medicalCondition:null,medicalDetails:null,guardianPhone:null,address:null});
+  expect(await fixturePrisma.parentStudent.count({where:{studentId:scope.studentId}})).toBe(0);
+  expect(await balances()).toEqual(beforeBooks);
+  expect(await catalog()).toEqual(beforeStock);
+  expect(await fixturePrisma.accountingJournal.count({where:{schoolId:school.school.id}})).toBe(journalCount);
+  expect(await fixturePrisma.feePayment.count({where:{studentId:scope.studentId}})).toBe(receiptCount);
+  expect((await get("/fees/receipt/"+receipt.receiptNumber).expect(200)).body.data).toMatchObject({totalAmount:1400,student:{name:"Aarav Rai"},correctionOptions:[]});
+  await get(`/students/${scope.studentId}`).expect(404);
+  expect((await get("/students",{search:"Aarav"}).expect(200)).body.data).toEqual([]);
+  await post(`/students/${scope.studentId}/reactivate`,{}).expect(404);
   // The same core fee access remains, but issuing stock is Pro-only and accountant-only.
   await fixturePrisma.schoolSubscription.update({where:{schoolId:school.school.id},data:{paidPlan:"STANDARD"}});
   await post("/inventory/student-issues",{...issue,requestKey:randomUUID()}).expect(403);

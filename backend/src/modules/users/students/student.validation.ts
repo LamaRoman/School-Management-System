@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { profileFieldSchemas } from "./studentProfileFields";
 
 export const createStudentSchema = z.object({
   name: z.string().min(1),
@@ -11,6 +12,7 @@ export const createStudentSchema = z.object({
   motherName: z.string().optional(),
   guardianName: z.string().optional(),
   guardianPhone: z.string().optional(),
+  ...profileFieldSchemas,
   address: z.string().optional(),
   photo: z.string().optional(),
   sectionId: z.string().min(1),
@@ -44,8 +46,8 @@ export const studentQuerySchema = z.object({
 });
 
 export const permanentDeleteSchema = z.preprocess(
-  body => ({ confirm: typeof body?.["confirm"] === "string" ? body["confirm"] : "" }),
-  z.object({ confirm: z.string() }),
+  body => ({ confirm: typeof body?.["confirm"] === "string" ? body["confirm"] : "", reason: typeof body?.["reason"] === "string" ? body["reason"] : "", legacyAdmissionIds: body?.["legacyAdmissionIds"] ?? [] }),
+  z.object({ confirm: z.string().min(1).max(500), reason: z.string().trim().min(1).max(500), legacyAdmissionIds:z.array(z.string().min(1)).max(100) }),
 );
 
 export type StudentQuery = z.infer<typeof studentQuerySchema>;

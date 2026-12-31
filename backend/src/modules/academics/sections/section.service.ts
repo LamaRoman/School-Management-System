@@ -2,6 +2,7 @@ import { BusinessRuleError } from "../../../errors/BusinessRuleError";
 import { NotFoundError } from "../../../errors/NotFoundError";
 import { verifyGrade } from "../../schools/schoolScope";
 import * as sections from "./section.repository";
+import { withoutProfileFields } from "../../users/students/studentProfileFields";
 import type { CreateSection, UpdateSection } from "./section.validation";
 
 const sectionNotFound = "Section not found or access denied";
@@ -14,7 +15,8 @@ export async function list(schoolId: string, gradeId?: string) {
 export async function get(schoolId: string, id: string) {
   const section = await sections.find(schoolId, id);
   if (!section) throw new NotFoundError(sectionNotFound);
-  return section;
+  // The roster response is not the privileged student profile endpoint.
+  return { ...section, students: section.students.map(withoutProfileFields) };
 }
 
 export async function requireSection(schoolId: string, id: string) {

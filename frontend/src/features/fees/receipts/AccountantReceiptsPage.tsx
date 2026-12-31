@@ -75,7 +75,7 @@ function ReceiptContents({ receipt, showAudit = false }: { receipt: ReceiptDetai
       </dl>
       <p className="mt-3 text-right font-bold text-primary">Total {money(receipt.totalAmount)}</p>
       </> : (
-        <table aria-label="Fee billing table" className="mt-4 w-full table-fixed border-collapse text-left text-xs">
+        <table data-document-table aria-label="Fee billing table" className="mt-4 w-full table-fixed border-collapse text-left text-xs">
           <thead className="bg-teal-700 text-white"><tr><th scope="col" className="w-[49%] p-1.5">Fee particulars</th><th scope="col" className="w-[22%] p-1.5">Month</th><th scope="col" className="w-[29%] p-1.5 text-right">Amount (Rs)</th></tr></thead>
           <tbody>{receipt.items.map((item,i)=><tr key={i}><td className="border-b border-slate-200 p-1.5 break-words">{item.category}</td><td className="border-b border-slate-200 p-1.5 break-words">{item.paidMonth||"—"}{item.paidMonth&&receipt.advanceMonths?.includes(item.paidMonth)&&<span className="block text-[10px]">Advance</span>}</td><td className="border-b border-slate-200 p-1.5 text-right tabular-nums">{formatFeeAmount(item.amount)}</td></tr>)}</tbody>
           <tfoot><tr><td colSpan={3} className="pt-2"><div className="ml-auto flex w-2/3 justify-between gap-2 bg-teal-700 p-2 font-bold text-white"><span>TOTAL RECEIVED</span><span className="tabular-nums">{money(receipt.totalAmount)}</span></div></td></tr></tfoot>
@@ -223,7 +223,8 @@ function AccountantReceipts({ initialReceipt }: { initialReceipt: string }) {
   const [filters, setFilters] = useState(draft);
   const [page, setPage] = useState(1);
   const [selected, setSelected] = useState(initialReceipt);
-  const params = new URLSearchParams({ dashboard: "true", limit: "20", page: String(page) });
+  const pageSize = 10;
+  const params = new URLSearchParams({ dashboard: "true", limit: String(pageSize), page: String(page) });
   if (filters.search) params.set("search", filters.search.trim());
   if (filters.date) params.set("paymentDate", filters.date);
   const { data, error, mutate } = useSWR<{ payments: Payment[]; hasMore: boolean }>(`/accountant-reports/payment-history?${params}`);
@@ -310,11 +311,14 @@ function AccountantReceipts({ initialReceipt }: { initialReceipt: string }) {
             </table>
           </div>
         )}
-        {(page > 1 || data?.hasMore) && (
-          <div className="flex items-center justify-end gap-3 border-t border-slate-100 px-4 py-3 text-sm">
+        {data && !error && (
+          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 px-4 py-3 text-sm">
+            <span className="text-slate-600" aria-live="polite">{receipts.length ? `Showing ${(page - 1) * pageSize + 1}–${(page - 1) * pageSize + receipts.length} receipts` : "No receipts"}</span>
+            <div className="flex items-center gap-3">
             <button type="button" className="btn-outline text-xs" onClick={() => { setPage(page - 1); setSelected(""); }} disabled={page === 1}><ChevronLeft size={15} /> Previous</button>
             <span>Page {page}</span>
             <button type="button" className="btn-outline text-xs" onClick={() => { setPage(page + 1); setSelected(""); }} disabled={!data?.hasMore}>Next <ChevronRight size={15} /></button>
+            </div>
           </div>
         )}
       </section>

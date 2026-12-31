@@ -4,7 +4,7 @@ import { feeStartSelection } from "../billing/feeObligations.service";
 
 export function findInvoiceStudent(db: Prisma.TransactionClient | undefined, studentId: string, academicYearId: string) {
   return (db ?? prisma).student.findUniqueOrThrow({
-    where: { id: studentId },
+    where: { id: studentId, archivedAt: null },
     include: { feeStarts: feeStartSelection(academicYearId), section: { include: { grade: true } } },
   });
 }

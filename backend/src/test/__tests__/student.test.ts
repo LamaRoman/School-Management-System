@@ -27,6 +27,7 @@ import {
 // ─── Shared state ───────────────────────────────────────
 let ctx: Awaited<ReturnType<typeof seedSchoolContext>>;
 let adminToken: string;
+let accountantToken: string;
 
 beforeAll(async () => {
   await cleanDatabase();
@@ -42,6 +43,8 @@ beforeAll(async () => {
   });
   const loginResult = await loginAs("admin@studenttest.com");
   adminToken = loginResult.token;
+  await createTestUser(ctx.school.id,"ACCOUNTANT",{email:"accountant@studenttest.com"});
+  accountantToken=(await loginAs("accountant@studenttest.com")).token;
 });
 
 afterAll(async () => {
@@ -260,10 +263,11 @@ describe("DELETE /students/:id", () => {
     deleteStudentId = student.id;
   });
 
-  it("should deactivate a student (admin only)", async () => {
+  it("should deactivate a student (accountant only)", async () => {
+    await request(app).delete(`/students/${deleteStudentId}`).set("Authorization",authHeader(adminToken)).expect(403);
     await request(app)
       .delete(`/students/${deleteStudentId}`)
-      .set("Authorization", authHeader(adminToken))
+      .set("Authorization", authHeader(accountantToken))
       .expect(200);
 
     // Verify student is deactivated
@@ -311,7 +315,7 @@ describe("Multi-tenancy student isolation", () => {
   it("should not delete other school's student", async () => {
     await request(app)
       .delete(`/students/${otherStudentId}`)
-      .set("Authorization", authHeader(adminToken))
+      .set("Authorization", authHeader(accountantToken))
       .expect(404);
   });
 });

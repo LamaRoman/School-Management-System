@@ -20,6 +20,7 @@ export async function requireStudentAccess(req: Request, _res: Response, next: N
 }
 
 export async function list(req: Request, res: Response) {
+  res.set("Cache-Control", "private, no-store");
   const result = await students.list(getSchoolId(req), req.user!, studentQuerySchema.parse(req.query));
   if (!result) return sendSuccess(res, []);
   res.json({ data: result.rows, pagination: result.pagination });
@@ -63,11 +64,16 @@ export async function deactivate(req: Request, res: Response) {
   sendSuccess(res, { message: "Student deactivated" });
 }
 
+export async function reactivate(req: Request, res: Response) {
+  await students.reactivate(getSchoolId(req), req.params.id);
+  sendSuccess(res, { message: "Student reactivated" });
+}
+
 export async function getDeleteImpact(req: Request, res: Response) {
   sendSuccess(res, await students.getDeleteImpact(getSchoolId(req), req.params.id));
 }
 
 export async function remove(req: StudentRequest<PermanentDelete>, res: Response) {
-  const name = await students.remove(getSchoolId(req), req.user!.userId, req.params.id, req.body.confirm);
+  const name = await students.remove(getSchoolId(req), req.user!.userId, req.params.id, req.body.confirm, req.body.reason, req.body.legacyAdmissionIds);
   sendSuccess(res, { message: `${name} permanently deleted` });
 }
