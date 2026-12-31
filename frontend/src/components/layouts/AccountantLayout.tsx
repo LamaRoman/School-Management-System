@@ -24,12 +24,12 @@ import {
 const tabs = [
   { href: "/accountant", label: "Dashboard", icon: LayoutDashboard },
   { href: "/accountant/fees", label: "Fee Collection", icon: Banknote },
+  { href: "/accountant/reports", label: "Fee Reports", icon: FileBarChart },
   { href: "/accountant/parents", label: "Parent Portal", icon: UserPlus },
   { href: "/accountant/receipts", label: "Receipts", icon: Receipt },
   { href: "/accountant/students", label: "Students", icon: Search },
   { href: "/accountant/admissions", label: "Admissions", icon: UserPlus },
   { href: "/accountant/accounting", label: "Accounting", icon: BookOpen },
-  { href: "/accountant/reports", label: "Fee Reports", icon: FileBarChart },
   { href: "/accountant/notices", label: "Notices", icon: Megaphone },
   { href: "/accountant/excel-backup", label: "Excel Backup", icon: FileSpreadsheet },
 ];
