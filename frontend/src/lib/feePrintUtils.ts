@@ -70,8 +70,8 @@ export interface PrintableNotice extends Header {
   items?: PrintLine[]; otherItems?: PrintLine[];
 }
 export interface PrintableReceipt extends Header {
-  receiptNumber: string; externalReceipt?: string | null; printAllowed?: boolean; receivedFrom?: string;
-  paymentDate: string; paymentMethod: string; feeTiming?: string; advanceMonths?: string[];
+  receiptNumber: string; externalReceipt?: string | null; printAllowed?: boolean; receivedFrom?: string | null;
+  paymentDate: string; paymentMethod: string | null; feeTiming?: string; advanceMonths?: string[];
   items: PrintLine[]; totalAmount: number;
   corrections?: { category: string; paidMonth: string | null; amount: number; date: string | null }[];
 }
@@ -143,22 +143,26 @@ export function escapePrintText(value: unknown) {
     .replaceAll('"', "&quot;").replaceAll("'", "&#39;");
 }
 
-export function printReceipt(receipt: PrintableReceipt) {
-  if (receipt.printAllowed === false) {
-    alert(receipt.externalReceipt ? "External receipt recorded: " + receipt.externalReceipt : "Receipt printing is disabled.");
-    return;
-  }
+export function buildReceiptHtml(receipt: PrintableReceipt): string | null {
+  if (receipt.printAllowed === false) return null;
   const school = receipt.school || {};
   const student = receipt.student || {};
   const phoneLine = school.phone ? ` • ${escapePrintText(school.phone)}` : "";
   const corrections: { category: string; paidMonth: string | null; amount: number; date: string | null }[] = receipt.corrections ?? [];
 
-  const html = `<!DOCTYPE html>
+  return `<!DOCTYPE html>
 <html><head><meta charset="utf-8"><title>Receipt ${escapePrintText(receipt.receiptNumber)}</title>
 <style>
   ${baseStyles}
   @page { size: auto; margin: 10mm; }
-  body { max-width: 100%; padding: 0; }
+  body { max-width: 100%; padding: 12px; overflow-wrap: anywhere; }
+  .billing-table thead th, .billing-table .billing-total { background: #e6f3f1; color: #173f3b; border: 1px solid #0f766e; }
+  .billing-table .billing-total { width: min(100%, 280px); }
+  .receipt ul { padding-left: 1.25em; }
+  @media print {
+    body { padding: 0; print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+    .billing-table tr, .signatures { break-inside: avoid; }
+  }
   .receipt { max-width: 400px; margin: 0 auto; }
   .header { text-align: center; border-bottom: 2px solid #333; padding-bottom: 10px; margin-bottom: 12px; }
   .header h1 { font-size: 16px; margin-bottom: 2px; }
@@ -171,10 +175,10 @@ export function printReceipt(receipt: PrintableReceipt) {
   .total-row td { border-top: 2px solid #333; border-bottom: none; font-weight: 700; font-size: 12px; }
   .signatures { display: flex; justify-content: space-between; margin-top: 40px; }
   .sig { text-align: center; font-size: 10px; }
-  .sig-line { width: 100px; border-top: 1px solid #555; margin: 0 auto 3px; }
+  .sig-line { width: 100px; max-width: 100%; border-top: 1px solid #555; margin: 0 auto 3px; }
   .footer { text-align: center; margin-top: 16px; font-size: 9px; color: #999; }
 </style></head><body>
-<div class="receipt">
+<div class="receipt" lang="en">
   <div class="header">
     <h1>${escapePrintText(school.name || "School")}</h1>
     <h2>${escapePrintText(school.nameNp || "")}</h2>
@@ -207,7 +211,6 @@ export function printReceipt(receipt: PrintableReceipt) {
 </div>
 </body></html>`;
 
-  openPrintWindow(html);
 }
 
 // ─── INDIVIDUAL INVOICE ─────────────────────────────────

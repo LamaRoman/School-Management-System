@@ -1,3 +1,4 @@
+import { ReceiptDocument } from "./receipts/ReceiptDocument";
 import { FeeEmailDialog } from "./FeeEmailDialog";
 import DataState from "@/components/ui/DataState";
 import { allocateCollection, formatFeeAmount, remainingFee, sumFeeAmounts } from "@/lib/feeAmounts";
@@ -245,8 +246,8 @@ export function CollectionTab({ activeYear, grades, initialStudentId, readOnly, 
       </div>}
       {/* Receipt notification */}
       {receipt && (
-        <div className="card p-4 mb-4 border-2 border-emerald-300 bg-emerald-50">
-          <div className="flex items-center justify-between">
+        <div className="card p-4 mb-4">
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-emerald-200 bg-emerald-50 p-3">
             <div className="flex items-center gap-3">
               <Receipt size={20} className="text-emerald-600" />
               <div>
@@ -255,17 +256,14 @@ export function CollectionTab({ activeYear, grades, initialStudentId, readOnly, 
               </div>
             </div>
             <div className="flex gap-2">
-              {printableReceipt?.printAllowed === false ? (
-                <span className="text-xs">{printableReceipt.externalReceipt ? "External receipt · " + printableReceipt.externalReceipt : "Internal record only"}</span>
-              ) : printError ? (
-                <button onClick={() => void retryReceipt()} className="btn-outline text-xs">Retry loading print copy</button>
-              ) : (
-                <button disabled={!printableReceipt} onClick={() => printableReceipt && import("@/lib/feePrintUtils").then(({ printReceipt }) => printReceipt(printableReceipt))} className="btn-primary text-xs"><Printer size={14} /> Print Receipt</button>
-              )}
-              {canSendNotices && printableReceipt?.printAllowed !== false && printableReceipt && <FeeEmailDialog key={receipt.receiptNumber} target={{kind:"RECEIPT",receiptNumber:receipt.receiptNumber}}/>}
-              <button onClick={() => setReceipt(null)} className="btn-ghost text-xs"><X size={14} /></button>
+              {printableReceipt?.printAllowed === false && <span className="text-xs">{printableReceipt.externalReceipt ? "External receipt · " + printableReceipt.externalReceipt : "Internal record only"}</span>}
+              {printError && <button type="button" onClick={() => void retryReceipt()} className="btn-outline text-xs">Retry loading print copy</button>}
+              <button onClick={() => setReceipt(null)} className="btn-ghost text-xs" aria-label="Close receipt preview"><X size={14} /></button>
             </div>
           </div>
+          {!printableReceipt && !printError && <p role="status" className="mt-3 text-sm text-slate-600">Loading receipt preview…</p>}
+          {printableReceipt && !printError && printableReceipt.printAllowed !== false && <ReceiptDocument receipt={printableReceipt}
+            actions={canSendNotices ? <FeeEmailDialog key={receipt.receiptNumber} target={{kind:"RECEIPT",receiptNumber:receipt.receiptNumber}}/> : undefined} />}
         </div>
       )}
 

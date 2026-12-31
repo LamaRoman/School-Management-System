@@ -24,12 +24,23 @@ test("bulk compact slips retain the card and company footer for all notices",()=
  assert.equal((html().match(/www\.zentaralabs\.com/g)||[]).length,4);
 });
 test("receipt preserves original layout and uses the exact company footer",()=>{
- const {api,html}=setup();api.printReceipt({school,student,receiptNumber:"RCP-TEST",paymentDate:"2083/09/16",paymentMethod:"CASH",items:[{category:"Tuition",amount:1000,paidMonth:"Poush"}],totalAmount:1000});
+ const {api}=setup();const html=()=>api.buildReceiptHtml({school,student,receiptNumber:"RCP-TEST",paymentDate:"2083/09/16",paymentMethod:"CASH",items:[{category:"Tuition",amount:1000,paidMonth:"Poush"}],totalAmount:1000});
  assert.ok(html().includes('class="info-grid"'));assert.match(html(),/class="billing-table"/);assert.match(html(),/<tfoot>/);assert.ok(!html().includes('class="notice-student"'));
  assert.ok(html().includes("www.zentaralabs.com"));assert.ok(html().includes("1,000.00"));assert.ok(!html().includes("school.zentaralabs.com"));
 });
 
 test("noncash student credit settlement does not claim cash received",()=>{
- const {api,html}=setup();api.printReceipt({school,student,receiptNumber:"RCP-CREDIT",paymentDate:"2083/09/16",paymentMethod:"STUDENT_CREDIT",items:[{category:"Tuition",amount:600,paidMonth:"Poush"}],totalAmount:600});
+ const {api}=setup();const html=()=>api.buildReceiptHtml({school,student,receiptNumber:"RCP-CREDIT",paymentDate:"2083/09/16",paymentMethod:"STUDENT_CREDIT",items:[{category:"Tuition",amount:600,paidMonth:"Poush"}],totalAmount:600});
  assert.match(html(),/Student Credit Settlement/);assert.match(html(),/TOTAL CREDIT APPLIED/);assert.doesNotMatch(html(),/TOTAL RECEIVED/);
+});
+
+
+test("receipt print restrictions and monochrome-safe table survive shared preview",()=>{
+ const {api}=setup();
+ const receipt={school,student,receiptNumber:"RCP-TEST",paymentDate:"2083/09/16",paymentMethod:"CASH",items:[{category:"<script>alert(1)</script>",amount:1000,paidMonth:"Poush"}],totalAmount:1000};
+ assert.equal(api.buildReceiptHtml({...receipt,printAllowed:false}),null);
+ const html=api.buildReceiptHtml(receipt);
+ assert.doesNotMatch(html,/<script>/);assert.match(html,/&lt;script&gt;/);
+ assert.match(html,/color: #173f3b; border: 1px solid #0f766e/);assert.match(html,/print-color-adjust: exact/);
+ assert.match(html,/TOTAL RECEIVED/);assert.match(html,/1,000.00/);
 });
