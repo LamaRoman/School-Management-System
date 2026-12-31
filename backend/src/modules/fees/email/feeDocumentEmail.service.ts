@@ -14,6 +14,7 @@ import { BusinessRuleError } from "../../../errors/BusinessRuleError";
 import type { AuthPayload } from "../../auth/auth";
 import { getEntitlements } from "../../subscriptions/subscription.policy";
 import { feeDocumentBrand, renderFeeDocumentEmail, type FeeDocument } from "./feeDocumentEmail.template";
+import { whatsappContacts } from "./feeWhatsAppContact";
 import { emailConfigured, deliverFeeDocument } from "./feeDocumentEmail.transport";
 
 const id = z.string().min(1).max(140);
@@ -93,6 +94,19 @@ export async function previewDocument(schoolId:string,actor:AuthPayload,target:T
   return inSchoolTransaction(schoolId,async tx=>{
     const p=await prepare(tx,schoolId,target);
     return {document:p.document,fingerprint:p.fingerprint,recipients:canSend(actor)?p.recipients:[],suggestedRecipientId:canSend(actor)?p.suggestedRecipientId:null,canSend:canSend(actor)&&p.eligible&&emailConfigured(),eligible:p.eligible,configured:emailConfigured(),history:await history(tx,schoolId,target)};
+  });
+}
+// The WhatsApp composer is entirely manual: no delivery, provider call, or
+// successful-send audit record is claimed by this preview.
+export async function previewWhatsAppDocument(schoolId:string,actor:AuthPayload,target:Target) {
+  if (!canSend(actor)) throw new ForbiddenError("Only an authorized accountant may prepare WhatsApp fee documents.");
+  return inSchoolTransaction(schoolId,async tx=>{
+    const p=await prepare(tx,schoolId,target);
+    const profile=p.eligible?await tx.student.findFirst({
+      where:{id:p.studentId,...activeStudent(schoolId)},
+      select:{guardianName:true,guardianPhone:true,fatherName:true,fatherPhone:true,motherName:true,motherPhone:true},
+    }):null;
+    return {document:p.document,eligible:p.eligible,contacts:whatsappContacts(profile)};
   });
 }
 export async function sendDocument(schoolId:string,actor:AuthPayload,body:Send) {
