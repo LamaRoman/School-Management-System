@@ -1,9 +1,10 @@
 import type { Prisma } from "@prisma/client";
 import prisma from "../../../utils/prisma";
+import { profileFieldSelection } from "./studentProfileFields";
 import type { AssignRolls, BulkStudents, CreateStudent, UpdateStudent } from "./student.validation";
 
 function scopedStudent(schoolId: string, id: string) {
-  return { id, section: { grade: { academicYear: { schoolId } } } };
+  return { id, archivedAt: null, section: { grade: { academicYear: { schoolId } } } };
 }
 
 function scopedSection(schoolId: string, id: string) {
@@ -11,7 +12,7 @@ function scopedSection(schoolId: string, id: string) {
 }
 
 export function findStudentSection(studentId: string) {
-  return prisma.student.findUnique({ where: { id: studentId }, select: { sectionId: true } });
+  return prisma.student.findUnique({ where: { id: studentId, archivedAt: null }, select: { sectionId: true } });
 }
 
 export async function findTeacherId(userId: string) {
@@ -45,12 +46,13 @@ type RosterFilters = {
   search?: string;
   electiveId?: string;
   deactivated: boolean;
+  includeProfileFields: boolean;
 };
 
 export function list(schoolId: string, filters: RosterFilters, page: number, limit: number) {
-  const { sectionId, allowedSections, gradeId, search, electiveId, deactivated } = filters;
+  const { sectionId, allowedSections, gradeId, search, electiveId, deactivated, includeProfileFields } = filters;
   const where: Prisma.StudentWhereInput = {
-    isActive: !deactivated,
+    isActive: !deactivated, archivedAt: null,
     section: { gradeId, grade: { academicYear: { schoolId } } },
     name: search ? { contains: search, mode: "insensitive" } : undefined,
     sectionId: allowedSections ? { in: allowedSections } : sectionId,
@@ -66,6 +68,7 @@ export function list(schoolId: string, filters: RosterFilters, page: number, lim
       select: {
         id: true, name: true, nameNp: true, dateOfBirth: true, rollNo: true, symbolNumber: true,
         gender: true, fatherName: true, motherName: true, guardianName: true, guardianPhone: true,
+        ...profileFieldSelection(includeProfileFields),
         address: true, sectionId: true, isActive: true, status: true, createdAt: true, updatedAt: true,
         section: { include: { grade: { select: { name: true } } } },
       },
@@ -160,7 +163,7 @@ export function update(schoolId: string, id: string, input: Omit<UpdateStudent, 
 }
 
 export function listInSection(sectionId: string, studentIds: string[]) {
-  return prisma.student.findMany({ where: { id: { in: studentIds }, sectionId }, select: { id: true, name: true } });
+  return prisma.student.findMany({ where: { id: { in: studentIds }, sectionId, archivedAt: null }, select: { id: true, name: true } });
 }
 
 export function findOtherRollHolders(sectionId: string, assignedIds: string[], rolls: number[]) {
@@ -172,9 +175,9 @@ export function findOtherRollHolders(sectionId: string, assignedIds: string[], r
 
 export function assignRolls(sectionId: string, assignments: AssignRolls["assignments"], clearedIds: string[]) {
   return prisma.$transaction([
-    prisma.student.updateMany({ where: { id: { in: clearedIds }, sectionId }, data: { rollNo: null } }),
+    prisma.student.updateMany({ where: { id: { in: clearedIds }, sectionId, archivedAt: null }, data: { rollNo: null } }),
     ...assignments.map(({ studentId, rollNo }) =>
-      prisma.student.update({ where: { id: studentId, sectionId }, data: { rollNo } }),
+      prisma.student.update({ where: { id: studentId, sectionId, archivedAt: null }, data: { rollNo } }),
     ),
   ]);
 }

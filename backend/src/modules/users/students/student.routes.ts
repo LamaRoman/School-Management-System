@@ -9,6 +9,7 @@ import {
 
 const router = Router();
 const admin = authorize("ADMIN");
+const accountant = authorize("ACCOUNTANT");
 
 router.get("/", authenticate, controller.list);
 router.get("/:id", authenticate, controller.get);
@@ -18,8 +19,9 @@ router.post("/", authenticate, admin, controller.requireSchoolContext, validateB
 router.post("/bulk", authenticate, admin, controller.requireSchoolContext, validateBody(bulkStudentsSchema), controller.createBulk);
 router.put("/:id", authenticate, controller.requireStudentAccess, validateBody(updateStudentSchema), controller.update);
 router.post("/assign-rolls", authenticate, controller.requireSchoolContext, validateBody(assignRollsSchema), controller.assignRolls);
-router.delete("/:id", authenticate, admin, controller.deactivate);
-router.get("/:id/delete-impact", authenticate, admin, controller.getDeleteImpact);
-router.delete("/:id/permanent", authenticate, admin, controller.requireStudentAccess, validateBody(permanentDeleteSchema), controller.remove);
+router.delete("/:id", authenticate, accountant, controller.requireStudentAccess, controller.deactivate);
+router.post("/:id/reactivate", authenticate, accountant, controller.requireStudentAccess, controller.reactivate);
+router.get("/:id/delete-impact", authenticate, accountant, controller.requireStudentAccess, controller.getDeleteImpact);
+router.delete("/:id/permanent", authenticate, accountant, controller.requireStudentAccess, validateBody(permanentDeleteSchema), controller.remove);
 
 export default router;

@@ -165,6 +165,7 @@ export async function saveOverride(schoolId: string, data: ReturnType<typeof val
   };
   const override = await inTransaction(async tx => {
     await lockBooks(tx, schoolId);
+    if (!await tx.student.findFirst({where:{id:key.studentId,archivedAt:null,section:{grade:{academicYear:{schoolId}}}},select:{id:true}})) throw new NotFoundError("Student not found");
     const [scheduled, individual, existing] = await Promise.all([
       repository.listSectionCategoryRates(tx, { ...categoryScope, grade: { sections: { some: { id: student.sectionId } } } }),
       repository.findAssignment(tx, key),
@@ -211,6 +212,7 @@ export async function saveAssignment(schoolId: string, data: ReturnType<typeof v
   const rate = { amount: data.amount, frequency: data.frequency };
   const assignment = await inTransaction(async tx => {
     await lockBooks(tx, schoolId);
+    if (!await tx.student.findFirst({where:{id:key.studentId,archivedAt:null,section:{grade:{academicYear:{schoolId}}}},select:{id:true}})) throw new NotFoundError("Student not found");
     const [gradeStructures, existing] = await Promise.all([
       repository.listStudentCategoryRates(tx, key),
       repository.findAssignment(tx, key),

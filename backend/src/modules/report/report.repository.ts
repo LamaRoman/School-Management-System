@@ -8,7 +8,7 @@ export function findSection(sectionId: string, gradeId: string) {
 export function listSectionStudents(schoolId: string, academicYearId: string, sectionId: string, studentSelect: { id: true; name: true; rollNo: true; sectionId: true }) {
   return prisma.student.findMany({
     where: {
-      section: { grade: { academicYear: { schoolId } } },
+      archivedAt: null, section: { grade: { academicYear: { schoolId } } },
       OR: [
         { sectionId },
         {
@@ -28,7 +28,7 @@ export function listSectionStudents(schoolId: string, academicYearId: string, se
 export function listHistoricalCandidates(schoolId: string, academicYearId: string, gradeId: string, fromYear: Prisma.MarkWhereInput) {
   return prisma.student.findMany({
     where: {
-      section: { grade: { academicYear: { schoolId } } },
+      archivedAt: null, section: { grade: { academicYear: { schoolId } } },
       NOT: { section: { grade: { academicYearId } } },
       historicalPlacements: { none: { academicYearId } },
       OR: [

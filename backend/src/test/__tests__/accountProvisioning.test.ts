@@ -8,12 +8,14 @@ import {
   cleanDatabase,
   disconnectDatabase,
   seedSchoolContext,
+  createTestUser,
   loginAs,
   authHeader,
 } from "../helpers";
 
 let ctx: Awaited<ReturnType<typeof seedSchoolContext>>;
 let adminToken: string;
+let accountantToken: string;
 
 beforeAll(async () => {
   await cleanDatabase();
@@ -24,6 +26,8 @@ beforeAll(async () => {
   });
   const login = await loginAs("admin@provisioning.test", ctx.adminPassword);
   adminToken = login.token;
+  await createTestUser(ctx.school.id,"ACCOUNTANT",{email:"accountant@provisioning.test"});
+  accountantToken=(await loginAs("accountant@provisioning.test")).token;
 });
 
 afterAll(async () => {
@@ -248,7 +252,7 @@ describe("Deactivation is atomic", () => {
 
     await request(app)
       .delete(`/students/${created.body.data.id}`)
-      .set("Authorization", authHeader(adminToken));
+      .set("Authorization", authHeader(accountantToken)).expect(200);
 
     const student = await fixturePrisma.student.findUniqueOrThrow({ where: { id: created.body.data.id } });
     expect(student.isActive).toBe(false);
@@ -352,10 +356,9 @@ describe("Student registration without sign-in accounts", () => {
       data: { role: "STUDENT", email: "retired.student@provisioning.test", password: "unused", isActive: false,
         studentId, schoolId: ctx.school.id },
     });
-    await request(app).delete(`/students/${studentId}`).set("Authorization", auth()).expect(200);
-    const restored = await request(app).put(`/students/${studentId}`).set("Authorization", auth())
-      .send({ isActive: true }).expect(200);
-    expect(restored.body.data.isActive).toBe(true);
+    await request(app).delete(`/students/${studentId}`).set("Authorization", authHeader(accountantToken)).expect(200);
+    await request(app).post(`/students/${studentId}/reactivate`).set("Authorization", authHeader(accountantToken)).expect(200);
+    expect((await fixturePrisma.student.findUniqueOrThrow({where:{id:studentId}})).isActive).toBe(true);
     expect(await fixturePrisma.user.findUnique({ where: { id: user.id } })).toMatchObject({
       email: user.email, isActive: false,
     });

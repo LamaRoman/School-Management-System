@@ -8,11 +8,11 @@ import StudentPhotoPicker from "./photos/StudentPhotoPicker";
 import { api, getErrorMessage } from "@/lib/api";
 import { useGrades } from "@/hooks/useReferenceData";
 import toast from "react-hot-toast";
-import { Trash2, Edit2, X, Save, Search, UserPlus, UserMinus, RotateCcw } from "lucide-react";
+import { Edit2, X, Save, Search, UserPlus } from "lucide-react";
 import BSDatePicker from "@/components/ui/BSDatePicker";
-import { useConfirm } from "@/components/ui/ConfirmDialog";
+import { GovernmentStudentIdField, StudentProfileExtraFields, studentProfileExtraValues, type StudentProfileExtraData } from "./StudentProfileExtraFields";
 
-interface Student {
+interface Student extends StudentProfileExtraData {
   id: string; name: string; nameNp?: string; rollNo?: number;
   dateOfBirth?: string; gender?: string; fatherName?: string; motherName?: string;
   guardianPhone?: string; address?: string; isActive: boolean;
@@ -21,10 +21,9 @@ interface Student {
 
 // `photo` is undefined until the existing photo has been loaded for an edit, so a
 // save that happens before then omits the field and leaves the stored photo alone.
-const emptyForm = { name: "", nameNp: "", rollNo: undefined as number | undefined, dateOfBirth: "", gender: "", fatherName: "", motherName: "", guardianPhone: "", address: "", sectionId: "", photo: "" as string | undefined };
+const emptyForm = { ...studentProfileExtraValues(), name: "", nameNp: "", rollNo: undefined as number | undefined, dateOfBirth: "", gender: "", fatherName: "", motherName: "", guardianPhone: "", address: "", sectionId: "", photo: "" as string | undefined };
 
 export default function StudentsPage() {
-  const confirm = useConfirm();
   const router = useRouter();
   const { grades, loading: loadingGrades, error: gradesError, retry: reloadGrades } = useGrades();
   const [pickedSection, setPickedSection] = useState("");
@@ -86,7 +85,7 @@ export default function StudentsPage() {
     const version = ++photoVersion.current;
     setPhotoChanged(false);
     setReadingPhoto(false);
-    setForm({ name: s.name, nameNp: s.nameNp || "", rollNo: s.rollNo, dateOfBirth: s.dateOfBirth || "", gender: s.gender || "", fatherName: s.fatherName || "", motherName: s.motherName || "", guardianPhone: s.guardianPhone || "", address: s.address || "", sectionId: selectedSection, photo: undefined });
+    setForm({ ...studentProfileExtraValues(s), name: s.name, nameNp: s.nameNp || "", rollNo: s.rollNo, dateOfBirth: s.dateOfBirth || "", gender: s.gender || "", fatherName: s.fatherName || "", motherName: s.motherName || "", guardianPhone: s.guardianPhone || "", address: s.address || "", sectionId: selectedSection, photo: undefined });
     setEditId(s.id); setShowForm(true);
     editIdRef.current = s.id;
     try {
@@ -96,50 +95,8 @@ export default function StudentsPage() {
     } catch { /* leave photo undefined so a save doesn't clear it */ }
   };
 
-  const handleDelete = async (id: string) => {
-    if (!await confirm({ title: "Deactivate student", message: "The student will be deactivated and will not appear in active lists.", confirmLabel: "Deactivate", variant: "warning" })) return;
-    try { await api.delete(`/students/${id}`); toast.success("Student deactivated"); reloadStudents(); } catch (err) { toast.error(getErrorMessage(err)); }
-  };
-
-  const handleReactivate = async (s: Student) => {
-    try { await api.put(`/students/${s.id}`, { isActive: true }); toast.success(`${s.name} reactivated`); reloadStudents(); } catch (err) { toast.error(getErrorMessage(err)); }
-  };
-
-  // Irreversible. Says what will be erased, with this student's numbers, and needs the
-  // phrase typed; the server checks the phrase and that the student is deactivated too.
-  const handlePermanentDelete = async (s: Student) => {
-    let impact: { marks: number; attendanceDays: number; feePayments: number; feeAmount: number; parentPaymentProofs?: number };
-    try { impact = await api.get(`/students/${s.id}/delete-impact`); } catch (err) { toast.error(getErrorMessage(err)); return; }
-    if ((impact.parentPaymentProofs ?? 0) > 0) { toast.error("This student has parent payment evidence and must remain deactivated to preserve the financial audit trail."); return; }
-    if (impact.feePayments > 0) {
-      toast.error("This student has fee history and must remain deactivated to preserve their receipts.");
-      return;
-    }
-    const lines = [
-      `${s.name} and everything attached will be erased for good:`,
-      `• ${impact.marks} marks, ${impact.attendanceDays} days of attendance, report cards`,
-      "This cannot be undone.",
-    ];
-    if (!await confirm({ title: "Delete permanently", message: lines.join("\n"), confirmLabel: "Delete permanently", variant: "danger", typeToConfirm: "delete permanently" })) return;
-    try {
-      await api.delete(`/students/${s.id}/permanent`, { confirm: "delete permanently" });
-      toast.success(`${s.name} permanently deleted`);
-      reloadStudents();
-    } catch (err) { toast.error(getErrorMessage(err)); }
-  };
-
   const rowActions = (s: Student, size: number, pad: string) =>
-    showDeactivated ? (
-      <>
-        <button title="Reactivate" aria-label="Reactivate student" onClick={(e) => { e.stopPropagation(); handleReactivate(s); }} className={`${pad} hover:bg-emerald-50 rounded-lg text-gray-400 hover:text-emerald-600`}><RotateCcw size={size} /></button>
-        <button title="Delete permanently" aria-label="Delete student permanently" onClick={(e) => { e.stopPropagation(); handlePermanentDelete(s); }} className={`${pad} hover:bg-red-50 rounded-lg text-gray-400 hover:text-red-600`}><Trash2 size={size} /></button>
-      </>
-    ) : (
-      <>
-        <button title="Edit" aria-label="Edit student" onClick={(e) => { e.stopPropagation(); startEdit(s); }} className={`${pad} hover:bg-blue-50 rounded-lg text-gray-400 hover:text-blue-600`}><Edit2 size={size} /></button>
-        <button title="Deactivate" aria-label="Deactivate student" onClick={(e) => { e.stopPropagation(); handleDelete(s.id); }} className={`${pad} hover:bg-amber-50 rounded-lg text-gray-400 hover:text-amber-600`}><UserMinus size={size} /></button>
-      </>
-    );
+    !showDeactivated && <button title="Edit" aria-label="Edit student" onClick={(e) => { e.stopPropagation(); startEdit(s); }} className={`${pad} hover:bg-blue-50 rounded-lg text-gray-400 hover:text-blue-600`}><Edit2 size={size} /></button>;
 
   const filtered = students.filter((s) => s.name.toLowerCase().includes(search.trim().toLowerCase()) || String(s.rollNo ?? "").includes(search.trim()));
   const emptyMessage = search.trim() && students.length ? "No students match your search" : selectedSection ? (showDeactivated ? "No deactivated students in this section" : "No students in this section") : "Select a grade and section";
@@ -200,6 +157,7 @@ export default function StudentsPage() {
             <button onClick={() => { setShowForm(false); setEditId(null); editIdRef.current = null; }} className="text-gray-400 hover:text-gray-600"><X size={18} /></button>
           </div>
           <form onSubmit={handleSubmit} className="grid grid-cols-2 md:grid-cols-3 gap-4">
+            <div className="col-span-full max-w-sm"><GovernmentStudentIdField value={form.governmentStudentId} onChange={governmentStudentId=>setForm(current=>({...current,governmentStudentId}))} disabled={saving}/></div>
             <div><label className="label">Full Name *</label><input className="input" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} required /></div>
             <div><label className="label">Name (Nepali)</label><input className="input" value={form.nameNp} onChange={(e) => setForm({ ...form, nameNp: e.target.value })} /></div>
             <div><label className="label">Roll No</label><input type="number" className="input" value={form.rollNo || ""} onChange={(e) => setForm({ ...form, rollNo: parseInt(e.target.value) || undefined })} /></div>
@@ -212,7 +170,8 @@ export default function StudentsPage() {
             </div>
             <div><label className="label">Father&apos;s Name</label><input className="input" value={form.fatherName} onChange={(e) => setForm({ ...form, fatherName: e.target.value })} /></div>
             <div><label className="label">Mother&apos;s Name</label><input className="input" value={form.motherName} onChange={(e) => setForm({ ...form, motherName: e.target.value })} /></div>
-            <div><label className="label">Guardian Phone</label><input className="input" value={form.guardianPhone} onChange={(e) => setForm({ ...form, guardianPhone: e.target.value })} /></div>
+            <div><label className="label">Guardian Phone</label><input type="tel" className="input" value={form.guardianPhone} onChange={(e) => setForm({ ...form, guardianPhone: e.target.value })} /></div>
+            <StudentProfileExtraFields values={form} onChange={(key, value) => setForm(current => ({ ...current, [key]: value }))} disabled={saving} />
             <div><label className="label">Address</label><input className="input" value={form.address} onChange={(e) => setForm({ ...form, address: e.target.value })} /></div>
             <StudentPhotoPicker key={editId} photo={form.photo} processing={readingPhoto}
               disabled={saving} onProcessing={setReadingPhoto} onChange={photo => {

@@ -1,6 +1,7 @@
 import { env, hasWeakDevelopmentJwtSecret } from "./config/env";
 import app from "./app";
 import { purgeDueSchools } from "./modules/schools/schoolDeletion.service";
+import { processStudentPhotoCleanup } from "./modules/users/students/studentPhotoCleanup.service";
 import { cleanupExpiredAuthRecords } from "./modules/auth/auth";
 import logger from "./utils/logger";
 import { autoRecognitionConfig,msUntilNextRecognitionSweep } from "./modules/fees/accounting/autoFeeRecognition.config";
@@ -27,6 +28,7 @@ setInterval(() => {
 async function runSchoolDeletion(): Promise<void> {
   try {
     await purgeDueSchools();
+    await processStudentPhotoCleanup();
   } catch (err) {
     logger.error({ err }, "Scheduled school deletion failed");
   } finally {

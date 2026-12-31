@@ -34,7 +34,8 @@ export async function yearBackup(schoolId: string, academicYearId: string) {
     const studentScope = { section: { grade: { academicYear: { schoolId } } } };
     // Include promoted students through the recorded historical placement, never next-year placements.
     const studentSelect = { id: true, name: true, nameNp: true, rollNo: true, sectionId: true, symbolNumber: true, gender: true,
-      isActive: true, status: true, fatherName: true, motherName: true, guardianName: true, guardianPhone: true, address: true,
+      isActive: true, status: true, archivedAt: true, fatherName: true, motherName: true, guardianName: true, guardianPhone: true, address: true,
+      fatherPhone: true, motherPhone: true, fatherOccupation: true, motherOccupation: true, foodAllergy: true, governmentStudentId: true, parentEmail: true, transportationRequired: true, medicalCondition: true, medicalDetails: true,
       feeStarts: { where: scope, select: { month: true } } } as const;
     const [current, history, grades, sections, subjects, exams, assignments, teachers, daily, attendance, examAttendance, marks, results,
       observationCategories, observations, categories, structures, overrides, individualFees, routines, payments, notices] = await Promise.all([
@@ -63,7 +64,7 @@ export async function yearBackup(schoolId: string, academicYearId: string) {
     ]);
     const roster = new Map(current.map(s => [s.id, s]));
     for (const { student, sectionId, rollNo } of history) if (!roster.has(student.id)) roster.set(student.id, { ...student, sectionId, rollNo });
-    const students = [...roster.values()];
+    const students = [...roster.values()].map(s=>({...s,status:s.archivedAt?"ARCHIVED_FINANCIAL_REFERENCE":s.status}));
     const gradeBySection = new Map(sections.map(s => [s.id, s.gradeId]));
     const structureByGrade = groupByKey(structures, s=>s.gradeId);
     const assignmentsByStudent = groupByKey(individualFees, s=>s.studentId);
@@ -76,7 +77,9 @@ export async function yearBackup(schoolId: string, academicYearId: string) {
       const gradeId = gradeBySection.get(s.sectionId) ?? "";
       const obligations = feeObligations(structureByGrade.get(gradeId) ?? [], assignmentsByStudent.get(s.id) ?? [],
         overridesByStudent.get(s.id) ?? [], buildExamMonthMap(routineByGrade.get(gradeId) ?? []), s.feeStarts[0]?.month ?? 1);
-      const b = summarizeObligations(obligations, paidByStudent.get(s.id) ?? [], monthIndex);
+      const archiveDate=s.archivedAt?todayInNepalBS(s.archivedAt):null;
+      const archiveMonthIndex=archiveDate ? (archiveDate.slice(0,4)===year.yearBS?Number(archiveDate.slice(5,7))-1:archiveDate.slice(0,4)>year.yearBS?11:-1):monthIndex;
+      const b = summarizeObligations(obligations, paidByStudent.get(s.id) ?? [], Math.min(monthIndex,archiveMonthIndex));
       return { studentId:s.id, sectionId:s.sectionId, expected:b.expected, paidAllocated:b.paid, balance:b.balance, monthlyArrears:b.monthlyArrears };
     });
     // User accounts do not have an academic year. In a historical export include
@@ -87,8 +90,8 @@ export async function yearBackup(schoolId: string, academicYearId: string) {
       select: { id:true, role:true, email:true, teacherId:true, isActive:true },
     });
     const sheets = [
-      tab("Students","Placement for selected year; profile and contacts are latest recorded values.",["id","name","nameNp","rollNo","sectionId","symbolNumber","gender","isActive","status"],students),
-      tab("Guardians","Latest student guardian records, no account credentials.",["id","fatherName","motherName","guardianName","guardianPhone","address"],students),
+      tab("Students","Placement for selected year; archived financial references retain only accounting identity.",["id","name","nameNp","rollNo","sectionId","symbolNumber","gender","isActive","status","governmentStudentId","foodAllergy","transportationRequired","medicalCondition","medicalDetails"],students),
+      tab("Guardians","Latest student guardian records, no account credentials.",["id","fatherName","motherName","guardianName","guardianPhone","address","fatherPhone","motherPhone","fatherOccupation","motherOccupation","parentEmail"],students),
       tab("Teachers","Selected-year assigned teachers; active year includes unassigned teaching roster.",["id","name","nameNp","phone","email","isActive"],teachers),
       tab("Staff accounts","Current-year staff directory; historical accounts only when linked to selected-year teachers. No credentials.",["id","role","email","teacherId","isActive"],staff),
       tab("Teacher assignments","Assignments linked to selected-year classes.",["id","teacherId","sectionId","subjectId","isClassTeacher","isTemporary","expiresAt"],assignments),

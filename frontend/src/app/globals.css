@@ -66,3 +66,14 @@
   .no-print { display: none !important; }
   body { background: white; }
 }
+/* Consistent mint table headings across the operational web UI. Printed
+   documents use their own styles; preserve their intentional branding. */
+@media screen {
+  table:not([data-document-table]) > thead,
+  table:not([data-document-table]) > thead > tr,
+  table:not([data-document-table]) > thead > tr > th,
+  table:not([data-document-table]) > thead > tr > td {
+    background-color: #d8ebe5;
+    color: #234a45;
+  }
+}

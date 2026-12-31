@@ -7,7 +7,7 @@ export function findSectionForPlan(db: MarksImportDb, sectionId: string) {
     where: { id: sectionId },
     include: {
       grade: { include: { academicYear: { include: { school: { select: { name: true } } } }, subjects: true } },
-      students: { select: { id: true, name: true, rollNo: true } },
+      students: { where: { archivedAt: null }, select: { id: true, name: true, rollNo: true } },
       teachers: { where: { isClassTeacher: true }, include: { teacher: { select: { name: true } } } },
     },
   });
@@ -45,7 +45,7 @@ export function createStudent(tx: Prisma.TransactionClient, sectionId: string, n
 }
 
 export function findStudent(tx: Prisma.TransactionClient, sectionId: string, rollNo: number) {
-  return tx.student.findFirstOrThrow({ where: { sectionId, rollNo } });
+  return tx.student.findFirstOrThrow({ where: { sectionId, rollNo, archivedAt: null } });
 }
 
 export function upsertTheoryMark(

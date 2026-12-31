@@ -6,7 +6,7 @@ function gradeScope(schoolId: string) {
 }
 
 function studentScope(schoolId: string) {
-  return { section: gradeScope(schoolId) };
+  return { archivedAt: null, section: gradeScope(schoolId) };
 }
 
 export function listCategories(schoolId: string, gradeId: string) {

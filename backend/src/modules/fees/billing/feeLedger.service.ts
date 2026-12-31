@@ -207,7 +207,7 @@ export async function getReceipt(schoolId: string, params: { receiptNumber: stri
   const charges=params.canCorrect&&stockCategories.length?await repository.listReceiptStockCorrectionCharges(schoolId,first.studentId,first.academicYearId,stockCategories):[];
   const correctable=new Set(charges.filter(c=>c.feeCategory.feePayments.reduce((sum,p)=>sum.plus(p.amount),new Prisma.Decimal(0)).lte(c.amount)).map(c=>c.feeCategoryId));
   const hasReturnedStock=Boolean(params.canCorrect&&payments.some(p=>!p.deletedAt&&p.feeCategory.stockLabel&&!correctable.has(p.feeCategoryId)));
-  const correctionOptions = params.canCorrect ? payments.flatMap((p, index) =>
+  const correctionOptions = params.canCorrect && !first.student.archivedAt ? payments.flatMap((p, index) =>
     !p.deletedAt && (!p.feeCategory.stockLabel||correctable.has(p.feeCategoryId)) ? [{ paymentId: p.id, ...items[index] }] : [],
   ) : [];
   const totalAmount = payments.reduce((sum, p) => sum.plus(p.amount), new Prisma.Decimal(0)).toNumber();

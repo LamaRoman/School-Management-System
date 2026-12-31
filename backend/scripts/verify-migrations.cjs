@@ -69,7 +69,8 @@ async function verifyRuntimeGrants(prisma) {
       ('parent_payment_proofs', ARRAY['SELECT','INSERT','UPDATE']),
       ('parent_fee_notice_deliveries', ARRAY['SELECT','INSERT']),
       ('parent_report_overrides', ARRAY['SELECT','INSERT','UPDATE','DELETE']),
-      ('student_credit_entries', ARRAY['SELECT','INSERT'])
+      ('student_credit_entries', ARRAY['SELECT','INSERT']),
+      ('student_photo_cleanup', ARRAY['SELECT','INSERT','UPDATE','DELETE'])
     )
     SELECT current_user::text = ${appRole} AND EXISTS (
       SELECT 1 FROM pg_roles a, pg_roles b
@@ -95,6 +96,8 @@ async function verifyRuntimeGrants(prisma) {
     AND has_table_privilege(${purgeRole},'public.parent_payment_proofs','DELETE')
     AND has_table_privilege(${purgeRole},'public.parent_report_overrides','SELECT')
     AND has_table_privilege(${purgeRole},'public.parent_report_overrides','DELETE')
+    AND NOT has_table_privilege(current_user,'public.student_photo_cleanup','TRUNCATE')
+    AND NOT has_table_privilege(${purgeRole},'public.student_photo_cleanup','SELECT,INSERT,UPDATE,DELETE,TRUNCATE')
     AND NOT has_table_privilege(current_user,'public.student_credit_entries','UPDATE,DELETE,TRUNCATE')
     AND NOT has_table_privilege(${purgeRole},'public.student_credit_entries','SELECT,INSERT,UPDATE,DELETE,TRUNCATE')
     AND EXISTS (SELECT 1 FROM pg_class WHERE oid='public.student_credit_entries'::regclass AND relrowsecurity)

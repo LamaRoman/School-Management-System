@@ -21,7 +21,7 @@ const targetSchema = z.discriminatedUnion("kind", [
   z.object({kind:z.literal("RECEIPT"),receiptNumber:id}).strict(),
   z.object({kind:z.literal("NOTICE"),studentId:id,academicYearId:id,month:z.string().refine(m=>nepaliMonths.includes(m)),dueDate:z.string().max(10).optional()}).strict(),
 ]);
-export const sendDocumentSchema = z.object({target:targetSchema, guardianId:id, recipient:z.string().email().max(254), fingerprint:z.string().regex(/^[a-f0-9]{64}$/),requestKey:z.string().uuid()}).strict();
+export const sendDocumentSchema = z.object({target:targetSchema, guardianId:id, recipient:z.string().email().max(254), confirmRecordedContact:z.boolean().optional(), fingerprint:z.string().regex(/^[a-f0-9]{64}$/),requestKey:z.string().uuid()}).strict();
 export type Target = z.infer<typeof targetSchema>;
 type Send = z.infer<typeof sendDocumentSchema>;
 const hash = (value:unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
@@ -73,8 +73,17 @@ async function prepare(tx:Prisma.TransactionClient,schoolId:string,target:Target
   }
   // Scope both sides of the relation and require an active, accountant-verified guardian link.
   const linked=await tx.parentStudent.findMany({where:{studentId,student:activeStudent(schoolId),parent:{schoolId,role:"PARENT",parentPortalEnabled:true,isActive:true}},select:{relationship:true,parent:{select:{id:true,email:true}}},orderBy:{parentId:"asc"}});
-  const recipients=linked.map(l=>({id:l.parent.id,email:l.parent.email,relationship:l.relationship}));
-  return {document,recipients,eligible,fingerprint:hash(document),studentId};
+  const recipients: {id:string;email:string;relationship:string|null;recordedContact?:true}[] = linked.map(l=>({id:l.parent.id,email:l.parent.email,relationship:l.relationship}));
+  // A saved student contact is a manual-delivery suggestion, not a parent account
+  // or a verified guardian link. The current same-school record is checked again
+  // when reserving the send, and the accountant must explicitly confirm it.
+  const profile=await tx.student.findFirst({where:{id:studentId,...activeStudent(schoolId)},select:{parentEmail:true}});
+  const email=z.string().email().max(254).safeParse(profile?.parentEmail);
+  if (email.success && !recipients.some(r=>r.email.toLowerCase()===email.data.toLowerCase())) {
+    recipients.push({id:"profile-contact:"+studentId,email:email.data,relationship:null,recordedContact:true});
+  }
+  const suggestedRecipientId=email.success?recipients.find(r=>r.email.toLowerCase()===email.data.toLowerCase())?.id:null;
+  return {document,recipients,suggestedRecipientId,eligible,fingerprint:hash(document),studentId};
 }
 async function history(tx:Prisma.TransactionClient,schoolId:string,target:Target) {
   const rows=await tx.auditLog.findMany({where:{entity:auditEntity,entityId:docKey(target),user:{schoolId}},orderBy:{createdAt:"desc"},take:25});
@@ -83,7 +92,7 @@ async function history(tx:Prisma.TransactionClient,schoolId:string,target:Target
 export async function previewDocument(schoolId:string,actor:AuthPayload,target:Target) {
   return inSchoolTransaction(schoolId,async tx=>{
     const p=await prepare(tx,schoolId,target);
-    return {document:p.document,fingerprint:p.fingerprint,recipients:canSend(actor)?p.recipients:[],canSend:canSend(actor)&&p.eligible&&emailConfigured(),eligible:p.eligible,configured:emailConfigured(),history:await history(tx,schoolId,target)};
+    return {document:p.document,fingerprint:p.fingerprint,recipients:canSend(actor)?p.recipients:[],suggestedRecipientId:canSend(actor)?p.suggestedRecipientId:null,canSend:canSend(actor)&&p.eligible&&emailConfigured(),eligible:p.eligible,configured:emailConfigured(),history:await history(tx,schoolId,target)};
   });
 }
 export async function sendDocument(schoolId:string,actor:AuthPayload,body:Send) {
@@ -99,7 +108,8 @@ export async function sendDocument(schoolId:string,actor:AuthPayload,body:Send) 
     if (!staff?.school?.isActive || !access.features.includes("ACCOUNTANT") || !access.features.includes("PARENT_PORTAL") || access.readOnly) throw new ForbiddenError("Accountant email access unavailable.");
     const p=await prepare(tx,schoolId,body.target);
     const recipient=p.recipients.find(r=>r.id===body.guardianId && r.email===body.recipient);
-    if (!recipient) throw new ForbiddenError("That recipient is no longer linked. Refresh and select an active guardian.");
+    if (!recipient) throw new ForbiddenError("That recipient has changed or is no longer available. Refresh and select a current contact.");
+    if (recipient.recordedContact && body.confirmRecordedContact !== true) throw new BusinessRuleError("Verify the saved parent email address before sending.");
     if (!p.eligible) throw new BusinessRuleError("This document cannot be emailed.");
     if (body.fingerprint!==p.fingerprint) throw new ConflictError("The document changed. Review the updated amount before sending.");
     const existing=await tx.auditLog.findFirst({where:{id:auditId,entity:auditEntity,entityId:docKey(body.target),user:{schoolId}}});
@@ -110,14 +120,14 @@ export async function sendDocument(schoolId:string,actor:AuthPayload,body:Send) 
     }
     const cutoff=new Date(Date.now()-10*60*1000);
     const recent=await tx.auditLog.findMany({where:{entity:auditEntity,entityId:docKey(body.target),user:{schoolId},OR:[{createdAt:{gte:cutoff}},{detail:{path:["status"],equals:"UNKNOWN"}},{detail:{path:["status"],equals:"PENDING"}}]}});
-    const duplicate=recent.find(r=>{const d=detailOf(r.detail);return d.fingerprint===p.fingerprint&&d.guardianId===recipient.id&&d.status!=="REJECTED";});
+    const duplicate=recent.find(r=>{const d=detailOf(r.detail);return d.fingerprint===p.fingerprint&&d.guardianId===recipient.id&&d.recipient===recipient.email&&d.status!=="REJECTED";});
     if (duplicate) return {replayed:true as const,status:detailOf(duplicate.detail).status};
     const [daily,monthly]=await Promise.all([
       tx.auditLog.count({where:{entity:auditEntity,createdAt:{gte:new Date(Date.now()-day)}}}),
       tx.auditLog.count({where:{entity:auditEntity,createdAt:{gte:new Date(Date.now()-30*day)}}}),
     ]);
     if (daily>=configuredLimit("FEE_DOCUMENT_EMAIL_DAILY_LIMIT",25,100) || monthly>=configuredLimit("FEE_DOCUMENT_EMAIL_MONTHLY_LIMIT",500,3000)) throw new BusinessRuleError("Manual fee email limit reached. Print or send through the parent app instead.");
-    const detail={status:"PENDING",recipient:recipient.email,actor:staff.email,title:p.document.title,reference:p.document.reference,student:p.document.student.name,className:p.document.student.className+" "+p.document.student.section,period:p.document.period??null,amount:p.document.total,fingerprint:p.fingerprint,guardianId:recipient.id,document:p.document};
+    const detail={status:"PENDING",recipient:recipient.email,actor:staff.email,title:p.document.title,reference:p.document.reference,student:p.document.student.name,className:p.document.student.className+" "+p.document.student.section,period:p.document.period??null,amount:p.document.total,fingerprint:p.fingerprint,guardianId:recipient.id,recipientSource:recipient.recordedContact?"STUDENT_PROFILE":"LINKED_GUARDIAN",document:p.document};
     await tx.auditLog.create({data:{id:auditId,userId:actor.userId,entity:auditEntity,entityId:docKey(body.target),action:"FEE_DOCUMENT_EMAIL",detail:detail as unknown as Prisma.InputJsonObject}});
     return {replayed:false as const,detail,recipient:recipient.email,document:p.document};
   });

@@ -46,6 +46,7 @@ enum ResultStatus {
 // ─── SCHOOL ─────────────────────────────────────────────
 
 model School {
+  studentPhotoCleanupJobs StudentPhotoCleanup[]
   studentCredits StudentCreditEntry[]
   feeNotices FeeNotice[]
   parentFeeNoticeDeliveries ParentFeeNoticeDelivery[]
@@ -376,6 +377,8 @@ model GradingPolicy {
 // ─── STUDENT ────────────────────────────────────────────
 
 model Student {
+  archivedAt    DateTime? @map("archived_at")
+  admissions   Admission[]
   creditEntries StudentCreditEntry[]
   feeStarts StudentFeeStart[]
   feeNotices FeeNotice[]
@@ -390,6 +393,16 @@ model Student {
   motherName    String?  @map("mother_name")
   guardianName  String?  @map("guardian_name")
   guardianPhone String?  @map("guardian_phone")
+  fatherPhone         String? @map("father_phone")
+  motherPhone         String? @map("mother_phone")
+  fatherOccupation    String? @map("father_occupation")
+  motherOccupation    String? @map("mother_occupation")
+  foodAllergy         String? @map("food_allergy")
+  governmentStudentId String? @map("government_student_id")
+  parentEmail          String? @map("parent_email")
+  transportationRequired Boolean? @map("transportation_required")
+  medicalCondition     String? @map("medical_condition")
+  medicalDetails       String? @map("medical_details")
   address       String?
   photo         String?
   sectionId     String   @map("section_id")
@@ -1032,6 +1045,9 @@ model AdmissionPhoto {
 
 model Admission {
   pendingPhoto AdmissionPhoto?
+  studentId String? @map("student_id")
+  student Student? @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  @@index([studentId])
   id              String   @id @default(cuid())
   studentName     String   @map("student_name")
   studentNameNp   String?  @map("student_name_np")
@@ -1041,6 +1057,16 @@ model Admission {
   motherName      String?  @map("mother_name")
   guardianName    String?  @map("guardian_name")
   guardianPhone   String?  @map("guardian_phone")
+  fatherPhone         String? @map("father_phone")
+  motherPhone         String? @map("mother_phone")
+  fatherOccupation    String? @map("father_occupation")
+  motherOccupation    String? @map("mother_occupation")
+  foodAllergy         String? @map("food_allergy")
+  governmentStudentId String? @map("government_student_id")
+  parentEmail          String? @map("parent_email")
+  transportationRequired Boolean? @map("transportation_required")
+  medicalCondition     String? @map("medical_condition")
+  medicalDetails       String? @map("medical_details")
   address         String?
   previousSchool  String?  @map("previous_school")
   applyingForGradeId String @map("applying_for_grade_id")
@@ -1616,4 +1642,18 @@ model StudentCreditEntry {
   @@index([schoolId, studentId])
   @@index([schoolId, academicYearId])
   @@map("student_credit_entries")
+}
+
+// Internal durable task, removed only after private object cleanup succeeds.
+model StudentPhotoCleanup {
+  id String @id @default(cuid())
+  schoolId String @map("school_id")
+  studentId String @map("student_id")
+  objectKeys String[] @map("object_keys")
+  createdAt DateTime @default(now()) @map("created_at")
+  nextAttemptAt DateTime @default(now()) @map("next_attempt_at")
+  school School @relation(fields:[schoolId],references:[id],onDelete:Cascade)
+  @@unique([schoolId,studentId])
+  @@index([nextAttemptAt])
+  @@map("student_photo_cleanup")
 }

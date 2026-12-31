@@ -50,7 +50,7 @@ export function listOverviewAssignments(studentIds: string[], academicYearId: st
 
 export function findLedgerStudent(studentId: string, academicYearId: string) {
   return prisma.student.findUniqueOrThrow({
-    where: { id: studentId },
+    where: { id: studentId, archivedAt: null },
     include: { feeStarts: feeStartSelection(academicYearId), section: { include: { grade: true } } },
   });
 }
@@ -94,7 +94,7 @@ export function findReceiptPayments(schoolId: string, receiptNumber: string) {
   return prisma.feePayment.findMany({
     where: { receiptNumber: receiptNumber, academicYear: { schoolId } },
     include: {
-      student: { select: receiptStudentSelect },
+      student: { select: { ...receiptStudentSelect, archivedAt: true } },
       feeCategory: { select: { name: true, stockLabel:true } },
       academicYear: { select: { yearBS: true } },
     },

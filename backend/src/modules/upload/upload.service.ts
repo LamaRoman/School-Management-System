@@ -495,3 +495,26 @@ export async function purgeSchoolUploads(schoolId: string, requiresStorage: bool
     }
   }
 }
+
+export async function purgeStudentPhotoObjects(schoolId:string, studentId:string, objectKeys:string[]):Promise<void> {
+  if(!/^[A-Za-z0-9_-]+$/.test(schoolId)||!/^[A-Za-z0-9_-]+$/.test(studentId)) throw new Error("Invalid student media scope");
+  const config=getS3();if(!config)throw new Error("Private storage is temporarily unavailable");
+  const base=`students/${schoolId}/`,studentPrefix=`${base}${studentId}-`;
+  const validKey=(key:string)=>key.startsWith(base)&&/^[A-Za-z0-9_-]+\.(?:png|jpe?g|webp|gif)$/i.test(key.slice(base.length));
+  if(objectKeys.some(key=>!validKey(key)))throw new Error("Invalid student media key");
+  const exact=new Set(objectKeys), prefixes=[studentPrefix,...objectKeys.filter(k=>!k.startsWith(studentPrefix))];
+  for(const prefix of new Set(prefixes)){
+    let batches=0;
+    while(true){
+      if(++batches>100)throw new Error("Student photo cleanup will continue on the next retry");
+      let keyMarker:string|undefined,versionMarker:string|undefined;let found=false;
+      do{
+        const page=await config.client.send(new ListObjectVersionsCommand({Bucket:config.bucket,Prefix:prefix,KeyMarker:keyMarker,VersionIdMarker:versionMarker}));
+        const objects=[...(page.Versions??[]),...(page.DeleteMarkers??[])].filter(o=>o.Key&&validKey(o.Key)&&(o.Key.startsWith(studentPrefix)||exact.has(o.Key))).map(({Key,VersionId})=>({Key,VersionId}));
+        if(objects.length){const result=await config.client.send(new DeleteObjectsCommand({Bucket:config.bucket,Delete:{Objects:objects,Quiet:true}}));if(result.Errors?.length)throw new Error("Private photo removal did not complete");found=true;break;}
+        if(!page.IsTruncated)break; keyMarker=page.NextKeyMarker;versionMarker=page.NextVersionIdMarker;if(!keyMarker)throw new Error("Private photo listing incomplete");
+      }while(true);
+      if(!found)break;
+    }
+  }
+}

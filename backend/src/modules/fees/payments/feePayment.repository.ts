@@ -30,7 +30,7 @@ export function countPayments(where: Prisma.FeePaymentWhereInput) {
 
 export function findFeeStartStudent(tx: Prisma.TransactionClient, studentId: string, academicYearId: string, schoolId: string) {
   return tx.student.findFirst({
-    where: { id: studentId, section: { grade: { academicYearId, academicYear: { schoolId } } } },
+    where: { id: studentId, archivedAt: null, section: { grade: { academicYearId, academicYear: { schoolId } } } },
     select: { section: { select: { gradeId: true } }, feeStarts: feeStartSelection(academicYearId) },
   });
 }
@@ -96,7 +96,7 @@ export function listActiveNotices(tx: Prisma.TransactionClient, schoolId: string
 
 export function findReceiptStudent(tx: Prisma.TransactionClient, studentId: string, schoolId: string, academicYearId: string) {
   return tx.student.findFirst({
-    where: { id: studentId, section: { grade: { academicYear: { schoolId } } } },
+    where: { id: studentId, archivedAt: null, section: { grade: { academicYear: { schoolId } } } },
     select: { ...receiptStudentSelect, feeStarts: feeStartSelection(academicYearId), section: { select: { name: true, grade: { select: { id: true, name: true, academicYear: { select: { yearBS: true } } } } } } },
   });
 }
@@ -153,7 +153,7 @@ export function recordPaymentsAudit(tx: Prisma.TransactionClient, data: Prisma.A
 export function findPaymentForCorrection(tx: Prisma.TransactionClient, id: string, schoolId: string) {
   return tx.feePayment.findFirst({
     where: { id: id, academicYear: { schoolId } },
-    include: { feeCategory: { select: { stockLabel: true } } },
+    include: { feeCategory: { select: { stockLabel: true } }, student: { select: { archivedAt: true } } },
   });
 }
 

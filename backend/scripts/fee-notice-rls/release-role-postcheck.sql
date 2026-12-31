@@ -10,7 +10,8 @@ WITH wanted(table_name, privileges) AS (VALUES
  ('parent_portal_config',ARRAY['SELECT','INSERT','UPDATE']),
  ('parent_payment_proofs',ARRAY['SELECT','INSERT','UPDATE']),
  ('parent_report_overrides',ARRAY['SELECT','INSERT','UPDATE','DELETE']),
- ('student_credit_entries',ARRAY['SELECT','INSERT'])
+ ('student_credit_entries',ARRAY['SELECT','INSERT']),
+ ('student_photo_cleanup',ARRAY['SELECT','INSERT','UPDATE','DELETE'])
 )
 SELECT NOT EXISTS (
  SELECT 1 FROM wanted CROSS JOIN LATERAL unnest(privileges) AS p(privilege)
@@ -24,6 +25,8 @@ SELECT NOT EXISTS (
  AND NOT has_table_privilege(:'app_role','public.parent_payment_proofs','DELETE,TRUNCATE')
  AND NOT has_table_privilege(:'purge_role','public.parent_payment_proofs','INSERT,UPDATE,TRUNCATE')
  AND NOT has_table_privilege(:'purge_role','public.subscription_events','SELECT,INSERT,UPDATE,DELETE,TRUNCATE')
+ AND NOT has_table_privilege(:'app_role','public.student_photo_cleanup','TRUNCATE')
+ AND NOT has_table_privilege(:'purge_role','public.student_photo_cleanup','SELECT,INSERT,UPDATE,DELETE,TRUNCATE')
  AND NOT has_table_privilege(:'app_role','public.student_credit_entries','UPDATE,DELETE,TRUNCATE')
  AND NOT has_table_privilege(:'purge_role','public.student_credit_entries','SELECT,INSERT,UPDATE,DELETE,TRUNCATE')
  AND EXISTS (SELECT 1 FROM pg_class WHERE oid='public.student_credit_entries'::regclass AND relrowsecurity)

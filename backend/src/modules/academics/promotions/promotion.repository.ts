@@ -6,7 +6,7 @@ const sectionWithGrade = { section: { include: { grade: true } } } as const;
 const orderedSections = { sections: { orderBy: { name: "asc" } } } as const;
 
 function scopedStudent(schoolId: string, id: string) {
-  return { id, section: { grade: { academicYear: { schoolId } } } };
+  return { id, archivedAt: null, section: { grade: { academicYear: { schoolId } } } };
 }
 
 export function findStudent(schoolId: string, id: string) {
@@ -88,7 +88,7 @@ export function findGrade(schoolId: string, id: string) {
 
 export function listActiveStudents(schoolId: string, gradeId: string) {
   return prisma.student.findMany({
-    where: { section: { gradeId, grade: { academicYear: { schoolId } } }, status: "ACTIVE" },
+    where: { archivedAt: null, section: { gradeId, grade: { academicYear: { schoolId } } }, status: "ACTIVE" },
     include: { section: true },
     orderBy: [{ section: { name: "asc" } }, { rollNo: "asc" }],
   });
@@ -111,7 +111,7 @@ export function listTargetGrades(schoolId: string, yearId: string) {
 export function countSourceStudents(schoolId: string, gradeId: string, studentIds: string[]) {
   return prisma.student.count({
     where: {
-      id: { in: studentIds },
+      id: { in: studentIds }, archivedAt: null,
       section: { grade: { id: gradeId, academicYear: { schoolId } } },
     },
   });

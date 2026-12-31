@@ -99,13 +99,42 @@ it("emails a corrected receipt as net zero without leaking audit reason or actor
  expect(deliver.mock.calls[0][1].html).not.toContain("Internal correction detail only");
  expect(deliver.mock.calls[0][1].text).toContain("Net recorded: Rs 0.00");
 });
+it("suggests the same-school recorded parent contact after an explicit check, without auto-creating a guardian",async()=>{
+ const contact="saved-parent@synthetic.test",contactId="profile-contact:"+a.student.id;
+ await db.student.update({where:{id:a.student.id},data:{parentEmail:contact}});
+ const target={...notice(),month:"Jestha"};
+ const p=(await get(acc,target).expect(200)).body.data;
+ expect(p.suggestedRecipientId).toBe(contactId);
+ expect(p.recipients).toContainEqual({id:contactId,email:contact,relationship:null,recordedContact:true});
+ expect(p.recipients).toContainEqual({id:guardianId,email,relationship:"GUARDIAN"});
+ expect((await get(acc,receipt()).expect(200)).body.data.suggestedRecipientId).toBe(contactId);
+ expect((await get(admin,target).expect(200)).body.data.recipients).toEqual([]);
+ await get(other,target).expect(404);
+ const userCount=await db.user.count(), links=await db.parentStudent.count(), journals=await db.accountingJournal.count();
+ const body=payload(target,p,{guardianId:contactId,recipient:contact});
+ await post(acc,body).expect(400);
+ expect(deliver).not.toHaveBeenCalled();
+ await db.student.update({where:{id:a.student.id},data:{parentEmail:"updated-parent@synthetic.test"}});
+ await post(acc,{...body,confirmRecordedContact:true}).expect(403);
+ expect(deliver).not.toHaveBeenCalled();
+ await db.student.update({where:{id:a.student.id},data:{parentEmail:contact}});
+ await post(acc,{...body,confirmRecordedContact:true}).expect(200);
+ expect(deliver).toHaveBeenCalledTimes(1); expect(deliver.mock.calls[0][0]).toBe(contact);
+ await post(acc,{...body,confirmRecordedContact:true}).expect(200).expect(r=>expect(r.body.data.replayed).toBe(true));
+ expect(deliver).toHaveBeenCalledTimes(1);
+ expect(await db.user.count()).toBe(userCount); expect(await db.parentStudent.count()).toBe(links); expect(await db.accountingJournal.count()).toBe(journals);
+ await db.student.update({where:{id:a.student.id},data:{parentEmail:email}});
+ const duplicate=(await get(acc,target).expect(200)).body.data;
+ expect(duplicate.suggestedRecipientId).toBe(guardianId);expect(duplicate.recipients.filter((r:{email:string})=>r.email===email)).toHaveLength(1);
+ await db.student.update({where:{id:a.student.id},data:{parentEmail:null}});
+});
 it("blocks expired subscription and limits manual email sends",async()=>{
  const p=(await get(acc,receipt()).expect(200)).body.data;
  const prev=process.env.FEE_DOCUMENT_EMAIL_DAILY_LIMIT;
  process.env.FEE_DOCUMENT_EMAIL_DAILY_LIMIT="0";
  try{
   // A different document avoids the duplicate outcome. Use the next fee month.
-  const next={...notice(),month:"Jestha"};
+  const next={...notice(),month:"Ashadh"};
   const n=(await get(acc,next).expect(200)).body.data;
   await post(acc,payload(next,n)).expect(400);
  }finally{if(prev===undefined)delete process.env.FEE_DOCUMENT_EMAIL_DAILY_LIMIT;else process.env.FEE_DOCUMENT_EMAIL_DAILY_LIMIT=prev}

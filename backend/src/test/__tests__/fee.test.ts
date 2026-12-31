@@ -1305,3 +1305,18 @@ it("preserves fee receipt replay status, payment pagination, and private notice 
     total: 1, page: 1, pages: 1,
   });
 });
+
+it("paginates complete receipts ten at a time without splitting lines", async () => {
+  const school=await seedSchoolContext({schoolCode:"PAGE10",adminEmail:"admin@page10.test"});
+  await createTestUser(school.school.id,"ACCOUNTANT",{email:"accountant@page10.test"});
+  const auth=authHeader((await loginAs("accountant@page10.test")).token);
+  const category=await createTestFeeCategory(school.school.id,{name:"Pagination tuition"});
+  const extra=await createTestFeeCategory(school.school.id,{name:"Pagination food"});
+  await fixturePrisma.feePayment.createMany({data:Array.from({length:12},(_,i)=>[category.id,extra.id].map(feeCategoryId=>({studentId:school.student.id,academicYearId:school.year.id,feeCategoryId,amount:10,paymentDate:"2081/01/05",receiptNumber:`RCP-PAGE10-${String(i+1).padStart(6,"0")}`,createdAt:new Date(2026,0,1,0,i)}))).flat()});
+  const history=async(page:number)=>(await request(app).get("/accountant-reports/payment-history").query({dashboard:"true",page,limit:10}).set("Authorization",auth).expect(200)).body.data;
+  const first=await history(1),second=await history(2);
+  expect(first.hasMore).toBe(true);expect(second.hasMore).toBe(false);
+  expect(first.payments).toHaveLength(20);expect(second.payments).toHaveLength(4);
+  const a=new Set(first.payments.map((p:any)=>p.receiptNumber)),b=new Set(second.payments.map((p:any)=>p.receiptNumber));
+  expect(a.size).toBe(10);expect(b.size).toBe(2);expect([...a].every(n=>!b.has(n))).toBe(true);
+});

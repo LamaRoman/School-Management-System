@@ -301,6 +301,7 @@ export async function correctPayment(schoolId: string, ipAddress: string | undef
     await lockBooks(tx, schoolId);
     const payment = await repository.findPaymentForCorrection(tx, params.id, schoolId);
     if (!payment) throw new NotFoundError("Payment not found");
+    if (payment.student.archivedAt) throw new ConflictError("This receipt belongs to a deleted student. Preserve the historical receipt; use an authorized accounting adjustment if needed.");
     if (payment.deletedAt) throw new BusinessRuleError("Payment already deleted");
 
     if (payment.paymentMethod === studentCreditMethod) await assertCreditAccess(tx,schoolId,actor);

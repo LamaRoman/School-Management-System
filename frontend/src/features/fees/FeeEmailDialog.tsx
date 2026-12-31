@@ -8,7 +8,7 @@ type Target = {kind:"RECEIPT";receiptNumber:string}|{kind:"NOTICE";studentId:str
 type History = {id:string;status:string;recipient:string;actor:string;title:string;reference:string;amount:number;createdAt:string;completedAt?:string|null;student?:string;className?:string;document?:Preview["document"]};
 type Preview = {
   document:{title:string;reference:string;school:{name:string};student:{name:string;className:string;section:string};date:string;period?:string;dueDate?:string;lines:{category:string;amount:number;month?:string;correction?:boolean}[];total:number;totalLabel:string;note:string;brand:{website:string;phone:string|null}};
-  fingerprint:string;recipients:{id:string;email:string;relationship:string|null}[];canSend:boolean;eligible:boolean;configured:boolean;history:History[];
+  fingerprint:string;recipients:{id:string;email:string;relationship:string|null;recordedContact?:true}[];suggestedRecipientId?:string|null;canSend:boolean;eligible:boolean;configured:boolean;history:History[];
 };
 const money = (amount:number) => "Rs " + formatFeeAmount(amount);
 const statusLabel = (status:string) => ({ACCEPTED:"Accepted by email provider",REJECTED:"Not sent",UNKNOWN:"Delivery uncertain — check inbox before retrying",PENDING:"Send pending — check inbox before retrying"}[status]??status);
@@ -21,6 +21,7 @@ export function FeeEmailDialog({target,label="Email receipt"}:{target:Target;lab
   const [loading,setLoading]=useState(false);
   const [saving,setSaving]=useState(false);
   const [recipientId,setRecipientId]=useState("");
+  const [confirmedContact,setConfirmedContact]=useState(false);
   const [error,setError]=useState("");
   const [result,setResult]=useState("");
   const [requestKey,setRequestKey]=useState("");
@@ -33,21 +34,22 @@ export function FeeEmailDialog({target,label="Email receipt"}:{target:Target;lab
       Object.entries(target).forEach(([k,v])=>{if(v)query.set(k,v)});
       const data=await api.get<Preview>("/fees/document-email?"+query);
       setPreview(data);
-      setRecipientId(current=>data.recipients.some(r=>r.id===current)?current:data.recipients.length===1?data.recipients[0].id:"");
+      setConfirmedContact(false);
+      setRecipientId(current=>data.recipients.some(r=>r.id===current)?current:data.suggestedRecipientId??(data.recipients.length===1?data.recipients[0].id:""));
     }catch(e){setPreview(null);setError(getErrorMessage(e,"Could not load the document."))}
     finally{setLoading(false)}
   };
   const open=()=>{
     if(busy.current)return;
-    setPreview(null);setResult("");setCompleted(false);setRecipientId("");setRequestKey(crypto.randomUUID());
+    setPreview(null);setResult("");setCompleted(false);setRecipientId("");setConfirmedContact(false);setRequestKey(crypto.randomUUID());
     dialog.current?.showModal();void load();
   };
   const submit=async(e:FormEvent)=>{
     e.preventDefault();
-    if(!preview?.canSend||!selected||busy.current||completed)return;
+    if(!preview?.canSend||!selected||busy.current||completed||(selected.recordedContact&&!confirmedContact))return;
     busy.current=true;setSaving(true);setError("");
     try{
-      const response=await api.post<{status:string;replayed:boolean}>("/fees/document-email",{target,guardianId:selected.id,recipient:selected.email,fingerprint:preview.fingerprint,requestKey});
+      const response=await api.post<{status:string;replayed:boolean}>("/fees/document-email",{target,guardianId:selected.id,recipient:selected.email,confirmRecordedContact:selected.recordedContact?confirmedContact:undefined,fingerprint:preview.fingerprint,requestKey});
       setResult(statusLabel(response.status)+(response.replayed?" (existing request; no duplicate sent).":"."));
       setCompleted(response.status!=="REJECTED");
       if(response.status==="REJECTED")setRequestKey(crypto.randomUUID());
@@ -89,14 +91,15 @@ export function FeeEmailDialog({target,label="Email receipt"}:{target:Target;lab
             <div className="mt-3 border-t pt-3 text-center text-xs text-slate-600">Powered by <span className="font-serif text-base font-bold text-primary">Zentara <span lang="ne" className="text-red-700">शिक्षा</span></span><br/>{preview.document.brand.website.replace("https://","")}{preview.document.brand.phone&&" · "+preview.document.brand.phone}</div>
           </div>
           {preview.canSend? <label className="mt-4 block text-sm font-semibold">Email recipient
-            <select className="input mt-1 w-full" required value={recipientId} disabled={saving||completed} onChange={e=>{setRecipientId(e.target.value);setRequestKey(crypto.randomUUID())}}><option value="">Select linked guardian</option>{preview.recipients.map(r=><option key={r.id} value={r.id}>{r.email}{r.relationship?" · "+r.relationship:""}</option>)}</select>
-            {!preview.recipients.length&&<span className="block mt-2 text-xs text-slate-600">No active guardian is linked. Verify the guardian in Parent Portal first.</span>}
+            <select className="input mt-1 w-full" required value={recipientId} disabled={saving||completed} onChange={e=>{setRecipientId(e.target.value);setConfirmedContact(false);setRequestKey(crypto.randomUUID())}}><option value="">Select parent email or linked guardian</option>{preview.recipients.map(r=><option key={r.id} value={r.id}>{r.email}{r.recordedContact?" · Saved student contact":r.relationship?" · "+r.relationship:""}</option>)}</select>
+            {!preview.recipients.length&&<span className="block mt-2 text-xs text-slate-600">No parent email is saved and no active guardian is linked. Update the student profile or Parent Portal first.</span>}
           </label>:<p className="mt-4 text-sm text-slate-600">{!preview.eligible?"This document is not eligible for email.":!preview.configured?"Email delivery is not configured.":"Email history is read-only for this account."}</p>}
+          {preview.canSend&&selected?.recordedContact&&<label className="mt-3 flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900"><input type="checkbox" className="mt-1" required checked={confirmedContact} disabled={saving||completed} onChange={e=>setConfirmedContact(e.target.checked)}/> I have verified this saved parent email is the intended recipient. This does not create a parent account.</label>}
           <details className="mt-4" open={preview.history.length>0}>
             <summary className="cursor-pointer text-sm font-semibold">Email history ({preview.history.length})</summary>
             {preview.history.length===0?<p className="mt-2 text-xs text-slate-600">No emails recorded.</p>:<ul className="mt-2 space-y-2 text-xs">{preview.history.map(h=><li key={h.id} className="rounded border bg-slate-50 p-3 break-words"><p className="font-semibold">{statusLabel(h.status)} · {money(h.amount)}</p><p>{h.recipient}</p><p>{h.student} {h.className} · {h.title} {h.reference}</p><p>By {h.actor} · {dateTime(h.createdAt)}</p>{h.completedAt&&<p>Outcome recorded: {dateTime(h.completedAt)}</p>}{h.document&&<details className="mt-1"><summary className="cursor-pointer">View sent details</summary><ul className="mt-1">{h.document.lines.map((l,i)=><li key={i}>{l.category}{l.month&&" ("+l.month+")"} · {money(l.amount)}</li>)}</ul><p>{h.document.totalLabel}: {money(h.document.total)}</p></details>}</li>)}</ul>}
           </details>
-          {preview.canSend&&<div className="mt-5 flex justify-end"><button type="submit" className="btn-primary text-sm" disabled={saving||loading||!selected||completed}>{saving?"Sending…":"Confirm and send email"}</button></div>}
+          {preview.canSend&&<div className="mt-5 flex justify-end"><button type="submit" className="btn-primary text-sm" disabled={saving||loading||!selected||completed||(selected.recordedContact&&!confirmedContact)}>{saving?"Sending…":"Confirm and send email"}</button></div>}
         </>}
       </form>
     </dialog>
