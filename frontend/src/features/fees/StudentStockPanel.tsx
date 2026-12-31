@@ -110,7 +110,7 @@ export function StudentStockPanel({ studentId, academicYearId, studentName, disa
       {open && <div className="mt-4 space-y-4 border-t pt-4">
         <form className="space-y-3" onSubmit={issue}>
           <div className="flex flex-wrap items-baseline justify-between gap-2"><h4 className="font-semibold text-primary">Issue items to {studentName}</h4><span className="text-xs text-slate-600">{formatBSDateLong(getTodayBS())}</span></div>
-          <p className="text-sm text-slate-600">Confirm only when items are handed to the student. Stock decreases and a one-time charge appears below. No cash is recorded until payment.</p>
+          <p className="text-sm text-slate-600">Add requested items to the student’s fees. Stock becomes unavailable for other sales and a one-time charge appears below. If the parent changes their mind before taking or paying for an item, remove its unpaid charge from the fee list.</p>
           {catalog.error && <p role="alert" className="text-sm text-red-700">Could not load stock. <button type="button" className="underline" onClick={() => void catalog.mutate()}>Retry</button></p>}
           {rows.map((line, index) => <div key={line.key} className="grid gap-2 rounded-lg border border-slate-200 p-3 sm:grid-cols-[minmax(0,2fr)_1fr_1fr_0.8fr_auto] sm:items-end">
             <label className="label">Stock item {index + 1}<select required disabled={busy || disabled} className="input mt-1 w-full" value={line.itemId} onChange={e => setLine(line.key, { itemId: e.target.value })}>

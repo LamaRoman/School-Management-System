@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { app, fixturePrisma as db, cleanDatabase, disconnectDatabase, seedSchoolContext, createTestUser, createTestFeeCategory, loginAs, authHeader } from "../helpers";
 import { todayInNepalBS } from "../../modules/fees/payments/feeReceiptDate.service";
 import * as transport from "../../modules/fees/email/feeDocumentEmail.transport";
+import { normalizeWhatsAppPhone } from "../../modules/fees/email/feeWhatsAppContact";
 import { renderFeeDocumentEmail } from "../../modules/fees/email/feeDocumentEmail.template";
 const configured=jest.spyOn(transport,"emailConfigured").mockReturnValue(true);
 const deliver=jest.spyOn(transport,"deliverFeeDocument").mockResolvedValue({status:"ACCEPTED",providerId:"mock-provider-id"});
@@ -128,6 +129,37 @@ it("suggests the same-school recorded parent contact after an explicit check, wi
  expect(duplicate.suggestedRecipientId).toBe(guardianId);expect(duplicate.recipients.filter((r:{email:string})=>r.email===email)).toHaveLength(1);
  await db.student.update({where:{id:a.student.id},data:{parentEmail:null}});
 });
+it("prepares an accountant-only WhatsApp contact preview without sending or writing accounting",async()=>{
+ const target={...notice(),month:"Jestha"};
+ const wa=(auth:string,t:Record<string,string>)=>request(app).get("/fees/document-whatsapp").set("Authorization",auth).query(t);
+ await db.student.update({where:{id:a.student.id},data:{guardianName:"QA Guardian",guardianPhone:"9800000001",fatherName:"QA Father",fatherPhone:"+977 9800000002",motherName:"QA Mother",motherPhone:"not a phone"}});
+ const before={payments:await db.feePayment.count(),journals:await db.accountingJournal.count(),audits:await db.auditLog.count({where:{entity:"FeeDocumentEmail"}})};
+ const result=(await wa(acc,target).expect(200)).body.data;
+ expect(result.document.total).toBeGreaterThan(0);
+ expect(result.contacts).toEqual([{id:"guardian",name:"QA Guardian",relationship:"Guardian",number:"9779800000001"},{id:"father",name:"QA Father",relationship:"Father",number:"9779800000002"}]);
+ const paid=(await wa(acc,receipt()).expect(200)).body.data;
+ expect(paid.document.title).toBe("Voided fee receipt");
+ expect(paid.document.total).toBe(0);
+ expect(paid.contacts).toEqual(result.contacts);
+ expect((await wa(acc,target).expect(200)).headers["cache-control"]).toBe("private, no-store");
+ await request(app).get("/fees/document-whatsapp").query(target).expect(401);
+ await wa(admin,target).expect(403);await wa(teacher,target).expect(403);await wa(parentToken,target).expect(403);
+ await wa(other,target).expect(404);await wa(other,receipt()).expect(404);
+ await db.student.update({where:{id:a.student.id},data:{guardianPhone:null,fatherPhone:null,motherPhone:null}});
+ expect((await wa(acc,target).expect(200)).body.data.contacts).toEqual([]);
+ expect(deliver).not.toHaveBeenCalled();
+ expect(await db.feePayment.count()).toBe(before.payments);
+ expect(await db.accountingJournal.count()).toBe(before.journals);
+ expect(await db.auditLog.count({where:{entity:"FeeDocumentEmail"}})).toBe(before.audits);
+});
+it("normalizes only well-formed Nepal mobile and explicit international contacts",()=>{
+ expect(normalizeWhatsAppPhone("98 0000-0001")).toBe("9779800000001");
+ expect(normalizeWhatsAppPhone("009779800000001")).toBe("9779800000001");
+ expect(normalizeWhatsAppPhone("+61 (400) 000-001")).toBe("61400000001");
+ expect(normalizeWhatsAppPhone("example.com")).toBeNull();
+ expect(normalizeWhatsAppPhone("+9779800000001?text=x")).toBeNull();
+ expect(normalizeWhatsAppPhone("400000001")).toBeNull();
+});
 it("blocks expired subscription and limits manual email sends",async()=>{
  const p=(await get(acc,receipt()).expect(200)).body.data;
  const prev=process.env.FEE_DOCUMENT_EMAIL_DAILY_LIMIT;
@@ -140,6 +172,7 @@ it("blocks expired subscription and limits manual email sends",async()=>{
  }finally{if(prev===undefined)delete process.env.FEE_DOCUMENT_EMAIL_DAILY_LIMIT;else process.env.FEE_DOCUMENT_EMAIL_DAILY_LIMIT=prev}
  await db.schoolSubscription.update({where:{schoolId:a.school.id},data:{periodStart:new Date(Date.now()-20*86400000),periodEnd:new Date(Date.now()-10*86400000),graceDays:0}});
  await post(acc,payload(receipt(),p)).expect(403);
+ await request(app).get("/fees/document-whatsapp").set("Authorization",acc).query(receipt()).expect(403);
  expect(deliver).not.toHaveBeenCalled();
 });
 it("escapes document markup and omits internal correction reasons and actor",async()=>{

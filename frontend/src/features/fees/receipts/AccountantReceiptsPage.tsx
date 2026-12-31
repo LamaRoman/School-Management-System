@@ -11,6 +11,7 @@ import { CalendarDays, ChevronDown, ChevronLeft, ChevronRight, Search } from "lu
 import BSDatePicker from "@/components/ui/BSDatePicker";
 import { formatBSDateLong, getTodayBS } from "@/lib/bsDate";
 import { FeeEmailDialog } from "../FeeEmailDialog";
+import { FeeWhatsAppDialog } from "../FeeWhatsAppDialog";
 import { ReceiptDocument } from "./ReceiptDocument";
 import { groupReceipts, type Payment } from "./accountantReceipts";
 
@@ -173,7 +174,7 @@ function ReceiptPreview({ number, onClose }: { number: string; onClose: () => vo
       {!data && !error && <p role="status" className="text-sm text-slate-500">Loading receipt…</p>}
       {data && <>
         {data.printAllowed === false ? <ReceiptContents receipt={data} showAudit /> : <>
-          {!error && <ReceiptDocument receipt={data} actions={<FeeEmailDialog key={number} target={{kind:"RECEIPT",receiptNumber:number}} label="Email receipt" />} />}
+          {!error && <ReceiptDocument receipt={data} actions={<><FeeEmailDialog key={number} target={{kind:"RECEIPT",receiptNumber:number}} label="Email receipt" /><FeeWhatsAppDialog key={"wa-"+number} target={{kind:"RECEIPT",receiptNumber:number}}/></>} />}
           {!!data.corrections?.length && <details className="mt-4 rounded-lg border border-slate-200 p-3" open>
             <summary className="cursor-pointer font-semibold text-primary">Payment correction history</summary>
             <ReceiptContents receipt={data} showAudit />
