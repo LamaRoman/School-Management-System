@@ -18,15 +18,13 @@ export function CancelStockIssueButton({studentId,academicYearId,categoryId,labe
   const version=useRef(0);
   const key=useRef<{signature:string,key:string}|null>(null);
   const [target,setTarget]=useState<Target|null>(null);
-  const [reason,setReason]=useState("");
   const [loading,setLoading]=useState(false);
   const [saving,setSaving]=useState(false);
-  const [confirmed,setConfirmed]=useState(false);
   const [error,setError]=useState("");
 
   async function open() {
     const current=++version.current;
-    setTarget(null);setReason("");setConfirmed(false);setError("");setLoading(true);key.current=null;
+    setTarget(null);setError("");setLoading(true);key.current=null;
     dialog.current?.showModal();
     try {
       const query=new URLSearchParams({studentId,academicYearId,feeCategoryId:categoryId});
@@ -42,13 +40,13 @@ export function CancelStockIssueButton({studentId,academicYearId,categoryId,labe
     finally{if(version.current===current)setLoading(false)}
   }
 
-  function close(){if(pending.current)return;version.current++;dialog.current?.close();setTarget(null);setConfirmed(false)}
+  function close(){if(pending.current)return;version.current++;dialog.current?.close();setTarget(null)}
 
   async function submit(event:FormEvent<HTMLFormElement>){
     event.preventDefault();
-    if(!target||!reason.trim()||!confirmed||pending.current||disabled)return;
+    if(!target||pending.current||disabled)return;
     pending.current=true;setSaving(true);setError("");
-    const payload={studentId,academicYearId,reason:reason.trim(),unpaidOnly:true,lines:[{originalLineId:target.lineId,quantity:target.quantity}]};
+    const payload={studentId,academicYearId,reason:"Unpaid issuance cancelled: items returned or never handed out",unpaidOnly:true,lines:[{originalLineId:target.lineId,quantity:target.quantity}]};
     const signature=JSON.stringify(payload);
     if(key.current?.signature!==signature)key.current={signature,key:crypto.randomUUID()};
     try{
@@ -65,15 +63,13 @@ export function CancelStockIssueButton({studentId,academicYearId,categoryId,labe
     <dialog ref={dialog} className="m-auto w-[calc(100%-2rem)] max-w-lg rounded-xl bg-white p-5 text-slate-800 shadow-xl backdrop:bg-slate-900/40" aria-label="Cancel stock issuance" onCancel={e=>{e.preventDefault();close()}}>
       <form onSubmit={submit}>
         <h3 className="text-lg font-bold text-primary">Cancel stock issuance</h3>
-        <p className="mt-2 text-sm text-slate-600">Use this only if the stock was issued by mistake or the items have been physically returned. It records a stock return and reverses the unpaid charge; it does not erase accounting history.</p>
+        <p className="mt-2 text-sm text-slate-600">Confirm only if the items were returned or never handed out. Stock will be restored and the unpaid charge reversed.</p>
         {loading&&<p role="status" className="mt-4 text-sm">Finding original stock issue…</p>}
         {error&&<p role="alert" className="mt-3 rounded-lg bg-red-50 p-3 text-sm text-red-700">{error}</p>}
         {target&&<>
           <div className="mt-4 rounded-lg bg-teal-50 p-3 text-sm"><p className="font-semibold">{target.itemName} × {target.quantity}</p><p className="text-xs text-slate-600">{target.reference}</p><p className="mt-2 font-semibold">Remove outstanding charge: Rs {formatFeeAmount(Number(target.amount))}</p></div>
-          <label className="mt-4 block text-sm font-semibold">Reason<input required maxLength={250} className="input mt-1 w-full" value={reason} disabled={saving} onChange={e=>setReason(e.target.value)}/></label>
-          <label className="mt-4 flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900"><input type="checkbox" required checked={confirmed} disabled={saving} onChange={e=>setConfirmed(e.target.checked)}/> I confirm the items were returned or never handed out, so they can be restored to stock.</label>
         </>}
-        <div className="mt-5 flex justify-end gap-2"><button type="button" className="btn-outline text-sm" disabled={saving} onClick={close}>Close</button>{target&&<button type="submit" className="btn-primary text-sm" disabled={saving||disabled||!confirmed||!reason.trim()}>{saving?"Recording…":"Cancel issuance"}</button>}</div>
+        <div className="mt-5 flex justify-end gap-2"><button type="button" className="btn-outline text-sm" disabled={saving} onClick={close}>Close</button>{target&&<button type="submit" className="btn-primary text-sm" disabled={saving||disabled}>{saving?"Recording…":"Return & cancel"}</button>}</div>
       </form>
     </dialog>
   </>;
