@@ -6,6 +6,9 @@ import { autoRecognizeReceipt } from "../accounting/autoFeeRecognition.service";
 import { postFeeReceipt } from "../accounting/feeAccounting.service";
 import { normalizeReceiptDate,todayInNepalBS } from "./feeReceiptDate.service";
 import { Prisma } from "@prisma/client";
+import { studentCreditMethod, assertCreditAccess, creditBalance, recordCredit } from "../../inventory/studentCredit.service";
+import { studentStockRole } from "../../inventory/studentStockCharges.service";
+import { atMonth } from "../billing/feeTimeline.service";
 import { NotFoundError } from "../../../errors/NotFoundError";
 import { ConflictError } from "../../../errors/ConflictError";
 import { BusinessRuleError } from "../../../errors/BusinessRuleError";
@@ -71,6 +74,10 @@ export async function correctFeeStart(schoolId: string, actor: AuthPayload, para
     if (startMonthFor(student) !== previousMonth) throw new ConflictError("Refresh the ledger before correcting the start month.");
     if (month === previousMonth) return;
     const where = { studentId, academicYearId };
+    const charges = await repository.listAssignmentsForStart(tx, where);
+    if (charges.some(assignment => assignment.frequency === "STOCK" &&
+      Array.from({ length: month - 1 }, (_, index) => index + 1).some(index => (atMonth(assignment, index)?.amount ?? 0) > 0)))
+      throw new ConflictError("The fee start cannot move past a posted student stock charge.");
     const notice = await repository.findEarlierNotice(tx, { ...where, schoolId, cancelledAt: null, month: { in: nepaliMonths.slice(0, month - 1) } });
     if (notice) throw new ConflictError("Review and cancel earlier fee notices first.");
     const payments = await repository.listPaymentsForStart(tx, where);
@@ -125,6 +132,8 @@ async function findMatchingReceipt(
 export async function collectPayments(schoolId: string, ipAddress: string | undefined, actor: AuthPayload, body: z.infer<typeof validation.collectPaymentsSchema>, transaction?: Prisma.TransactionClient) {
   const { studentId, academicYearId, paymentDate, paymentMethod, remarks, receivedFrom, noticeReference, externalReceipt, requestKey, confirmedRepeatOf, items } = body;
   const date = normalizeReceiptDate(paymentDate);
+  const usesCredit = paymentMethod === studentCreditMethod;
+  if (usesCredit && (date !== todayInNepalBS() || externalReceipt)) throw new BusinessRuleError("Apply student refund credit today, without a cash receipt reference.");
   assertPostingDate(date);
   const amount = items.reduce((sum, item) => sum.plus(item.amount), new Prisma.Decimal(0));
   if (!amount.greaterThan(0)) throw new BusinessRuleError("The receipt total must be positive.");
@@ -148,6 +157,10 @@ export async function collectPayments(schoolId: string, ipAddress: string | unde
       return { receiptNumber: prior.feeReceiptNumber, createdCount: 0 };
     }
 
+    if (usesCredit) {
+      await assertCreditAccess(tx,schoolId,actor);
+      if (amount.gt(await creditBalance(tx,schoolId,studentId))) throw new ConflictError("Payment exceeds this student’s available refund credit.");
+    }
     const notices = await repository.listActiveNotices(tx, schoolId, studentId, academicYearId);
     const selected = notices.find(n => n.reference === noticeReference);
     if (noticeReference && !selected) throw new ConflictError("Notice does not belong to this student and year.");
@@ -178,7 +191,25 @@ export async function collectPayments(schoolId: string, ipAddress: string | unde
       throw new ConflictError("Cannot collect fees for months before this student's fee start.");
     }
     const balances = await paymentBalances(tx, student.section.grade.id, academicYearId, assignments, overrides, payments, startMonthFor(student));
-    const categoryNames = new Map(categories.map(category => [category.id, category.name]));
+    const categoryNames = new Map(categories.map(category => [category.id, category.stockLabel ?? category.name]));
+    const stockCategories = new Set(categories.filter(category => category.stockLabel !== null).map(category => category.id));
+    const stockItems = items.filter(item => stockCategories.has(item.feeCategoryId));
+    if (stockItems.length) {
+      const linkedCharges = await tx.studentFeeAssignment.findMany({
+        where: { studentId, academicYearId, feeCategoryId: { in: [...stockCategories] }, frequency: "STOCK" },
+        select: { feeCategoryId: true, stockIssueLine: { select: { schoolId: true, document: { select: {
+          journal: { select: { postingDate: true } }, returns: { select: { journal: { select: { postingDate: true } } } },
+          partyLedger: { select: { inventoryRole: true } },
+        } } } } },
+      });
+      if (linkedCharges.length !== stockCategories.size || linkedCharges.some(charge => !charge.stockIssueLine ||
+        charge.stockIssueLine.schoolId !== schoolId || charge.stockIssueLine.document.partyLedger.inventoryRole !== studentStockRole))
+        throw new ConflictError("This student stock charge is not linked to a stock issue in this school.");
+      if (stockItems.some(item => item.paidMonth) || linkedCharges.some(charge => {
+        const doc = charge.stockIssueLine!.document;
+        return doc.journal.postingDate > date || doc.returns.some(row => row.journal.postingDate > date);
+      })) throw new ConflictError("Stock charges must be paid against the existing issue, on or after its latest transaction date.");
+    }
     for (const item of items) {
       const key = feeAllocationKey(item.feeCategoryId, item.paidMonth ?? null);
       const balance = balances.get(key) ?? 0;
@@ -218,10 +249,30 @@ export async function collectPayments(schoolId: string, ipAddress: string | unde
       ...paymentData, schoolId, createdById, receiptNumber,
       requestKey: postingKey, requestHash, amount,
     });
+    if (usesCredit) await recordCredit(tx,schoolId,scope,journal.id,"APPLICATION",amount.negated(),"Applied to fees · "+receiptNumber);
+    // One receipt or noncash credit settlement for the whole payment. Transfer only the stock portion
+    // from fee clearing to the already-booked inventory receivable, never to income again.
+    let stockSettlementJournalId: string | undefined;
+    if (stockItems.length) {
+      const [clearing, receivable] = await Promise.all([
+        repository.findClearingLedger(tx, schoolId),
+        tx.accountingLedger.findUniqueOrThrow({ where: { schoolId_inventoryRole: { schoolId, inventoryRole: studentStockRole } }, select: { id: true } }),
+      ]);
+      const stockAmount = stockItems.reduce((sum, item) => sum.plus(item.amount), new Prisma.Decimal(0));
+      const zero = new Prisma.Decimal(0);
+      const settlement = await createJournal(tx, {
+        schoolId, kind: "JOURNAL", postingDate: date, createdById, narration: "Student stock settlement · " + receiptNumber,
+        requestKey: "student-stock-settlement:" + receiptNumber, requestHash,
+        lines: [{ ledgerId: clearing.id, debit: stockAmount, credit: zero },
+          { ledgerId: receivable.id, debit: zero, credit: stockAmount }],
+      });
+      stockSettlementJournalId = settlement.id;
+    }
     const created = await Promise.all(items.map(item => repository.createPayment(tx, {
         ...sourceByFee.get(feeAllocationKey(item.feeCategoryId, item.paidMonth ?? null)), externalReceipt,
         ...paymentData, feeCategoryId: item.feeCategoryId, amount: item.amount, paidMonth: item.paidMonth ?? null, receiptNumber,
         receiptCategoryName: categoryNames.get(item.feeCategoryId), receiptStudent, receiptSchool,
+        ...(stockCategories.has(item.feeCategoryId) ? { stockSettlementJournalId } : {}),
       })));
     await repository.recordPaymentsAudit(tx, created.map(payment => ({
         userId: createdById, action: "PAYMENT_CREATED", entity: "FeePayment", entityId: payment.id,
@@ -246,13 +297,22 @@ export async function collectPayments(schoolId: string, ipAddress: string | unde
 
 export async function correctPayment(schoolId: string, ipAddress: string | undefined, actor: AuthPayload, params: { id: string; reason: string }) {
   const userId = actor.userId;
-  const result = await inTransaction(async tx => {
+  const result = await inSchoolTransaction(schoolId,async tx => {
     await lockBooks(tx, schoolId);
     const payment = await repository.findPaymentForCorrection(tx, params.id, schoolId);
     if (!payment) throw new NotFoundError("Payment not found");
     if (payment.deletedAt) throw new BusinessRuleError("Payment already deleted");
 
+    if (payment.paymentMethod === studentCreditMethod) await assertCreditAccess(tx,schoolId,actor);
+    if (payment.feeCategory.stockLabel) {
+      const charge=await tx.studentFeeAssignment.findFirst({where:{studentId:payment.studentId,academicYearId:payment.academicYearId,feeCategoryId:payment.feeCategoryId},select:{amount:true,feeCategory:{select:{feePayments:{where:{deletedAt:null},select:{amount:true}}}}}});
+      if (!charge || charge.feeCategory.feePayments.reduce((sum,p)=>sum.plus(p.amount),new Prisma.Decimal(0)).gt(charge.amount))
+        throw new ConflictError("This stock payment has already generated a return credit. Preserve the original receipt and use the audited refund workflow.");
+    }
     const original = payment.receiptNumber ? await repository.findOriginalJournal(tx, schoolId, payment.receiptNumber) : null;
+    if (payment.feeCategory.stockLabel && (!original || !payment.stockSettlementJournalId || original.lines.length !== 2))
+      throw new ConflictError("Stock receipt accounting requires review before correction.");
+    if(payment.paymentMethod===studentCreditMethod && (!original || original.lines.length!==2)) throw new ConflictError("Credit settlement accounting requires review.");
     const correctionDate = todayInNepalBS();
     let reversalVoucherNumber: number | undefined;
     if (original && payment.amount > 0) {
@@ -261,7 +321,14 @@ export async function correctPayment(schoolId: string, ipAddress: string | undef
       const lines = original.lines.map(line => line.debit.greaterThan(0)
         ? { ledgerId: line.ledgerId, debit: zero, credit: amount }
         : { ledgerId: line.ledgerId, debit: amount, credit: zero });
-      if (payment.recognitionJournalId) {
+      if (payment.stockSettlementJournalId) {
+        const [receivable, clearing] = await Promise.all([
+          tx.accountingLedger.findUniqueOrThrow({ where: { schoolId_inventoryRole: { schoolId, inventoryRole: studentStockRole } }, select: { id: true } }),
+          repository.findClearingLedger(tx, schoolId),
+        ]);
+        // Cash is reversed by the original two lines; reopen the stock receivable.
+        lines.push({ ledgerId: receivable.id, debit: amount, credit: zero }, { ledgerId: clearing.id, debit: zero, credit: amount });
+      } else if (payment.recognitionJournalId) {
         const [income, clearing] = await Promise.all([
           repository.findIncomeLedger(tx, schoolId, payment.feeCategoryId),
           repository.findClearingLedger(tx, schoolId),
@@ -275,6 +342,7 @@ export async function correctPayment(schoolId: string, ipAddress: string | undef
         requestHash: createHash("sha256").update(payment.id).digest("hex"),
         lines,
       });
+      if (payment.paymentMethod===studentCreditMethod) await recordCredit(tx,schoolId,{studentId:payment.studentId,academicYearId:payment.academicYearId},reversal.id,"APPLICATION_REVERSAL",amount,params.reason);
       reversalVoucherNumber = reversal.number;
     }
     await repository.markPaymentCorrected(tx, payment.id, correctionDate);

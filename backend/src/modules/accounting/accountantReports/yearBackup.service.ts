@@ -123,14 +123,16 @@ export async function yearBackup(schoolId: string, academicYearId: string) {
     const dateRange = { gte: year.startDate?.replace(/-/g,"/") || `${year.yearBS}/01/01`, lte: year.endDate?.replace(/-/g,"/") || `${year.yearBS}/12/32` };
     const journalWhere = { schoolId, postingDate:dateRange };
     if (features.includes("ACCOUNTING")) {
-      const [journals, lines, ledgers] = await Promise.all([
+      const [journals, lines, ledgers, credits] = await Promise.all([
         tx.accountingJournal.findMany({ where:journalWhere, select:{id:true,number:true,kind:true,postingDate:true,narration:true,feeReceiptNumber:true,fiscalRef:true} }),
         tx.accountingLine.findMany({ where:{schoolId,journal:journalWhere},select:{id:true,journalId:true,ledgerId:true,position:true,debit:true,credit:true} }),
         tx.accountingLedger.findMany({ where:{schoolId,lines:{some:{journal:journalWhere}}},select:{id:true,code:true,name:true,group:true} }),
+        tx.studentCreditEntry.findMany({where:{schoolId,academicYearId},select:{id:true,studentId:true,academicYearId:true,journalId:true,kind:true,amount:true,reason:true,refundMethod:true,reversesRefundId:true}}),
       ]);
       sheets.push(tab("Journals","Posting-date range of selected year (B.S.).",["id","number","kind","postingDate","narration","feeReceiptNumber","fiscalRef"],journals),
         tab("Journal lines","NPR decimal amounts stored exactly as text.",["id","journalId","ledgerId","position","debit","credit"],lines),
         tab("Ledgers","Ledgers referenced by selected-year journals.",["id","code","name","group"],ledgers));
+      if(credits.length)sheets.push(tab("Student refund credits","Signed credit movements; positive creates credit, negative applies or refunds it.",["id","studentId","academicYearId","journalId","kind","amount","reason","refundMethod","reversesRefundId"],credits));
     }
     if(features.includes("INVENTORY")) {
       const [documents,lines,items]=await Promise.all([

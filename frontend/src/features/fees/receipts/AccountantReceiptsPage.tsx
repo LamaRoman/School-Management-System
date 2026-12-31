@@ -11,6 +11,7 @@ import { api, getErrorMessage } from "@/lib/api";
 import { CalendarDays, ChevronDown, ChevronLeft, ChevronRight, Printer, Search } from "lucide-react";
 import BSDatePicker from "@/components/ui/BSDatePicker";
 import { formatBSDateLong, getTodayBS } from "@/lib/bsDate";
+import { FeeEmailDialog } from "../FeeEmailDialog";
 import { groupReceipts, type Payment } from "./accountantReceipts";
 
 interface CorrectionOption { paymentId: string; category: string; paidMonth: string | null; amount: number }
@@ -20,6 +21,7 @@ interface ReceiptDetail {
   printAllowed?: boolean;
   externalReceipt?: string | null;
   receiptNumber: string;
+  brand?: {website:string;phone:string|null};
   school: { name?: string; nameNp?: string; address?: string; phone?: string };
   student: { name: string; className: string; section: string; rollNo: number | null };
   paymentDate: string;
@@ -32,12 +34,13 @@ interface ReceiptDetail {
   corrections?: { category: string; paidMonth: string | null; amount: number; date: string | null }[];
   correctionHistory?: CorrectionHistory[];
   correctionOptions?: CorrectionOption[];
+  hasReturnedStock?:boolean;
 }
 
 const money = (amount: number) => `Rs ${formatFeeAmount(amount)}`;
 const displayDate = (date: string) => formatBSDateLong(date.replaceAll("-", "/"));
 function paymentMethod(value: string | null) {
-  const names: Record<string, string> = { CASH: "Cash", BANK: "Bank Transfer", ONLINE: "Digital", CHEQUE: "Cheque" };
+  const names: Record<string, string> = { CASH: "Cash", BANK: "Bank Transfer", ONLINE: "Digital", CHEQUE: "Cheque", STUDENT_CREDIT:"Student refund credit" };
   return value ? names[value.toUpperCase()] ?? value : "Cash";
 }
 
@@ -56,9 +59,11 @@ function ReceiptContents({ receipt, showAudit = false }: { receipt: ReceiptDetai
     <>
       <p className="font-semibold text-primary">{receipt.student.name} · {receipt.student.className} {receipt.student.section}</p>
       <p className="mt-1 text-sm text-slate-600">{displayDate(receipt.paymentDate)} · {paymentMethod(receipt.paymentMethod)}</p>
+      {receipt.paymentMethod==="STUDENT_CREDIT"&&<p className="mt-2 text-sm font-medium text-teal-700">Noncash settlement: refund credit applied. No new money received.</p>}
       {receipt.receivedFrom && <p className="mt-2 text-sm text-slate-700">Received from <strong>{receipt.receivedFrom}</strong></p>}
       {receipt.feeTiming === "ADVANCE" && <p className="mt-2 text-sm font-medium text-primary">Advance fee payment</p>}
       {receipt.feeTiming === "MIXED" && <p className="mt-2 text-sm font-medium text-primary">Includes advance fees</p>}
+      {showAudit ? <>
       <dl className="mt-4 divide-y divide-slate-100 border-y border-slate-100 text-sm">
         {receipt.items.map((item, index) => (
           <div key={index} className="flex justify-between gap-3 py-2.5">
@@ -69,6 +74,13 @@ function ReceiptContents({ receipt, showAudit = false }: { receipt: ReceiptDetai
         ))}
       </dl>
       <p className="mt-3 text-right font-bold text-primary">Total {money(receipt.totalAmount)}</p>
+      </> : (
+        <table aria-label="Fee billing table" className="mt-4 w-full table-fixed border-collapse text-left text-xs">
+          <thead className="bg-teal-700 text-white"><tr><th scope="col" className="w-[49%] p-1.5">Fee particulars</th><th scope="col" className="w-[22%] p-1.5">Month</th><th scope="col" className="w-[29%] p-1.5 text-right">Amount (Rs)</th></tr></thead>
+          <tbody>{receipt.items.map((item,i)=><tr key={i}><td className="border-b border-slate-200 p-1.5 break-words">{item.category}</td><td className="border-b border-slate-200 p-1.5 break-words">{item.paidMonth||"—"}{item.paidMonth&&receipt.advanceMonths?.includes(item.paidMonth)&&<span className="block text-[10px]">Advance</span>}</td><td className="border-b border-slate-200 p-1.5 text-right tabular-nums">{formatFeeAmount(item.amount)}</td></tr>)}</tbody>
+          <tfoot><tr><td colSpan={3} className="pt-2"><div className="ml-auto flex w-2/3 justify-between gap-2 bg-teal-700 p-2 font-bold text-white"><span>TOTAL RECEIVED</span><span className="tabular-nums">{money(receipt.totalAmount)}</span></div></td></tr></tfoot>
+        </table>
+      )}
       {!!receipt.corrections?.length && (
         <div className="mt-4 border-t border-slate-200 pt-3 text-sm">
           <p className="font-semibold">{receipt.corrections.length === receipt.items.length ? "Voided receipt" : "Partially corrected receipt"}</p>
@@ -117,6 +129,7 @@ function PrintCopy({ receipt }: { receipt: ReceiptDetail }) {
       </header>
       <ReceiptContents receipt={receipt} />
       <footer className="mt-10 flex justify-between text-xs"><span className="border-t pt-1">Received By</span><span className="border-t pt-1">Accountant</span></footer>
+      <div className="mt-4 border-t pt-2 text-center text-[10px]">Powered by <strong className="font-serif">Zentara <span lang="ne" style={{color:"#c8102e"}}>शिक्षा</span></strong><br/>{(receipt.brand?.website??"https://www.zentaralabs.com").replace("https://","")}{(receipt.brand?receipt.brand.phone:"+977 9761154213")&&" · "+(receipt.brand?receipt.brand.phone:"+977 9761154213")}</div>
     </div>,
     document.body,
   );
@@ -177,6 +190,7 @@ function ReceiptPreview({ number, onClose }: { number: string; onClose: () => vo
         <h2 id="receipt-preview" className="text-lg font-bold text-primary">Receipt {number}</h2>
         <div className="flex flex-wrap gap-2">
           {data && data.printAllowed !== false && <button type="button" className="btn-primary text-sm" onClick={() => window.print()}><Printer size={16} /> Print Receipt</button>}
+          {data && <FeeEmailDialog key={number} target={{kind:"RECEIPT",receiptNumber:number}} label="Email receipt" />}
           <button type="button" className="btn-outline text-sm" onClick={onClose}>Close Preview</button>
         </div>
       </div>
@@ -184,6 +198,7 @@ function ReceiptPreview({ number, onClose }: { number: string; onClose: () => vo
       {!data && !error && <p role="status" className="text-sm text-slate-500">Loading receipt…</p>}
       {data && <>
         <ReceiptContents receipt={data} showAudit />
+        {data.hasReturnedStock&&<p className="mt-3 text-xs text-slate-600">Returned paid stock is handled through student refund credit. Its original payment cannot be corrected here.</p>}
         {options.length > 0 && !error && (
           <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 pt-4 print:hidden">
             <p className="text-sm text-slate-600">Only use this if a payment was recorded incorrectly.</p>

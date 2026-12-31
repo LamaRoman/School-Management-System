@@ -1,5 +1,6 @@
 import * as repository from "./feeAccounting.repository";
 import { FeeLedgerRole,LedgerGroup,Prisma } from "@prisma/client";
+import { studentCreditMethod, creditLedger } from "../../inventory/studentCredit.service";
 import { createJournal } from "../../accounting/accounting.service";
 
 const accounts = {
@@ -51,12 +52,13 @@ interface FeePosting {
 
 /** The caller holds the school lock and posts the fee and accounting records together. */
 export async function postFeeReceipt(tx: Prisma.TransactionClient, fee: FeePosting) {
-  const debitLedger = await feeLedger(tx, fee.schoolId, collectionLedger(fee.paymentMethod));
+  const usesCredit = fee.paymentMethod === studentCreditMethod;
+  const debitLedger = usesCredit ? await creditLedger(tx,fee.schoolId) : await feeLedger(tx, fee.schoolId, collectionLedger(fee.paymentMethod));
   const clearingLedger = await feeLedger(tx, fee.schoolId, FeeLedgerRole.RECEIPTS_CLEARING);
   const zero = new Prisma.Decimal(0);
   return createJournal(tx, {
-    schoolId: fee.schoolId, kind: "RECEIPT", postingDate: fee.paymentDate,
-    narration: `School fees · ${fee.receiptNumber}`, feeReceiptNumber: fee.receiptNumber,
+    schoolId: fee.schoolId, kind: usesCredit ? "JOURNAL" : "RECEIPT", postingDate: fee.paymentDate,
+    narration: `${usesCredit ? "Student credit applied" : "School fees"} · ${fee.receiptNumber}`, feeReceiptNumber: fee.receiptNumber,
     createdById: fee.createdById, requestKey: fee.requestKey, requestHash: fee.requestHash,
     lines: [
       { ledgerId: debitLedger, debit: fee.amount, credit: zero },

@@ -110,6 +110,7 @@ railway sandbox exec "${scope[@]}" --id "$sandbox_id" --timeout 720 -- bash -euo
   psql -X "$schema_url" -v ON_ERROR_STOP=1 -v expected_db="$2" -v app_role="$3" -v purge_role="$4" -f scripts/fee-notice-rls/release-role-preflight.sql
   DATABASE_URL="$schema_url" npm run migrate:prod
   psql -X "$schema_url" -v expected_db="$2" -v app_role="$3" -v purge_role="$4" -f scripts/fee-notice-rls/grant-release-20261229.sql
+  psql -X "$schema_url" -v ON_ERROR_STOP=1 -v app_role="$3" -v purge_role="$4" -f scripts/fee-notice-rls/grant-student-refund-credit.sql
   DATABASE_URL="$schema_url" node scripts/verify-migrations.cjs
   # Run the release verifier as the exact restricted application user without
   # exposing its password or acquiring a separate application credential.

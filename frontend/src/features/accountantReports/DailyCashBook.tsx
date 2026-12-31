@@ -23,6 +23,8 @@ interface DailyCashBookData {
   corrections: CashBookCorrection[];
   categorySummary: { name: string; amount: number }[];
   grossTotal: number;
+  refunds?: {id:string;kind?:string;reference:string;studentName:string;reason:string;paymentMethod:string;amount:number}[];
+  refundTotal?:number;
   grandTotal: number;
   totalReceipts: number;
   school?: string;
@@ -35,6 +37,7 @@ export function DailyCashBook({ onBack }: { onBack: () => void }) {
   );
 
   const corrections: CashBookCorrection[] = data?.corrections ?? [];
+  const refunds=data?.refunds??[];
 
   const handlePrint = () => {
     if (!data) return;
@@ -53,11 +56,13 @@ export function DailyCashBook({ onBack }: { onBack: () => void }) {
     <div class="date">${formatBSDateLong(date)}</div>
     <table><thead><tr><th>SN</th><th>Receipt</th><th>Student</th><th>Class</th><th>Method</th><th class="text-right">Amount</th></tr></thead>
     <tbody>${data?.receipts?.map((r, i) => `<tr><td>${i + 1}</td><td>${escapePrintText(r.receiptNumber)}</td><td>${escapePrintText(r.studentName)}</td><td>${escapePrintText(r.className)} ${escapePrintText(r.section)}</td><td>${escapePrintText(r.paymentMethod || "Cash")}</td><td class="text-right">Rs ${formatFeeAmount(r.total)}</td></tr>`).join("") || ""}</tbody>
-    <tfoot><tr class="bold"><td colspan="5" class="text-right">${corrections.length ? "Receipts total" : "Grand Total"}</td><td class="text-right">Rs ${formatFeeAmount(corrections.length ? data.grossTotal : data.grandTotal)}</td></tr></tfoot></table>
+    <tfoot><tr class="bold"><td colspan="5" class="text-right">${corrections.length||refunds.length ? "Receipts total" : "Grand Total"}</td><td class="text-right">Rs ${formatFeeAmount(corrections.length||refunds.length ? data.grossTotal : data.grandTotal)}</td></tr></tfoot></table>
     ${corrections.length ? `<p class="bold">Corrections</p>
     <table><thead><tr><th>Receipt</th><th>Student</th><th>Fee</th><th>Method</th><th class="text-right">Amount reversed</th></tr></thead>
     <tbody>${corrections.map(c => `<tr><td>${escapePrintText(c.receiptNumber)}</td><td>${escapePrintText(c.studentName)}</td><td>${escapePrintText(c.category)} ${escapePrintText(c.paidMonth)}</td><td>${escapePrintText(c.paymentMethod || "Cash")}</td><td class="text-right">Rs ${formatFeeAmount(c.amount)}</td></tr>`).join("")}</tbody>
-    <tfoot><tr class="bold"><td colspan="4" class="text-right">Net collected</td><td class="text-right">Rs ${formatFeeAmount(data.grandTotal)}</td></tr></tfoot></table>` : ""}
+    </table>` : ""}
+    ${refunds.length ? `<p class="bold">Student stock refunds</p><table><thead><tr><th>Voucher</th><th>Student</th><th>Reason</th><th>Method</th><th>Refund</th></tr></thead><tbody>${refunds.map(r=>`<tr><td>${escapePrintText(r.reference)}</td><td>${escapePrintText(r.studentName)}</td><td>${escapePrintText(r.reason)}</td><td>${escapePrintText(r.paymentMethod)}</td><td>Rs ${formatFeeAmount(r.amount)}</td></tr>`).join("")}</tbody></table>`: ""}
+    ${corrections.length||refunds.length?`<p class="bold text-right">Net collected: Rs ${formatFeeAmount(data.grandTotal)}</p>`:""}
     <p class="bold">Summary by Category:</p>
     <table><tbody>${data?.categorySummary?.map((c) => `<tr><td>${escapePrintText(c.name)}</td><td class="text-right">Rs ${formatFeeAmount(c.amount)}</td></tr>`).join("") || ""}</tbody></table>
     <div class="summary"><div class="sig"><div class="sig-line">Prepared By</div></div><div class="sig"><div class="sig-line">Accountant</div></div><div class="sig"><div class="sig-line">Principal</div></div></div>
@@ -74,7 +79,7 @@ export function DailyCashBook({ onBack }: { onBack: () => void }) {
         <button onClick={onBack} className="text-sm text-primary hover:underline">← Back to Fee Reports</button>
         <div className="flex flex-wrap gap-2">
           <Link href="/accountant/receipts" className="btn-outline text-xs">Receipts</Link>
-          {data && (data.receipts?.length > 0 || corrections.length > 0) && <button onClick={handlePrint} className="btn-outline text-xs"><Printer size={14} /> Print Cash Book</button>}
+          {data && (data.receipts?.length > 0 || corrections.length > 0 || refunds.length>0) && <button onClick={handlePrint} className="btn-outline text-xs"><Printer size={14} /> Print Cash Book</button>}
         </div>
       </div>
       <h1 className="text-2xl font-display font-bold text-primary mb-4">Daily Cash Book</h1>
@@ -97,7 +102,7 @@ export function DailyCashBook({ onBack }: { onBack: () => void }) {
       {!loading && data && (
         <>
           <div className="flex gap-4 mb-4">
-            <div className="card p-3 flex-1 text-center"><p className="text-2xl font-bold text-emerald-600">Rs {formatFeeAmount(data.grandTotal ?? 0)}</p><p className="text-xs text-gray-500">{corrections.length ? "Net Collected" : "Total Collected"}</p></div>
+            <div className="card p-3 flex-1 text-center"><p className="text-2xl font-bold text-emerald-600">Rs {formatFeeAmount(data.grandTotal ?? 0)}</p><p className="text-xs text-gray-500">{corrections.length||refunds.length ? "Net Collected" : "Total Collected"}</p></div>
             <div className="card p-3 flex-1 text-center"><p className="text-2xl font-bold text-primary">{data.totalReceipts}</p><p className="text-xs text-gray-500">Receipts</p></div>
           </div>
 
@@ -133,6 +138,7 @@ export function DailyCashBook({ onBack }: { onBack: () => void }) {
             </div>
           )}
 
+          {refunds.length>0&&<div className="card p-4 mb-4"><h3 className="text-sm font-semibold text-primary mb-2">Student stock refunds</h3><ul className="divide-y text-sm">{refunds.map(r=><li key={r.id} className="flex justify-between gap-3 py-2"><span>{r.reference} · {r.studentName} · {r.paymentMethod}{r.kind==="REFUND_REVERSAL"?" · Correction":""}<span className="block text-xs text-slate-600">{r.reason}</span></span><strong className={r.amount<0?"text-emerald-700":"text-red-700"}>{r.amount<0?"+":"−"}Rs {formatFeeAmount(Math.abs(r.amount))}</strong></li>)}</ul></div>}
           {data.categorySummary?.length > 0 && (
             <div className="card p-4">
               <h3 className="text-sm font-semibold text-primary mb-2">Summary by Category</h3>

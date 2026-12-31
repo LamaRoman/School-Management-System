@@ -9,7 +9,8 @@ WITH wanted(table_name, privileges) AS (VALUES
  ('staff_email_actions',ARRAY['SELECT','INSERT','UPDATE','DELETE']),
  ('parent_portal_config',ARRAY['SELECT','INSERT','UPDATE']),
  ('parent_payment_proofs',ARRAY['SELECT','INSERT','UPDATE']),
- ('parent_report_overrides',ARRAY['SELECT','INSERT','UPDATE','DELETE'])
+ ('parent_report_overrides',ARRAY['SELECT','INSERT','UPDATE','DELETE']),
+ ('student_credit_entries',ARRAY['SELECT','INSERT'])
 )
 SELECT NOT EXISTS (
  SELECT 1 FROM wanted CROSS JOIN LATERAL unnest(privileges) AS p(privilege)
@@ -23,6 +24,9 @@ SELECT NOT EXISTS (
  AND NOT has_table_privilege(:'app_role','public.parent_payment_proofs','DELETE,TRUNCATE')
  AND NOT has_table_privilege(:'purge_role','public.parent_payment_proofs','INSERT,UPDATE,TRUNCATE')
  AND NOT has_table_privilege(:'purge_role','public.subscription_events','SELECT,INSERT,UPDATE,DELETE,TRUNCATE')
+ AND NOT has_table_privilege(:'app_role','public.student_credit_entries','UPDATE,DELETE,TRUNCATE')
+ AND NOT has_table_privilege(:'purge_role','public.student_credit_entries','SELECT,INSERT,UPDATE,DELETE,TRUNCATE')
+ AND EXISTS (SELECT 1 FROM pg_class WHERE oid='public.student_credit_entries'::regclass AND relrowsecurity)
  AND (SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' AND c.relname IN ('parent_payment_proofs','parent_report_overrides') AND relrowsecurity)=2
  AS valid \gset
 \if :valid
@@ -41,6 +45,11 @@ SELECT count(*)=0 AS proof_hidden FROM public.parent_payment_proofs \gset
 \if :proof_hidden
 \else
 DO $$ BEGIN RAISE EXCEPTION 'Unscoped private evidence visible'; END $$;
+\endif
+SELECT count(*)=0 AS credit_hidden FROM public.student_credit_entries \gset
+\if :credit_hidden
+\else
+DO $$ BEGIN RAISE EXCEPTION 'Unscoped student refund credit visible'; END $$;
 \endif
 RESET ROLE;
 SET LOCAL ROLE :"purge_role";

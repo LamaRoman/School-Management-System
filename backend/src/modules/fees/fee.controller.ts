@@ -2,6 +2,7 @@ import type { Request, Response } from "express";
 import { sendSuccess } from "../../shared/http/response";
 import { getSchoolId } from "../auth/auth";
 import { checkSubscriptionAccess } from "../subscriptions/subscription.policy";
+import { refundStudentCredit as refundCredit,correctStudentRefund as correctRefund } from "../inventory/studentCredit.service";
 import * as feeConfig from "./configuration/feeConfig.service";
 import * as feeNoticeRegister from "./notices/feeNoticeRegister.service";
 import * as feePayment from "./payments/feePayment.service";
@@ -140,4 +141,14 @@ export async function invoice(req: Request, res: Response) {
 
 export async function bulkInvoices(req: Request, res: Response) {
   sendSuccess(res, await feeLedger.bulkInvoices(getSchoolId(req), validation.bulkInvoicesQuery(req.query)));
+}
+
+export async function refundStudentCredit(req:Request,res:Response){
+  const result=await refundCredit(getSchoolId(req),req.user!,req.body);
+  sendSuccess(res,result,result.created?201:200);
+}
+
+export async function correctStudentRefund(req:Request,res:Response){
+  const result=await correctRefund(getSchoolId(req),req.user!,req.params.id,req.body.reason);
+  sendSuccess(res,result,result.created?201:200);
 }

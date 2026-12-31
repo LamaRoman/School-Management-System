@@ -2,6 +2,9 @@ import request from "supertest";
 import { setTimeout as delay } from "node:timers/promises";
 import { app, authHeader, cleanDatabase, createTestUser, disconnectDatabase, fixturePrisma, loginAs, seedSchoolContext } from "../helpers";
 import * as delivery from "../../modules/auth/staffEmailDelivery";
+import * as actions from "../../modules/auth/staffEmailActions";
+
+const requestedReset = jest.spyOn(actions, "requestStaffPasswordReset");
 
 const sent = jest.spyOn(delivery, "sendStaffAccountEmail").mockResolvedValue();
 jest.spyOn(delivery, "staffEmailDeliveryConfigured").mockReturnValue(true);
@@ -37,7 +40,7 @@ async function waitForResetEmail(email: string) {
 }
 
 beforeAll(cleanDatabase);
-beforeEach(() => sent.mockClear());
+beforeEach(() => { sent.mockClear(); requestedReset.mockClear(); });
 afterAll(async () => {
   jest.restoreAllMocks();
   await cleanDatabase();
@@ -185,6 +188,10 @@ it("only emails verified staff and revokes existing sessions after a one-time pa
     requestReset("missing@staff.test"), requestReset(accountant.email), requestReset(accountant.email),
   ]);
   expect(submitted.every(result => result.body.data.message === submitted[0].body.data.message)).toBe(true);
+  // The HTTP endpoint deliberately returns before delivery. Drain all requests
+  // before expiring a token or a delayed duplicate could observe the expired test row.
+  expect(requestedReset).toHaveBeenCalledTimes(6);
+  await Promise.all(requestedReset.mock.results.map(result => result.value));
   await waitForResetEmail(accountant.email);
   expect(sent.mock.calls.map(([to]) => to)).toEqual([accountant.email]);
   const key = { userId_kind: { userId: accountant.id, kind: "RESET_PASSWORD" as const } };
@@ -196,6 +203,7 @@ it("only emails verified staff and revokes existing sessions after a one-time pa
   await reset(expired).expect(400);
   sent.mockClear();
   await requestReset(accountant.email);
+  await requestedReset.mock.results.at(-1)!.value;
   await waitForResetEmail(accountant.email);
   const token = linkFor(accountant.email, "/reset-password");
   await verify(token).expect(400);

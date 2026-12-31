@@ -73,15 +73,16 @@ function BillActivity({ party, side, asOf }: { party: Party; side: Side; asOf: s
   );
 }
 
-export function Bills() {
+export function Bills({ initialSide = "payable" }: { initialSide?: Side }) {
   const [asOf, setAsOf] = useState(getTodayBS);
-  const [side, setSide] = useState<Side>("payable");
+  const [side, setSide] = useState<Side>(initialSide);
   const [search, setSearch] = useState("");
   const [selected, setSelected] = useState<string | null>(null);
   const { data, error, mutate } = useSWR<BillsData>(asOf ? `/accounting/bills?asOf=${encodeURIComponent(asOf)}` : null);
   const group = data?.[side];
   const { party, due, credit } = sides[side];
   const keyword = search.trim().toLowerCase();
+  const toggleParty = (id: string) => setSelected(current => current === id ? null : id);
   const shown = group?.parties.filter(entry => `${entry.name} ${entry.code}`.toLowerCase().includes(keyword)) ?? [];
 
   return (
@@ -122,9 +123,10 @@ export function Bills() {
                   <th scope="col" className="whitespace-nowrap px-3 py-2 text-right">{credit}</th>
                 </tr></thead>
                 {shown.map(entry => <tbody key={entry.id} className="border-b border-slate-100">
-                  <tr>
+                  <tr onClick={() => toggleParty(entry.id)}
+                    className={`cursor-pointer hover:bg-teal-50/60 ${selected === entry.id ? "bg-teal-50/60" : ""}`}>
                     <td className="px-3 py-2.5">
-                      <button type="button" aria-expanded={selected === entry.id} onClick={() => setSelected(selected === entry.id ? null : entry.id)}
+                      <button type="button" aria-expanded={selected === entry.id} onClick={event => { event.stopPropagation(); toggleParty(entry.id); }}
                         className="inline-flex items-center gap-1.5 font-medium text-primary hover:underline">
                         <ChevronDown size={15} aria-hidden className={selected === entry.id ? "rotate-180" : ""} />
                         {entry.name} <span className="text-xs font-normal text-slate-500">{entry.code}</span>

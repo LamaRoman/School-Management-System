@@ -1,3 +1,4 @@
+import { FeeEmailDialog } from "./FeeEmailDialog";
 import DataState from "@/components/ui/DataState";
 import { allocateCollection, formatFeeAmount, remainingFee, sumFeeAmounts } from "@/lib/feeAmounts";
 import type { PrintableNotice, PrintableReceipt } from "@/lib/feePrintUtils";
@@ -11,6 +12,8 @@ import BSDatePicker from "@/components/ui/BSDatePicker";
 import { useConfirm } from "@/components/ui/ConfirmDialog";
 import type { Grade, FeeLedgerLine, LedgerData } from "./feeTypes";
 import { studentLedgerPath } from "./feePaths";
+import { StudentCreditCard } from "./StudentCreditCard";
+import { StudentStockPanel } from "./StudentStockPanel";
 
 interface StudentOverview { beforeFeeStart?: boolean; id: string; name: string; rollNo?: number; totalDueUpToNow: number; totalPaid: number; paidAgainstDue?: number; balance: number; paidUpTo: string; pendingMonths: number }
 
@@ -21,7 +24,7 @@ function ScholarshipReduction({ fee }: { fee: FeeLedgerLine }) {
   </span>;
 }
 
-export function CollectionTab({ activeYear, grades, initialStudentId, readOnly, canIssueNotices, canSendNotices }: { activeYear: { id: string }; grades: Grade[]; initialStudentId: string | null; readOnly: boolean; canIssueNotices: boolean; canSendNotices: boolean }) {
+export function CollectionTab({ activeYear, grades, initialStudentId, readOnly, canIssueNotices, canSendNotices, canIssueStock, canUseCredit }: { activeYear: { id: string }; grades: Grade[]; initialStudentId: string | null; readOnly: boolean; canIssueNotices: boolean; canSendNotices: boolean; canIssueStock: boolean; canUseCredit:boolean }) {
   const [selectedGrade, setSelectedGrade] = useState("");
   const [selectedSection, setSelectedSection] = useState("");
   const [dueDate, setDueDate] = useState("");
@@ -36,7 +39,7 @@ export function CollectionTab({ activeYear, grades, initialStudentId, readOnly, 
   const [paymentMethod, setPaymentMethod] = useState("CASH");
   const [receivedFrom, setReceivedFrom] = useState("");
   const [saving, setSaving] = useState(false);
-  const [receipt, setReceipt] = useState<{ receiptNumber: string; totalAmount: number; studentName: string; paymentDate: string } | null>(null);
+  const [receipt, setReceipt] = useState<{ receiptNumber: string; totalAmount: number; studentName: string; paymentDate: string; usedCredit?:boolean } | null>(null);
   const paymentRequest = useRef<{ signature: string; key: string } | null>(null);
   const paymentPending = useRef(false);
   const confirm = useConfirm();
@@ -117,7 +120,7 @@ export function CollectionTab({ activeYear, grades, initialStudentId, readOnly, 
   function openLedger(studentId: string) {
     setPayMonths([]); setPayFixed([]);
     setPartial(""); setExternalReceipt("");
-    setPaymentDate(getTodayBS());
+    setPaymentDate(getTodayBS()); setPaymentMethod("CASH");
     setReceivedFrom("");
     setOpenStudentId(studentId);
   }
@@ -167,8 +170,11 @@ export function CollectionTab({ activeYear, grades, initialStudentId, readOnly, 
     ...selectedFixed.map(({ feeCategoryId, amount }) => ({ feeCategoryId, amount })),
   ];
   const selectedTotal = sumFeeAmounts(selectedItems, item => item.amount);
-  const paymentTotal = partial ? (Number.isFinite(Number(partial)) ? Number(partial) : 0) : selectedTotal;
-  const invalidAmount = !(paymentTotal > 0 && paymentTotal <= selectedTotal) ||
+  const creditBalance=Number(ledger?.studentCredit?.balance??0);
+  const usesCredit=paymentMethod==="STUDENT_CREDIT";
+  const maximum=usesCredit?Math.min(selectedTotal,creditBalance):selectedTotal;
+  const paymentTotal = partial ? (Number.isFinite(Number(partial)) ? Number(partial) : 0) : maximum;
+  const invalidAmount = !(paymentTotal > 0 && paymentTotal <= maximum) || (usesCredit&&!canUseCredit) ||
     (!!partial && !/^\d+(?:\.\d{1,2})?$/.test(partial));
   const items = allocateCollection(selectedItems, invalidAmount ? 0 : paymentTotal);
 
@@ -177,7 +183,7 @@ export function CollectionTab({ activeYear, grades, initialStudentId, readOnly, 
     if (invalidAmount) return toast.error("Enter an amount within the selected balance, with up to two decimal places.");
     if (items.length === 0) { toast.error("Select months or fees to collect"); return; }
 
-    const payload = { studentId: ledger.student.id, academicYearId: activeYear.id, paymentDate, paymentMethod, receivedFrom: receivedFrom.trim(), externalReceipt: externalReceipt.trim() || undefined, items };
+    const payload = { studentId: ledger.student.id, academicYearId: activeYear.id, paymentDate:usesCredit?getTodayBS():paymentDate, paymentMethod, receivedFrom:usesCredit?undefined:receivedFrom.trim(), externalReceipt:usesCredit?undefined:externalReceipt.trim() || undefined, items };
     const signature = JSON.stringify(payload);
     if (paymentRequest.current?.signature !== signature) {
       paymentRequest.current = { signature, key: crypto.randomUUID() };
@@ -208,9 +214,11 @@ export function CollectionTab({ activeYear, grades, initialStudentId, readOnly, 
         result = await recordPayment(matchingReceipt);
       }
       setExternalReceipt(""); setPartial("");
-      setReceipt({ ...result, studentName: ledger.student.name, paymentDate });
-      setReceivedFrom("");
-      setPayMonths([]); setPayFixed([]);
+      setReceipt({ ...result, studentName: ledger.student.name, paymentDate:payload.paymentDate,usedCredit:usesCredit });
+      setReceivedFrom(""); setPaymentMethod("CASH");
+      // Keep partially settled selections after using refund credit so the accountant
+      // can collect the remaining cash balance without reselecting the fees.
+      if(!usesCredit){setPayMonths([]); setPayFixed([]);}
       paymentRequest.current = null;
       await Promise.allSettled([
         reloadLedger(),
@@ -242,7 +250,7 @@ export function CollectionTab({ activeYear, grades, initialStudentId, readOnly, 
             <div className="flex items-center gap-3">
               <Receipt size={20} className="text-emerald-600" />
               <div>
-                <p className="font-semibold text-emerald-800">Payment Recorded — {receipt.receiptNumber}</p>
+                <p className="font-semibold text-emerald-800">{receipt.usedCredit?"Credit Applied":"Payment Recorded"} — {receipt.receiptNumber}</p>
                 <p className="text-xs text-emerald-600">{receipt.studentName} • Rs {formatFeeAmount(receipt.totalAmount)} • {receipt.paymentDate}</p>
               </div>
             </div>
@@ -254,6 +262,7 @@ export function CollectionTab({ activeYear, grades, initialStudentId, readOnly, 
               ) : (
                 <button disabled={!printableReceipt} onClick={() => printableReceipt && import("@/lib/feePrintUtils").then(({ printReceipt }) => printReceipt(printableReceipt))} className="btn-primary text-xs"><Printer size={14} /> Print Receipt</button>
               )}
+              {canSendNotices && printableReceipt?.printAllowed !== false && printableReceipt && <FeeEmailDialog key={receipt.receiptNumber} target={{kind:"RECEIPT",receiptNumber:receipt.receiptNumber}}/>}
               <button onClick={() => setReceipt(null)} className="btn-ghost text-xs"><X size={14} /></button>
             </div>
           </div>
@@ -276,7 +285,7 @@ export function CollectionTab({ activeYear, grades, initialStudentId, readOnly, 
               <select aria-label="Notice month" className="rounded border px-2 text-sm" value={currentMonth} onChange={e => setCurrentMonth(e.target.value)}>
                 {BS_MONTH_NAMES.map((month, i) => <option disabled={i < BS_MONTH_NAMES.indexOf(ledger.feeStartMonth)} key={month}>{month}</option>)}
               </select>
-              <button disabled={printing || BS_MONTH_NAMES.indexOf(currentMonth) < BS_MONTH_NAMES.indexOf(ledger.feeStartMonth)} onClick={() => void printNotices("single")} className="btn-outline text-xs"><FileText size={14} /> {canIssueNotices ? "Print fee notice" : "Preview fee statement"}</button>{canSendNotices && <button disabled={sending} onClick={()=>void sendNotices(true)} className="btn-primary text-xs"><Send size={14}/> Send to parents</button>}</div>
+              <button disabled={printing || BS_MONTH_NAMES.indexOf(currentMonth) < BS_MONTH_NAMES.indexOf(ledger.feeStartMonth)} onClick={() => void printNotices("single")} className="btn-outline text-xs"><FileText size={14} /> {canIssueNotices ? "Print fee notice" : "Preview fee statement"}</button>{canSendNotices && <button disabled={sending} onClick={()=>void sendNotices(true)} className="btn-primary text-xs"><Send size={14}/> Send to parents</button>}{canSendNotices && <FeeEmailDialog key={ledger.student.id+currentMonth+dueDate} target={{kind:"NOTICE",studentId:ledger.student.id,academicYearId:activeYear.id,month:currentMonth,dueDate:dueDate||undefined}} label="Email notice"/>}</div>
           </div>
 
           <div className="card p-4 mb-4">
@@ -314,6 +323,13 @@ export function CollectionTab({ activeYear, grades, initialStudentId, readOnly, 
               </details>}
             </div>
           </div>
+
+          {ledger.studentCredit && <StudentCreditCard key={`credit:${ledger.student.id}:${activeYear.id}`} credit={ledger.studentCredit} studentId={ledger.student.id} academicYearId={activeYear.id} canRefund={canUseCredit&&!readOnly} disabled={saving} onChange={async()=>{await Promise.allSettled([reloadLedger(),reloadOverview(),mutate(key=>typeof key==="string"&&(key.startsWith("/accounting/")||key.startsWith("/accountant-reports/")))]);}}/>}
+          {canIssueStock && !readOnly && <StudentStockPanel key={`stock:${ledger.student.id}:${activeYear.id}`} studentId={ledger.student.id}
+            academicYearId={activeYear.id} studentName={ledger.student.name} disabled={saving} onChange={async () => {
+              setPayMonths([]); setPayFixed([]); setPartial("");
+              await Promise.allSettled([reloadLedger(), reloadOverview()]);
+            }} />}
 
           {Boolean(ledger.unappliedScholarships?.length) && (
             <p className="mb-4 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
@@ -362,7 +378,7 @@ export function CollectionTab({ activeYear, grades, initialStudentId, readOnly, 
 
               {ledger.fixedFees.length > 0 && (
                 <section className="card overflow-hidden">
-                  <h3 className="border-b bg-gray-50 px-4 py-3 text-sm font-semibold text-primary">Annual / One-time Fees</h3>
+                  <h3 className="border-b bg-gray-50 px-4 py-3 text-sm font-semibold text-primary">Annual / One-time Fees{ledger.fixedFees.some(fee => fee.frequency === "STOCK") ? " & stock items" : ""}</h3>
                   <ul className="divide-y divide-slate-100">
                     {ledger.fixedFees.map((fee) => {
                       const remaining = remainingFee(fee.amount, fee.paid);
@@ -408,30 +424,30 @@ export function CollectionTab({ activeYear, grades, initialStudentId, readOnly, 
                     ))}
                   </ul>
                   <div className="grid gap-3">
-                    <label className="label">Amount received (Rs)
-                      <input className="input mt-1 w-full" inputMode="decimal" value={partial} placeholder={selectedTotal.toFixed(2)} onChange={e => setPartial(e.target.value)} />
+                    <label className="label">{usesCredit?"Credit to apply (Rs)":"Amount received (Rs)"}
+                      <input className="input mt-1 w-full" inputMode="decimal" value={partial} placeholder={maximum.toFixed(2)} onChange={e => setPartial(e.target.value)} />
                     </label>
-                    <p className="text-xs text-slate-600">Leave blank to collect the full selection. Partial payments cover the selected months in calendar order, then other fees.</p>
-                    {invalidAmount && <p role="alert" className="text-sm text-red-700">Enter a positive amount up to Rs {formatFeeAmount(selectedTotal)}.</p>}
-                    <label className="label">External receipt no. (optional)
+                    <p className="text-xs text-slate-600">{usesCredit?`Available refund credit: Rs ${formatFeeAmount(creditBalance)}. No new cash received; remaining fees can be paid separately.`:"Leave blank to collect the full selection. Partial payments cover the selected months in calendar order, then other fees."}</p>
+                    {invalidAmount && <p role="alert" className="text-sm text-red-700">Enter a positive amount up to Rs {formatFeeAmount(maximum)}.</p>}
+                    {!usesCredit&&<label className="label">External receipt no. (optional)
                       <input className="input mt-1 w-full" maxLength={100} value={externalReceipt} onChange={e => setExternalReceipt(e.target.value)} />
-                    </label>
-                    <div><p className="label">Payment date</p><BSDatePicker value={paymentDate} onChange={setPaymentDate} /></div>
+                    </label>}
+                    <div><p className="label">Payment date</p>{usesCredit?<p className="text-sm">{getTodayBS()}</p>:<BSDatePicker value={paymentDate} onChange={setPaymentDate} />}</div>
                     <label className="label">Payment method
-                      <select className="input mt-1 w-full" value={paymentMethod} onChange={(event) => setPaymentMethod(event.target.value)}>
-                        <option value="CASH">Cash</option><option value="BANK">Bank</option><option value="ONLINE">Online</option>
+                      <select className="input mt-1 w-full" value={paymentMethod} onChange={(event) => {setPaymentMethod(event.target.value);setPartial("");}}>
+                        <option value="CASH">Cash</option><option value="BANK">Bank</option><option value="ONLINE">Online</option>{canUseCredit&&(creditBalance>0||usesCredit)&&<option value="STUDENT_CREDIT">Use student refund credit</option>}
                       </select>
                     </label>
-                    <label className="label">Received from <span className="font-normal text-slate-500">(optional)</span>
+                    {!usesCredit&&<label className="label">Received from <span className="font-normal text-slate-500">(optional)</span>
                       <input className="input mt-1 w-full" value={receivedFrom}
                         maxLength={120} placeholder="Parent or guardian name" disabled={saving}
                         onChange={event => setReceivedFrom(event.target.value)} />
-                    </label>
+                    </label>}
                     <div className="hidden items-center justify-between gap-2 border-t border-slate-100 pt-3 lg:flex">
                       <span className="text-sm text-slate-600">Total</span><strong className="text-xl text-primary">Rs {formatFeeAmount(paymentTotal)}</strong>
                     </div>
                     <button type="button" onClick={handleCollect} disabled={saving || !paymentDate || invalidAmount} className="btn-primary hidden justify-center text-sm lg:flex">
-                      <Receipt size={16} />{saving ? "Processing..." : "Record Payment"}
+                      <Receipt size={16} />{saving ? "Processing..." : usesCredit ? "Apply credit" : "Record Payment"}
                     </button>
                   </div>
                 </>
@@ -443,7 +459,7 @@ export function CollectionTab({ activeYear, grades, initialStudentId, readOnly, 
             <div className="sticky bottom-0 z-10 mt-3 flex items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white p-3 shadow-sm lg:hidden">
               <div><p className="text-xs text-slate-600">Payment Total</p><strong className="text-lg text-primary">Rs {formatFeeAmount(paymentTotal)}</strong></div>
               <button type="button" onClick={handleCollect} disabled={saving || !paymentDate || invalidAmount} className="btn-primary text-sm">
-                <Receipt size={16} />{saving ? "Processing..." : "Record Payment"}
+                <Receipt size={16} />{saving ? "Processing..." : usesCredit ? "Apply credit" : "Record Payment"}
               </button>
             </div>
           )}

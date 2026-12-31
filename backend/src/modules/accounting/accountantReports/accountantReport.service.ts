@@ -21,12 +21,13 @@ export async function dashboardCollections(schoolId: string) {
   const dateVariants = dates.flatMap(receiptDateVariants);
   const yearPrefix = `${currentYear}%`;
 
-  const [receipts, dailyPayments, corrections] = await Promise.all([
+  const [receipts, dailyPayments, corrections, refunds] = await Promise.all([
     repository.sumDailyReceipts(schoolId, yearPrefix, dateVariants),
-    repository.listDailyReceiptHeaders({ ...school, ...issuedPayments, paymentDate: { in: [today, yesterday].flatMap(receiptDateVariants) } }),
+    repository.listDailyReceiptHeaders({ ...school, ...issuedPayments, AND:[{OR:[{paymentMethod:null},{paymentMethod:{not:"STUDENT_CREDIT"}}]}], paymentDate: { in: [today, yesterday].flatMap(receiptDateVariants) } }),
     repository.sumDailyCorrections(schoolId, yearPrefix, dates),
+    inSchoolTransaction(schoolId,tx=>repository.sumDailyStudentRefunds(tx,schoolId,yearPrefix,dates)),
   ]);
-  const grouped = [...receipts, ...corrections];
+  const grouped = [...receipts, ...corrections, ...refunds];
 
   const totalsByDate = new Map<string, number>();
   const methodsByMonth = new Map<string, Record<string, number>>();
@@ -75,12 +76,15 @@ export async function dailyCashbook(schoolId: string, query: ReturnType<typeof v
 
   const activity = await repository.listCashBookPayments({
       academicYear: { schoolId },
+      AND:[{OR:[{paymentMethod:null},{paymentMethod:{not:"STUDENT_CREDIT"}}]}],
       ...(academicYearId !== undefined ? { academicYearId } : {}),
       OR: [
         { ...issuedPayments, paymentDate: { in: receiptDateVariants(dateStr) } },
         { correctionDate: dateStr },
       ],
     });
+  const refundRows=await inSchoolTransaction(schoolId,tx=>repository.listCashBookRefunds(tx,schoolId,dateStr,academicYearId));
+  const refunds=refundRows.map(r=>({id:r.id,kind:r.kind,reference:r.journal.fiscalRef,studentName:r.student.name,reason:r.reason,paymentMethod:r.refundMethod,amount:r.amount.negated().toNumber()}));
   const payments = activity.filter(p => normalizeReceiptDate(p.paymentDate) === dateStr && (!p.deletedAt || p.correctionDate));
   const corrections = activity.filter(p => p.correctionDate === dateStr).map(p => ({
     id: p.id, receiptNumber: p.receiptNumber || "—", studentName: receiptStudentDetails(p).name,
@@ -131,6 +135,7 @@ export async function dailyCashbook(schoolId: string, query: ReturnType<typeof v
   const movements = [
     ...payments.map(p => ({ category: p.receiptCategoryName ?? p.feeCategory.name, paymentMethod: p.paymentMethod, amount: p.amount })),
     ...corrections.map(p => ({ ...p, amount: -p.amount })),
+    ...refunds.map(p=>({...p,category:"Student stock refund movements",amount:-p.amount})),
   ];
   for (const { category, paymentMethod, amount } of movements) {
     const method = paymentMethod || "Cash";
@@ -146,11 +151,13 @@ export async function dailyCashbook(schoolId: string, query: ReturnType<typeof v
       date: dateStr,
       receipts,
       corrections,
+      refunds,
+      refundTotal:sumFeeAmounts(refunds,p=>p.amount),
       categorySummary: [...categorySummary].map(([name, paisa]) => ({ name, amount: feeRupees(paisa) })),
       methodSummary: [...methodSummary].map(([method, paisa]) => ({ method, amount: feeRupees(paisa) })),
       grossTotal: feeRupees(grossTotal),
       correctionTotal: feeRupees(correctionTotal),
-      grandTotal: feeRupees(grossTotal - correctionTotal),
+      grandTotal: feeRupees(grossTotal - correctionTotal - refunds.reduce((sum,p)=>sum+feeMinorUnits(p.amount),0)),
       totalReceipts: receipts.length,
     };
 }
@@ -392,6 +399,8 @@ export async function monthlySummary(schoolId: string, query: ReturnType<typeof 
 
   const payments = await repository.listMonthlyPayments(paymentWhere);
 
+  const caps=await repository.listStockFeeCaps(yearId,schoolId,[...new Set(payments.filter(p=>p.feeCategory.stockLabel).map(p=>p.feeCategoryId))]);
+  const remainingStock = new Map(caps.map(c=>[c.studentId+":"+c.feeCategoryId,feeMinorUnits(c.amount)]));
   // Group by month
   const monthlyData: Record<string, { collected: number; receipts: Set<string> }> = {};
   for (const m of nepaliMonths) {
@@ -405,14 +414,19 @@ export async function monthlySummary(schoolId: string, query: ReturnType<typeof 
 
   for (const p of payments) {
     const m = p.paidMonth || "Other";
-    const paisa = feeMinorUnits(p.amount);
+    let paisa = feeMinorUnits(p.amount);
+    if (p.feeCategory.stockLabel) {
+      const key=p.studentId+":"+p.feeCategoryId,remaining=remainingStock.get(key)??0;
+      paisa=Math.min(remaining,paisa);remainingStock.set(key,remaining-paisa);
+      if(paisa<=0)continue;
+    }
     const bucket = p.paidMonth ? monthlyData[m] : fixedFees;
     if (bucket) {
       bucket.collected += paisa;
       bucket.receipts.add(p.receiptNumber ?? p.id);
     }
 
-    const cat = p.feeCategory.name;
+    const cat = p.feeCategory.stockLabel ?? p.feeCategory.name;
     categoryData[cat] = (categoryData[cat] || 0) + paisa;
   }
 
@@ -449,7 +463,7 @@ export async function monthlySummary(schoolId: string, query: ReturnType<typeof 
     }
   }
 
-  const totalCollected = sumFeeAmounts(payments, payment => payment.amount);
+  const totalCollected = feeRupees(Object.values(monthlyData).reduce((sum,bucket)=>sum+bucket.collected,fixedFees.collected));
 
   return {
       months: nepaliMonths.map((m) => ({

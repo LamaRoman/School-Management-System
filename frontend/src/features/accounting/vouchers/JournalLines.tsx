@@ -4,6 +4,7 @@ import type { ReceiptParties } from "../FeeReceiptParties";
 export interface Journal {
   id: string;
   number: number;
+  fiscalRef?: string | null;
   kind: VoucherKind;
   postingDate: string;
   feeReceiptNumber: string | null;

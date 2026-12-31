@@ -1,24 +1,34 @@
 import { LedgerGroup, Prisma } from "@prisma/client";
 import prisma from "../../utils/prisma";
+import { journalSelect } from "../accounting/accountingPosting.repository";
+import { managedChargeSelect } from "./studentStockCharges.service";
 
 const paymentSelect = {
   number: true, fiscalRef: true, kind: true, postingDate: true,
   lines: { where: { debit: { gt: 0 } }, select: { debit: true } },
 } satisfies Prisma.AccountingJournalSelect;
 
-const documentSelect = {
-  id: true, kind: true, total: true, vatAmount: true, externalRef: true, partyPan: true, evidenceType: true, documentDate: true, missingRefReason: true, partyName: true,
+const settlementDocumentSelect = {
+  id: true, kind: true, total: true, externalRef: true,
   settlement: { select: paymentSelect },
   subsequentPayments: { select: paymentSelect, orderBy: { number: "asc" } },
   returns: { select: { total: true, journal: { select: { postingDate: true } }, settlement: { select: paymentSelect } } },
   journal: { select: { number: true, fiscalRef: true, postingDate: true, narration: true } },
-  partyLedger: { select: { id: true, code: true, name: true } },
+  partyLedger: { select: { id: true, code: true, name: true, inventoryRole: true } },
+} satisfies Prisma.StockDocumentSelect;
+
+export type SettlementDocument = Prisma.StockDocumentGetPayload<{ select: typeof settlementDocumentSelect }>;
+
+const documentSelect = {
+  ...settlementDocumentSelect,
+  vatAmount: true, partyPan: true, evidenceType: true, documentDate: true, missingRefReason: true, partyName: true,
   original: { select: { id: true, kind: true, journal: { select: { number: true, fiscalRef: true } } } },
   lines: {
     orderBy: { position: "asc" },
     select: {
       id: true, originalLineId: true, quantity: true, unitPrice: true, discount: true, amount: true, cost: true, vatRate: true, vatAmount: true, itemName: true,
       item: { select: { id: true, code: true, name: true, unit: true } },
+      studentFeeAssignment: { select: managedChargeSelect },
       returns: { select: { quantity: true } },
     },
   },
@@ -93,7 +103,7 @@ export function findItemsForPosting(tx: Prisma.TransactionClient, schoolId: stri
 export function findReturnSource(tx: Prisma.TransactionClient, where: Prisma.StockDocumentWhereInput) {
   return tx.stockDocument.findFirst({
     where,
-    select: { id: true, partyLedgerId: true, partyName: true, journal: { select: { postingDate: true } }, partyLedger: { select: { name: true } }, lines: { include: { item: true, returns: { select: { quantity: true } } } } },
+    select: { id: true, partyLedgerId: true, partyName: true, journal: { select: { postingDate: true } }, partyLedger: { select: { name: true, inventoryRole: true } }, lines: { include: { item: true, studentFeeAssignment: { select: managedChargeSelect }, returns: { select: { quantity: true } } } } },
   });
 }
 
@@ -189,6 +199,14 @@ export function listDocuments(where: Prisma.StockDocumentWhereInput) {
   });
 }
 
+export function listSettlementDocuments(schoolId: string, partyLedgerId: string, before?: number) {
+  return prisma.stockDocument.findMany({
+    where: { schoolId, partyLedgerId, partyLedger: { inventoryRole: null }, originalId: null, kind: { in: ["PURCHASE", "SALE"] },
+      journal: { fiscalRef: { not: null }, number: before ? { lt: before } : undefined } },
+    orderBy: { journal: { number: "desc" } }, take: 31, select: settlementDocumentSelect,
+  });
+}
+
 export function findPostedDocument(tx: Prisma.TransactionClient, schoolId: string, requestKey: string) {
   return tx.accountingJournal.findUnique({
     where: { schoolId_requestKey: { schoolId, requestKey } },
@@ -237,7 +255,7 @@ export function readCreatedDocument(tx: Prisma.TransactionClient, id: string) {
 
 export function findPostedSettlement(tx: Prisma.TransactionClient, schoolId: string, requestKey: string) {
   return tx.accountingJournal.findUnique({
-    where: { schoolId_requestKey: { schoolId, requestKey } }, select: { ...paymentSelect, requestHash: true },
+    where: { schoolId_requestKey: { schoolId, requestKey } }, select: { ...journalSelect, requestHash: true },
   });
 }
 

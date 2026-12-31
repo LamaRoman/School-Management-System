@@ -60,6 +60,7 @@ const money = (value: number) => `Rs ${formatFeeAmount(value)}`;
 const sumMethods = (methods: Methods) => sumFeeAmounts(Object.values(methods), amount => amount);
 
 function methodName(value: string) {
+  if(value==="STUDENT_CREDIT")return "Student refund credit";
   return methodStyles.find(({ codes }) => codes.includes(value.trim().toLowerCase()))?.name ?? value;
 }
 

@@ -1,8 +1,13 @@
 import { Router } from "express";
 import { authenticate, authorize, requireSchoolContext } from "../auth/auth";
 import { validateBody } from "../../middleware/validate";
+import { z } from "zod";
+import { studentCreditRefundSchema } from "../inventory/inventory.validation";
 import * as validation from "./fee.validation";
 import * as controller from "./fee.controller";
+import { getSchoolId } from "../auth/auth";
+import { sendSuccess } from "../../shared/http/response";
+import { parseEmailTarget, previewDocument, sendDocumentSchema, sendDocument } from "./email/feeDocumentEmail.service";
 
 const router = Router();
 // Existing Standard/Pro/legacy customers retain segregation of finance duties.
@@ -13,6 +18,14 @@ const financeWrite: import('express').RequestHandler = (req,res,next) => {
   return accountantOnly(req,res,next);
 };
 
+router.get("/document-email", authenticate, authorize("ADMIN", "ACCOUNTANT"), async (req,res) => {
+  res.set("Cache-Control","private, no-store");
+  sendSuccess(res,await previewDocument(getSchoolId(req),req.user!,parseEmailTarget(req.query)));
+});
+router.post("/document-email", authenticate, accountantOnly, validateBody(sendDocumentSchema), async (req,res) => {
+  res.set("Cache-Control","private, no-store");
+  sendSuccess(res,await sendDocument(getSchoolId(req),req.user!,req.body));
+});
 router.get("/categories", authenticate, authorize("ADMIN", "ACCOUNTANT"), controller.listCategories);
 router.post("/categories", authenticate, financeWrite, validateBody(validation.createCategorySchema), controller.createCategory);
 router.put("/categories/:id", authenticate, financeWrite, validateBody(validation.updateCategorySchema), controller.updateCategory);
@@ -37,6 +50,8 @@ router.get("/notices/:id/history", authenticate, authorize("ADMIN", "ACCOUNTANT"
 router.get("/notices", authenticate, authorize("ADMIN", "ACCOUNTANT"), controller.listNotices);
 router.put("/student-ledger/:studentId/fee-start", authenticate, financeWrite, requireSchoolContext,
   validateBody(validation.correctFeeStartSchema), controller.correctFeeStart);
+router.post("/student-credit/refunds/:id/correct", authenticate, accountantOnly, requireSchoolContext, validateBody(z.object({reason:z.string().trim().min(1).max(250)})), controller.correctStudentRefund);
+router.post("/student-credit/refund", authenticate, accountantOnly, requireSchoolContext, validateBody(studentCreditRefundSchema), controller.refundStudentCredit);
 router.post("/payments/bulk", authenticate, financeWrite, validateBody(validation.collectPaymentsSchema), controller.collectPayments);
 router.delete("/payments/:id", authenticate, financeWrite, validateBody(validation.correctPaymentSchema), controller.correctPayment);
 router.get("/section-overview", authenticate, authorize("ADMIN", "ACCOUNTANT"), controller.sectionOverview);

@@ -17,6 +17,11 @@ router.post("/items/:id/opening-stock", financeWrite, validateBody(validation.re
 router.post("/parties", financeWrite, validateBody(validation.createPartySchema), controller.createParty);
 router.get("/documents/:id/evidence", controller.getEvidence);
 router.get("/documents", controller.listDocuments);
+router.get("/student-issues", financeWrite, requireSchoolContext, controller.listStudentIssues);
+router.post("/student-issues", financeWrite, requireSchoolContext, validateBody(validation.studentIssueSchema), controller.issueStudentStock);
+router.post("/student-issues/:id/returns", financeWrite, requireSchoolContext, validateBody(validation.studentReturnSchema), controller.returnStudentStock);
+router.post("/student-issues/:id/exchange", financeWrite, requireSchoolContext, validateBody(validation.studentExchangeSchema), controller.exchangeStudentStock);
+router.get("/settlement-options", financeWrite, requireSchoolContext, controller.listSettlementOptions);
 router.post(["/documents", "/documents/with-vat", "/entries"], financeWrite, validateBody(validation.postingSchema), controller.postDocument);
 router.post("/documents/:id/settlements", financeWrite, requireSchoolContext,
   validateBody(validation.settleDocumentSchema), controller.settleDocument);

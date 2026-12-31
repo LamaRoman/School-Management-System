@@ -31,7 +31,7 @@ export function findClearingLedger(tx: Prisma.TransactionClient, schoolId: strin
 export function findReceiptDates(tx: Prisma.TransactionClient, schoolId: string, receiptNumbers: string[], clearingId: string) {
   return tx.accountingJournal.findMany({
     where: {
-      schoolId, kind: "RECEIPT", feeReceiptNumber: { in: receiptNumbers },
+      schoolId, kind: { in: ["RECEIPT","JOURNAL"] }, feeReceiptNumber: { in: receiptNumbers },
       lines: { some: { ledgerId: clearingId, credit: { gt: 0 } } },
     },
     select: { postingDate: true, feeReceiptNumber: true },

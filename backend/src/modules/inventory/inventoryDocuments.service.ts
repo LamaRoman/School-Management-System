@@ -9,6 +9,11 @@ import type { z } from "zod";
 import * as validation from "./inventory.validation";
 import * as repository from "./inventory.repository";
 import { ensureSystemLedgers, invoiceParty, maxValue, rounded, zero } from "./inventory.service";
+import { createStockCharge, reduceStockCharge, studentReceivableLedger, studentStockRole, stockChargePaid, validateStudentStockScope, type StudentStockScope, type ManagedCharge } from "./studentStockCharges.service";
+import { inSchoolTransaction } from "../schools/schoolTransaction";
+import { collectPayments } from "../fees/payments/feePayment.service";
+import { creditLedger, recordCredit, assertCreditAccess, studentCreditMethod, creditBalance } from "./studentCredit.service";
+import { todayInNepalBS } from "../fees/payments/feeReceiptDate.service";
 
 type InvoiceInput = z.infer<typeof validation.invoiceSchema>;
 
@@ -20,16 +25,28 @@ function isReturn(input: InvoiceInput | ReturnInput): input is ReturnInput {
 
 const maxQuantity = new Prisma.Decimal("9999999999999.999");
 
-function invoiceDisplay({ partyName, partyLedger, lines, ...document }: repository.StockDocumentDetails) {
+function balanceFor(document: Pick<repository.SettlementDocument, "kind" | "total" | "returns" | "settlement" | "subsequentPayments">) {
   const returned = document.returns.reduce((sum, row) => sum.plus(row.total).minus(row.settlement?.lines[0]?.debit ?? 0), zero);
   const linkedBalance = document.subsequentPayments.reduce((balance, payment) => {
     const reduces = payment.kind === (document.kind === "PURCHASE" ? "PAYMENT" : "RECEIPT");
     return balance.plus(payment.lines[0].debit.mul(reduces ? -1 : 1));
   }, document.total.minus(returned).minus(document.settlement?.lines[0]?.debit ?? 0));
+  return linkedBalance;
+}
+
+function invoiceDisplay({ partyName, partyLedger, lines, ...document }: repository.StockDocumentDetails) {
+  const studentStock = partyLedger.inventoryRole === studentStockRole;
+  const linkedPaid = studentStock && document.kind === "SALE" ? lines.reduce((sum, line) =>
+    sum.plus(line.studentFeeAssignment ? Prisma.Decimal.min(stockChargePaid(line.studentFeeAssignment), new Prisma.Decimal(line.studentFeeAssignment.amount)) : zero), zero) : zero;
+  const { inventoryRole, ...party } = partyLedger;
   return {
-    ...document, linkedBalance: linkedBalance.toFixed(2),
-    partyLedger: { ...partyLedger, name: partyName ?? partyLedger.name },
-    lines: lines.map(({ itemName, item, ...line }) => ({ ...line, item: { ...item, name: itemName ?? item.name } })),
+    ...document, ...(studentStock ? { studentStock: true } : {}), linkedBalance: balanceFor(document).minus(linkedPaid).toFixed(2),
+    partyLedger: { ...party, name: partyName ?? partyLedger.name },
+    lines: lines.map(({ itemName, item, studentFeeAssignment, ...line }) => ({
+      ...line, item: { ...item, name: itemName ?? item.name },
+      ...(studentFeeAssignment ? { studentCharge: { feeCategoryId: studentFeeAssignment.feeCategoryId,
+        amount: new Prisma.Decimal(studentFeeAssignment.amount).toFixed(2), paid: Prisma.Decimal.min(stockChargePaid(studentFeeAssignment),new Prisma.Decimal(studentFeeAssignment.amount)).toFixed(2) } } : {}),
+    })),
   };
 }
 
@@ -47,6 +64,7 @@ type DocumentLine = {
   vatRate?: Prisma.Decimal | null;
   vatAmount: Prisma.Decimal;
   originalLineId?: string;
+  studentCharge?: ManagedCharge | null;
 };
 
 function outgoingCost(stock: Stock, quantity: Prisma.Decimal) {
@@ -93,7 +111,7 @@ async function returnLines(tx: Prisma.TransactionClient, schoolId: string, input
       .minus(rounded(value.mul(alreadyReturned).div(line.quantity)));
     return {
       stock: line.item, itemName: line.itemName ?? line.item.name, quantity, unitPrice: line.unitPrice, discount: line.discount ? proration(line.discount) : undefined, amount: proration(line.amount), originalLineId,
-      vatRate: line.vatRate, vatAmount: proration(line.vatAmount),
+      vatRate: line.vatRate, vatAmount: proration(line.vatAmount), studentCharge: line.studentFeeAssignment,
       cost: input.kind === "DEBIT_NOTE" ? outgoingCost(line.item, quantity) : proration(line.cost),
     };
   });
@@ -114,12 +132,29 @@ export async function listDocuments(schoolId: string, filters: z.infer<typeof va
   return { documents: docs.slice(0, 30).map(invoiceDisplay), nextBefore: docs.length > 30 ? docs[29].journal.number : null };
 }
 
+export async function listSettlementOptions(schoolId: string, filters: z.infer<typeof validation.settlementOptionsSchema>) {
+  const rows = await repository.listSettlementDocuments(schoolId, filters.partyLedgerId, filters.before);
+  const documents = rows.slice(0, 30).flatMap(row => {
+    const balance = balanceFor(row);
+    const outgoing = (row.kind === "PURCHASE") === balance.gt(0);
+    if (balance.isZero() || outgoing !== (filters.kind === "PAYMENT")) return [];
+    const minimumPostingDate = [row.journal, ...row.subsequentPayments, ...row.returns.map(r => r.journal)]
+      .reduce((latest, journal) => journal.postingDate > latest ? journal.postingDate : latest, row.journal.postingDate);
+    return [{ id: row.id, kind: row.kind, fiscalRef: row.journal.fiscalRef, externalRef: row.externalRef,
+      postingDate: row.journal.postingDate, minimumPostingDate, total: row.total.toFixed(2), outstanding: balance.abs().toFixed(2),
+      isRefund: balance.lt(0) }];
+  });
+  return { documents, nextBefore: rows.length > 30 ? rows[29].journal.number : null };
+}
+
 export async function postDocument(
   schoolId: string,
   actor: AuthPayload,
   input: z.infer<typeof validation.postingSchema>,
   evidence: ReturnType<typeof validation.decodeEvidence>,
   requiresEntryReference: boolean,
+  studentScope?: StudentStockScope,
+  enclosingTx?: Prisma.TransactionClient,
 ) {
   assertPostingDate(input.postingDate);
   // The entries endpoint requires a document reference or a reason it is missing.
@@ -133,8 +168,8 @@ export async function postDocument(
   }
   if (input.externalRef && input.missingRefReason) throw new BusinessRuleError("Choose a reference or a reason, not both.");
   const { requestKey, ...payload } = input;
-  const requestHash = createHash("sha256").update(JSON.stringify(payload)).digest("hex");
-  const result = await repository.inTransaction(async tx => {
+  const requestHash = createHash("sha256").update(JSON.stringify(studentScope ? { payload, studentScope } : payload)).digest("hex");
+  const run = async (tx: Prisma.TransactionClient) => {
     // Shares the lock used by payment/receipt vouchers and prevents overselling and over-returning.
     await lockBooks(tx, schoolId);
     const prior = await repository.findPostedDocument(tx, schoolId, requestKey);
@@ -145,16 +180,32 @@ export async function postDocument(
       return { document: prior.stockDocuments[0], created: false };
     }
 
+    const studentIssue = studentScope ? await validateStudentStockScope(tx, schoolId, studentScope, input.postingDate) : null;
+    if (studentScope && (input.settlement || (input.kind !== "SALE" && input.kind !== "CREDIT_NOTE")))
+      throw new BusinessRuleError("Student stock is settled through Fee Collection only.");
+    let refundCredit = zero;
     let partyLedgerId: string;
     let partyName: string;
     let originalId: string | undefined;
     let lines: DocumentLine[];
     if (isReturn(input)) {
       const returned = await returnLines(tx, schoolId, input);
+      const isStudentReturn = returned.original.partyLedger.inventoryRole === studentStockRole;
+      if (isStudentReturn !== Boolean(studentScope))
+        throw new BusinessRuleError(isStudentReturn ? "Return student stock from the student's fee account." : "Choose a student stock issue.");
+      if (studentScope) for (const line of returned.lines) {
+        if (!line.studentCharge) throw new ConflictError("Stock charge link is missing.");
+        refundCredit = refundCredit.plus(await reduceStockCharge(tx, line.studentCharge, studentScope, studentIssue!.month, line.amount.plus(line.vatAmount)));
+      }
       partyLedgerId = returned.original.partyLedgerId;
       partyName = returned.original.partyName ?? returned.original.partyLedger.name;
       originalId = returned.original.id;
       lines = returned.lines;
+    } else if (studentIssue) {
+      const party = await studentReceivableLedger(tx, schoolId);
+      partyLedgerId = party.id;
+      partyName = studentIssue.student.name;
+      lines = await invoiceLines(tx, schoolId, input);
     } else {
       const party = await repository.findInvoiceParty(tx, {
           id: input.partyLedgerId, schoolId, inventoryRole: null, feeRole: null,
@@ -201,6 +252,11 @@ export async function postDocument(
       CREDIT_NOTE: () => [postLine(salesLedger, subtotal), postLine(partyLedgerId, total.negated()), postLine(stockLedger, cost), postLine(costLedger, cost.negated())],
     };
     const journalLines = journalByKind[input.kind]();
+    if (studentScope && refundCredit.gt(0)) {
+      await assertCreditAccess(tx,schoolId,actor);
+      journalLines[1] = postLine(partyLedgerId,total.minus(refundCredit).negated());
+      journalLines.push(postLine(await creditLedger(tx,schoolId),refundCredit.negated()));
+    }
     if (vatRole) {
       const taxDebit = input.kind === "PURCHASE" || input.kind === "CREDIT_NOTE" ? vatAmount : vatAmount.negated();
       journalLines.push(postLine(system.get(vatRole)!, taxDebit));
@@ -210,6 +266,7 @@ export async function postDocument(
       createdById: actor.userId, requestKey, requestHash,
       lines: journalLines.filter(line => !line.debit.equals(0) || !line.credit.equals(0)),
     });
+    if (studentScope && refundCredit.gt(0)) await recordCredit(tx,schoolId,studentScope,journal.id,"RETURN",refundCredit,input.narration);
     let settlementId: string | undefined;
     if (input.settlement) {
       const { amount, ledgerId } = input.settlement;
@@ -242,31 +299,105 @@ export async function postDocument(
       if (balance.greaterThan(maxQuantity) || value.greaterThan(maxValue)) throw new BusinessRuleError(`Stock balance exceeds the supported limit for ${stock.name}.`);
       await repository.setStockBalance(tx, stock.id, { quantity: balance, stockValue: value, ...(unit ? { unit } : {}) });
     }
-    await repository.createDocumentLines(tx, lines.map(({ stock, itemName, quantity, unitPrice, discount, amount, cost, vatRate, vatAmount, originalLineId }, position) => ({
-        schoolId, documentId: document.id, itemId: stock.id, itemName, quantity, unitPrice, discount, amount, cost, vatRate, vatAmount, originalLineId, position,
-      })));
+    const lineRecords: Prisma.StockDocumentLineCreateManyInput[] = [];
+    for (const [position, { stock, itemName, quantity, unitPrice, discount, amount, cost, vatRate, vatAmount, originalLineId }] of lines.entries()) {
+      const charge = studentIssue && studentScope && !isReturn(input) ? await createStockCharge(tx, schoolId, studentScope,
+        studentIssue.month, journal.fiscalRef!, position, itemName, quantity, amount.plus(vatAmount)) : undefined;
+      lineRecords.push({ schoolId, documentId: document.id, itemId: stock.id, itemName, quantity, unitPrice, discount, amount, cost, vatRate, vatAmount,
+        originalLineId, position, studentFeeAssignmentId: charge?.id });
+    }
+    await repository.createDocumentLines(tx, lineRecords);
     return {
       document: await repository.readCreatedDocument(tx, document.id),
       created: true,
     };
-  }, { timeout: 15000 });
+  };
+  const result = enclosingTx ? await run(enclosingTx) : studentScope ? await inSchoolTransaction(schoolId, run, { timeout: 15000 })
+    : await repository.inTransaction(run, { timeout: 15000 });
   return { document: invoiceDisplay(result.document), created: result.created };
 }
 
+export async function exchangeStudentStock(schoolId:string,actor:AuthPayload,originalId:string,body:z.infer<typeof validation.studentExchangeSchema>) {
+  const {studentId,academicYearId,requestKey,reason,lines,replacements}=body;
+  const scope={studentId,academicYearId}, postingDate=todayInNepalBS();
+  return inSchoolTransaction(schoolId,async tx=>{
+    await lockBooks(tx,schoolId);
+    await assertCreditAccess(tx,schoolId,actor);
+    const returned=await postDocument(schoolId,actor,{kind:"CREDIT_NOTE",originalId,postingDate,
+      narration:"Student exchange return · "+reason,requestKey:"student-exchange-return:"+requestKey,lines},{},false,scope,tx);
+    const issued=await postDocument(schoolId,actor,{kind:"SALE",partyLedgerId:"student-stock",postingDate,
+      narration:"Student exchange replacement · "+reason,requestKey:"student-exchange-issue:"+requestKey,lines:replacements},{},false,scope,tx);
+    if(returned.created!==issued.created)throw new ConflictError("Exchange requires review before retrying.");
+    let used=zero;
+    if(issued.created){
+      const entry=await tx.studentCreditEntry.findFirst({where:{schoolId,studentId,journal:{requestKey:"student-exchange-return:"+requestKey}},select:{amount:true}});
+      let credit=entry?.amount??zero;
+      const items:{feeCategoryId:string;amount:number}[]=[];
+      for(const line of issued.document.lines){
+        if(!line.studentCharge)throw new ConflictError("Replacement charge is missing.");
+        const amount=Prisma.Decimal.min(credit,new Prisma.Decimal(line.studentCharge.amount));
+        if(amount.gt(0)){
+          items.push({feeCategoryId:line.studentCharge.feeCategoryId,amount:amount.toNumber()});
+          used=used.plus(amount);credit=credit.minus(amount);
+        }
+      }
+      if(items.length){
+        const result=await collectPayments(schoolId,undefined,actor,{...scope,paymentDate:postingDate,
+          paymentMethod:studentCreditMethod,remarks:"Credit applied for exchange · "+reason,requestKey:"exchange_credit_"+requestKey,items},tx);
+        if(!result.created)throw new ConflictError("Exchange credit application requires review.");
+      }
+    } else {
+      const entry=await tx.studentCreditEntry.findFirst({where:{schoolId,studentId,journal:{requestKey:"school-fee:exchange_credit_"+requestKey}},select:{amount:true}});
+      used=entry?.amount.negated()??zero;
+    }
+    return {created:issued.created,returnReference:returned.document.journal.fiscalRef,
+      issueReference:issued.document.journal.fiscalRef,creditApplied:used.toFixed(2),
+      replacementDue:issued.created?new Prisma.Decimal(issued.document.total).minus(used).toFixed(2):
+        new Prisma.Decimal(issued.document.linkedBalance).toFixed(2),availableCredit:(await creditBalance(tx,schoolId,studentId)).toFixed(2)};
+  },{timeout:15000});
+}
+
+export async function listStudentIssues(schoolId: string, filters: z.infer<typeof validation.listStudentIssuesSchema>) {
+  const docs = await repository.listDocuments({
+    schoolId, kind: "SALE", partyLedger: { inventoryRole: studentStockRole },
+    lines: { some: { studentFeeAssignment: { studentId: filters.studentId, academicYearId: filters.academicYearId } } },
+    journal: { number: filters.before ? { lt: filters.before } : undefined },
+  });
+  return { documents: docs.slice(0, 30).map(invoiceDisplay), nextBefore: docs.length > 30 ? docs[29].journal.number : null };
+}
+
+export async function issueStudentStock(schoolId: string, actor: AuthPayload, body: z.infer<typeof validation.studentIssueSchema>) {
+  const { studentId, academicYearId, requestKey, lines } = body;
+  return postDocument(schoolId, actor, { kind: "SALE", partyLedgerId: "student-stock", postingDate: todayInNepalBS(),
+    narration: "Student stock issuance", requestKey, lines }, {}, false, { studentId, academicYearId });
+}
+
+export async function returnStudentStock(schoolId: string, actor: AuthPayload, originalId: string, body: z.infer<typeof validation.studentReturnSchema>) {
+  const { studentId, academicYearId, requestKey, lines, reason } = body;
+  return postDocument(schoolId, actor, { kind: "CREDIT_NOTE", originalId, postingDate: todayInNepalBS(),
+    narration: "Student stock return · " + reason, requestKey, lines }, {}, false, { studentId, academicYearId });
+}
+
 export async function settleDocument(schoolId: string, actor: AuthPayload, id: string, body: z.infer<typeof validation.settleDocumentSchema>) {
-  const { ledgerId, amount, postingDate, requestKey, kind } = body;
+  const { ledgerId, amount, postingDate, requestKey, kind, partyLedgerId, narration } = body;
   assertPostingDate(postingDate);
-  const requestHash = createHash("sha256").update(JSON.stringify([id, ledgerId, amount, postingDate, kind])).digest("hex");
+  // Preserve the original hash for clients replaying pre-existing settlement requests.
+  const signature = [id, ledgerId, amount, postingDate, kind, ...(partyLedgerId !== undefined || narration !== undefined ? [partyLedgerId ?? null, narration ?? null] : [])];
+  const requestHash = createHash("sha256").update(JSON.stringify(signature)).digest("hex");
   const journal = await repository.inTransaction(async tx => {
     await lockBooks(tx, schoolId);
     const prior = await repository.findPostedSettlement(tx, schoolId, requestKey);
     if (prior) {
       if (prior.requestHash !== requestHash) throw new ConflictError("Voucher request already used.");
-      return prior;
+      const { requestHash: _hash, ...posted } = prior;
+      return posted;
     }
     const row = await repository.findDocumentForSettlement(tx, schoolId, id);
     if (!row?.journal.fiscalRef) throw new BusinessRuleError("Use the party ledger for historical transactions.");
-    const balance = new Prisma.Decimal(invoiceDisplay(row).linkedBalance);
+    if (row.partyLedger.inventoryRole === studentStockRole) throw new BusinessRuleError("Settle student stock through Fee Collection.");
+    if (partyLedgerId !== undefined && row.partyLedger.id !== partyLedgerId)
+      throw new BusinessRuleError("Choose a reference belonging to the selected party.");
+    const balance = balanceFor(row);
     const outgoing = (row.kind === "PURCHASE") === balance.gt(0);
     if (amount.gt(balance.abs()) || outgoing !== (kind === "PAYMENT"))
       throw new ConflictError("Check the remaining amount and payment direction.");
@@ -278,12 +409,14 @@ export async function settleDocument(schoolId: string, actor: AuthPayload, id: s
     const party = row.partyLedger.id;
     return createJournal(tx, {
       schoolId, kind, postingDate, requestKey, requestHash, createdById: actor.userId,
-      settledDocumentId: row.id, narration: "Settlement of " + row.journal.fiscalRef,
+      settledDocumentId: row.id, narration: "Settlement of " + row.journal.fiscalRef
+        + (partyLedgerId && row.externalRef ? " · " + row.externalRef : "")
+        + (narration ? " · " + narration : ""),
       lines: [
         { ledgerId: outgoing ? party : account.id, debit: amount, credit: zero },
         { ledgerId: outgoing ? account.id : party, debit: zero, credit: amount },
       ],
     });
   });
-  return { fiscalRef: journal.fiscalRef };
+  return { fiscalRef: journal.fiscalRef, journal };
 }
