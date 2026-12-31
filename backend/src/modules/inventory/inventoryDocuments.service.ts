@@ -20,14 +20,18 @@ function isReturn(input: InvoiceInput | ReturnInput): input is ReturnInput {
 
 const maxQuantity = new Prisma.Decimal("9999999999999.999");
 
-function invoiceDisplay({ partyName, partyLedger, lines, ...document }: repository.StockDocumentDetails) {
+function balanceFor(document: Pick<repository.SettlementDocument, "kind" | "total" | "returns" | "settlement" | "subsequentPayments">) {
   const returned = document.returns.reduce((sum, row) => sum.plus(row.total).minus(row.settlement?.lines[0]?.debit ?? 0), zero);
   const linkedBalance = document.subsequentPayments.reduce((balance, payment) => {
     const reduces = payment.kind === (document.kind === "PURCHASE" ? "PAYMENT" : "RECEIPT");
     return balance.plus(payment.lines[0].debit.mul(reduces ? -1 : 1));
   }, document.total.minus(returned).minus(document.settlement?.lines[0]?.debit ?? 0));
+  return linkedBalance;
+}
+
+function invoiceDisplay({ partyName, partyLedger, lines, ...document }: repository.StockDocumentDetails) {
   return {
-    ...document, linkedBalance: linkedBalance.toFixed(2),
+    ...document, linkedBalance: balanceFor(document).toFixed(2),
     partyLedger: { ...partyLedger, name: partyName ?? partyLedger.name },
     lines: lines.map(({ itemName, item, ...line }) => ({ ...line, item: { ...item, name: itemName ?? item.name } })),
   };
@@ -112,6 +116,21 @@ export async function listDocuments(schoolId: string, filters: z.infer<typeof va
       journal: { fiscalRef: filters.fiscalRef, number: filters.invoice ?? (filters.before ? { lt: filters.before } : undefined) },
     });
   return { documents: docs.slice(0, 30).map(invoiceDisplay), nextBefore: docs.length > 30 ? docs[29].journal.number : null };
+}
+
+export async function listSettlementOptions(schoolId: string, filters: z.infer<typeof validation.settlementOptionsSchema>) {
+  const rows = await repository.listSettlementDocuments(schoolId, filters.partyLedgerId, filters.before);
+  const documents = rows.slice(0, 30).flatMap(row => {
+    const balance = balanceFor(row);
+    const outgoing = (row.kind === "PURCHASE") === balance.gt(0);
+    if (balance.isZero() || outgoing !== (filters.kind === "PAYMENT")) return [];
+    const minimumPostingDate = [row.journal, ...row.subsequentPayments, ...row.returns.map(r => r.journal)]
+      .reduce((latest, journal) => journal.postingDate > latest ? journal.postingDate : latest, row.journal.postingDate);
+    return [{ id: row.id, kind: row.kind, fiscalRef: row.journal.fiscalRef, externalRef: row.externalRef,
+      postingDate: row.journal.postingDate, minimumPostingDate, total: row.total.toFixed(2), outstanding: balance.abs().toFixed(2),
+      isRefund: balance.lt(0) }];
+  });
+  return { documents, nextBefore: rows.length > 30 ? rows[29].journal.number : null };
 }
 
 export async function postDocument(
@@ -254,19 +273,24 @@ export async function postDocument(
 }
 
 export async function settleDocument(schoolId: string, actor: AuthPayload, id: string, body: z.infer<typeof validation.settleDocumentSchema>) {
-  const { ledgerId, amount, postingDate, requestKey, kind } = body;
+  const { ledgerId, amount, postingDate, requestKey, kind, partyLedgerId, narration } = body;
   assertPostingDate(postingDate);
-  const requestHash = createHash("sha256").update(JSON.stringify([id, ledgerId, amount, postingDate, kind])).digest("hex");
+  // Preserve the original hash for clients replaying pre-existing settlement requests.
+  const signature = [id, ledgerId, amount, postingDate, kind, ...(partyLedgerId !== undefined || narration !== undefined ? [partyLedgerId ?? null, narration ?? null] : [])];
+  const requestHash = createHash("sha256").update(JSON.stringify(signature)).digest("hex");
   const journal = await repository.inTransaction(async tx => {
     await lockBooks(tx, schoolId);
     const prior = await repository.findPostedSettlement(tx, schoolId, requestKey);
     if (prior) {
       if (prior.requestHash !== requestHash) throw new ConflictError("Voucher request already used.");
-      return prior;
+      const { requestHash: _hash, ...posted } = prior;
+      return posted;
     }
     const row = await repository.findDocumentForSettlement(tx, schoolId, id);
     if (!row?.journal.fiscalRef) throw new BusinessRuleError("Use the party ledger for historical transactions.");
-    const balance = new Prisma.Decimal(invoiceDisplay(row).linkedBalance);
+    if (partyLedgerId !== undefined && row.partyLedger.id !== partyLedgerId)
+      throw new BusinessRuleError("Choose a reference belonging to the selected party.");
+    const balance = balanceFor(row);
     const outgoing = (row.kind === "PURCHASE") === balance.gt(0);
     if (amount.gt(balance.abs()) || outgoing !== (kind === "PAYMENT"))
       throw new ConflictError("Check the remaining amount and payment direction.");
@@ -278,12 +302,14 @@ export async function settleDocument(schoolId: string, actor: AuthPayload, id: s
     const party = row.partyLedger.id;
     return createJournal(tx, {
       schoolId, kind, postingDate, requestKey, requestHash, createdById: actor.userId,
-      settledDocumentId: row.id, narration: "Settlement of " + row.journal.fiscalRef,
+      settledDocumentId: row.id, narration: "Settlement of " + row.journal.fiscalRef
+        + (partyLedgerId && row.externalRef ? " · " + row.externalRef : "")
+        + (narration ? " · " + narration : ""),
       lines: [
         { ledgerId: outgoing ? party : account.id, debit: amount, credit: zero },
         { ledgerId: outgoing ? account.id : party, debit: zero, credit: amount },
       ],
     });
   });
-  return { fiscalRef: journal.fiscalRef };
+  return { fiscalRef: journal.fiscalRef, journal };
 }

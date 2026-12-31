@@ -1,18 +1,26 @@
 import { LedgerGroup, Prisma } from "@prisma/client";
 import prisma from "../../utils/prisma";
+import { journalSelect } from "../accounting/accountingPosting.repository";
 
 const paymentSelect = {
   number: true, fiscalRef: true, kind: true, postingDate: true,
   lines: { where: { debit: { gt: 0 } }, select: { debit: true } },
 } satisfies Prisma.AccountingJournalSelect;
 
-const documentSelect = {
-  id: true, kind: true, total: true, vatAmount: true, externalRef: true, partyPan: true, evidenceType: true, documentDate: true, missingRefReason: true, partyName: true,
+const settlementDocumentSelect = {
+  id: true, kind: true, total: true, externalRef: true,
   settlement: { select: paymentSelect },
   subsequentPayments: { select: paymentSelect, orderBy: { number: "asc" } },
   returns: { select: { total: true, journal: { select: { postingDate: true } }, settlement: { select: paymentSelect } } },
   journal: { select: { number: true, fiscalRef: true, postingDate: true, narration: true } },
   partyLedger: { select: { id: true, code: true, name: true } },
+} satisfies Prisma.StockDocumentSelect;
+
+export type SettlementDocument = Prisma.StockDocumentGetPayload<{ select: typeof settlementDocumentSelect }>;
+
+const documentSelect = {
+  ...settlementDocumentSelect,
+  vatAmount: true, partyPan: true, evidenceType: true, documentDate: true, missingRefReason: true, partyName: true,
   original: { select: { id: true, kind: true, journal: { select: { number: true, fiscalRef: true } } } },
   lines: {
     orderBy: { position: "asc" },
@@ -189,6 +197,14 @@ export function listDocuments(where: Prisma.StockDocumentWhereInput) {
   });
 }
 
+export function listSettlementDocuments(schoolId: string, partyLedgerId: string, before?: number) {
+  return prisma.stockDocument.findMany({
+    where: { schoolId, partyLedgerId, originalId: null, kind: { in: ["PURCHASE", "SALE"] },
+      journal: { fiscalRef: { not: null }, number: before ? { lt: before } : undefined } },
+    orderBy: { journal: { number: "desc" } }, take: 31, select: settlementDocumentSelect,
+  });
+}
+
 export function findPostedDocument(tx: Prisma.TransactionClient, schoolId: string, requestKey: string) {
   return tx.accountingJournal.findUnique({
     where: { schoolId_requestKey: { schoolId, requestKey } },
@@ -237,7 +253,7 @@ export function readCreatedDocument(tx: Prisma.TransactionClient, id: string) {
 
 export function findPostedSettlement(tx: Prisma.TransactionClient, schoolId: string, requestKey: string) {
   return tx.accountingJournal.findUnique({
-    where: { schoolId_requestKey: { schoolId, requestKey } }, select: { ...paymentSelect, requestHash: true },
+    where: { schoolId_requestKey: { schoolId, requestKey } }, select: { ...journalSelect, requestHash: true },
   });
 }
 

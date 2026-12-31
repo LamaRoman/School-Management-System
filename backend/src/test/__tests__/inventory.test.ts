@@ -600,3 +600,106 @@ it("protects bill attachments and prorates discounted net amounts and VAT on ret
   const result = await post({ kind: "DEBIT_NOTE", originalId: data.id, lines: [{ originalLineId: data.lines[0].id, quantity: "1" }] }).expect(201);
   expect(result.body.data).toMatchObject({ total: "49.5", vatAmount: "4.5", lines: [{ discount: "5" }] });
 });
+
+it("lists paper references for the selected party and settles them from payment and receipt vouchers without creating a new stock document", async () => {
+  const school = await seedSchoolContext({ schoolCode: "BWF", adminEmail: "admin@billwise.test" });
+  await createTestUser(school.school.id, "ACCOUNTANT", { email: "accountant@billwise.test" });
+  await createTestUser(school.school.id, "TEACHER", { email: "teacher@billwise.test" });
+  const accountant = authHeader((await loginAs("accountant@billwise.test")).token);
+  const admin = authHeader((await loginAs("admin@billwise.test")).token);
+  const teacher = authHeader((await loginAs("teacher@billwise.test")).token);
+  const item = await create("/inventory/items", { code: "BWF-NB", name: "Notebook", unit: "piece" }, accountant);
+  const supplier = await create("/inventory/parties", { kind: "PURCHASE", name: "Himalayan Stationery" }, accountant);
+  const otherSupplier = await create("/inventory/parties", { kind: "PURCHASE", name: "Other Stationery" }, accountant);
+  const customer = await create("/inventory/parties", { kind: "SALE", name: "School Store Customer" }, accountant);
+  await create("/accounting/ledgers/starter", {}, accountant);
+  const ledgerSnapshot = async () => (await request(app).get("/accounting/ledgers").set("Authorization", accountant).expect(200)).body.data;
+  const accounts = await ledgerSnapshot();
+  const bank = accounts.find(row => row.name === "Bank");
+  const capital = accounts.find(row => row.name === "Opening Balance Equity");
+  const date = "2083/09/16";
+  await create("/accounting/journals", { kind: "RECEIPT", fromLedgerId: capital.id, toLedgerId: bank.id,
+    amount: "2400", postingDate: date, narration: "Initial funds", requestKey: randomUUID() }, accountant);
+  const buy = (partyLedgerId: string) => create("/inventory/entries", { kind: "PURCHASE", partyLedgerId,
+    postingDate: date, documentDate: date, externalRef: "HS-001", narration: "Paper purchase", requestKey: randomUUID(),
+    lines: [{ itemId: item.id, quantity: "10", unitPrice: "100" }] }, accountant);
+  const purchase = await buy(supplier.id);
+  const otherPurchase = await buy(otherSupplier.id);
+  const sale = await create("/inventory/entries", { kind: "SALE", partyLedgerId: customer.id,
+    postingDate: date, documentDate: date, externalRef: "SHOP-001", narration: "Paper sale", requestKey: randomUUID(),
+    lines: [{ itemId: item.id, quantity: "4", unitPrice: "150" }] }, accountant);
+  const options = (partyLedgerId: string, kind: "PAYMENT" | "RECEIPT", token = accountant) => request(app)
+    .get("/inventory/settlement-options").set("Authorization", token).query({ partyLedgerId, kind });
+  expect((await options(supplier.id, "PAYMENT").expect(200)).body.data.documents).toEqual([
+    expect.objectContaining({ id: purchase.id, externalRef: "HS-001", fiscalRef: purchase.journal.fiscalRef,
+      total: "1000.00", outstanding: "1000.00", minimumPostingDate: date, isRefund: false }),
+  ]);
+  expect((await options(otherSupplier.id, "PAYMENT").expect(200)).body.data.documents[0].id).toBe(otherPurchase.id);
+  expect((await options(customer.id, "RECEIPT").expect(200)).body.data.documents).toEqual([
+    expect.objectContaining({ id: sale.id, externalRef: "SHOP-001", outstanding: "600.00" }),
+  ]);
+  expect((await options(customer.id, "PAYMENT").expect(200)).body.data.documents).toEqual([]);
+  expect((await options(supplier.id, "RECEIPT").expect(200)).body.data.documents).toEqual([]);
+  expect((await options(supplier.id, "PAYMENT", other).expect(200)).body.data.documents).toEqual([]);
+  await options(supplier.id, "PAYMENT", teacher).expect(403);
+  await options(supplier.id, "PAYMENT", admin).expect(403);
+  await request(app).get("/inventory/settlement-options").query({ partyLedgerId: supplier.id, kind: "PAYMENT" }).expect(401);
+  const submit = (doc: string, body: object, token = accountant) => request(app)
+    .post("/inventory/documents/" + doc + "/settlements").set("Authorization", token).send(body);
+  const payment = { partyLedgerId: supplier.id, ledgerId: bank.id, kind: "PAYMENT", amount: "400",
+    postingDate: date, requestKey: randomUUID(), narration: "Partial cash settlement" };
+  const beforeCount = await fixturePrisma.stockDocument.count({ where: { schoolId: school.school.id } });
+  await submit(purchase.id, { ...payment, partyLedgerId: otherSupplier.id }).expect(400);
+  await submit(otherPurchase.id, payment).expect(400);
+  await submit(purchase.id, { ...payment, kind: "RECEIPT" }).expect(409);
+  await submit(purchase.id, { ...payment, postingDate: "2083/09/15" }).expect(400);
+  await submit(purchase.id, { ...payment, amount: "1001" }).expect(409);
+  await submit(purchase.id, payment, admin).expect(403);
+  await submit(purchase.id, payment, teacher).expect(403);
+  await submit(purchase.id, payment, other).expect(400);
+  const first = (await submit(purchase.id, payment).expect(200)).body.data;
+  expect(first.journal).toMatchObject({ fiscalRef: first.fiscalRef, kind: "PAYMENT",
+    narration: expect.stringContaining("HS-001"), lines: [
+      { ledger: { id: supplier.id }, debit: "400", credit: "0" },
+      { ledger: { id: bank.id }, debit: "0", credit: "400" },
+    ] });
+  expect((await submit(purchase.id, payment).expect(200)).body.data).toEqual(first);
+  await submit(purchase.id, { ...payment, amount: "401" }).expect(409);
+  expect((await options(supplier.id, "PAYMENT").expect(200)).body.data.documents[0].outstanding).toBe("600.00");
+  const receipt = { partyLedgerId: customer.id, ledgerId: bank.id, kind: "RECEIPT", amount: "200",
+    postingDate: date, requestKey: randomUUID(), narration: "" };
+  const received = (await submit(sale.id, receipt).expect(200)).body.data;
+  expect(received.journal).toMatchObject({ kind: "RECEIPT", lines: [
+    { ledger: { id: bank.id }, debit: "200", credit: "0" },
+    { ledger: { id: customer.id }, debit: "0", credit: "200" },
+  ] });
+  expect((await options(customer.id, "RECEIPT").expect(200)).body.data.documents[0].outstanding).toBe("400.00");
+  const concurrent = await Promise.all([submit(purchase.id, { ...payment, amount: "600", requestKey: randomUUID() }),
+    submit(purchase.id, { ...payment, amount: "600", requestKey: randomUUID() })]);
+  expect(concurrent.map(row => row.status).sort()).toEqual([200, 409]);
+  expect((await options(supplier.id, "PAYMENT").expect(200)).body.data.documents).toEqual([]);
+  await submit(sale.id, { ...receipt, amount: "400", requestKey: randomUUID() }).expect(200);
+  expect((await options(customer.id, "RECEIPT").expect(200)).body.data.documents).toEqual([]);
+  expect(await fixturePrisma.stockDocument.count({ where: { schoolId: school.school.id } })).toBe(beforeCount);
+  expect(await fixturePrisma.stockItem.findUnique({ where: { id: item.id } })).toMatchObject({
+    quantity: expect.anything(), stockValue: expect.anything(),
+  });
+  const stock = (await request(app).get("/inventory/catalog").set("Authorization", accountant).expect(200)).body.data.items[0];
+  expect(stock).toMatchObject({ quantity: "16", stockValue: "1600" });
+  const final = Object.fromEntries((await ledgerSnapshot()).map(({ id, balance }) => [id, balance]));
+  expect(final).toMatchObject({ [supplier.id]: "0.00", [otherSupplier.id]: "-1000.00", [customer.id]: "0.00", [bank.id]: "2000.00" });
+  const statement = (await request(app).get("/accounting/financial-statements").set("Authorization", accountant)
+    .query({ from: date, to: date }).expect(200)).body.data;
+  expect(statement.trialBalance.difference).toBe("0.00");
+  expect(statement.balanceSheet.difference).toBe("0.00");
+
+  // A later credit note on a fully paid sale creates a refund (payment) reference.
+  await create("/inventory/documents", { kind: "CREDIT_NOTE", originalId: sale.id, postingDate: date,
+    narration: "Return one notebook", requestKey: randomUUID(), lines: [{ originalLineId: sale.lines[0].id, quantity: "1" }] }, accountant);
+  expect((await options(customer.id, "PAYMENT").expect(200)).body.data.documents).toEqual([
+    expect.objectContaining({ id: sale.id, outstanding: "150.00", isRefund: true }),
+  ]);
+  expect((await options(customer.id, "RECEIPT").expect(200)).body.data.documents).toEqual([]);
+  await submit(sale.id, { ...receipt, kind: "PAYMENT", amount: "150", requestKey: randomUUID() }).expect(200);
+  expect((await options(customer.id, "PAYMENT").expect(200)).body.data.documents).toEqual([]);
+});

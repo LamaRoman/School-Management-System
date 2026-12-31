@@ -44,6 +44,11 @@ export async function listDocuments(req: Request, res: Response) {
   sendSuccess(res, await documents.listDocuments(getSchoolId(req), filters));
 }
 
+export async function listSettlementOptions(req: Request, res: Response) {
+  const filters = validation.settlementOptionsSchema.parse(req.query);
+  sendSuccess(res, await documents.listSettlementOptions(getSchoolId(req), filters));
+}
+
 export async function postDocument(req: Request, res: Response) {
   const evidence = validation.decodeEvidence(req.body.evidence);
   const { document, created } = await documents.postDocument(

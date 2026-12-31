@@ -85,9 +85,17 @@ export const listDocumentsSchema = z.object({
   invoice: z.coerce.number().int().positive().max(2_147_483_647).optional(),
 });
 
+export const settlementOptionsSchema = z.object({
+  partyLedgerId: id,
+  kind: z.enum(["PAYMENT", "RECEIPT"]),
+  before: z.coerce.number().int().positive().max(2_147_483_647).optional(),
+});
+
 export const settleDocumentSchema = z.object({
   ledgerId: id, amount: price, postingDate: z.string(), requestKey: z.string().uuid(),
   kind: z.enum(["PAYMENT", "RECEIPT"]),
+  partyLedgerId: id.optional(),
+  narration: z.string().trim().max(350).optional(),
 });
 
 export function decodeEvidence(value?: string) {

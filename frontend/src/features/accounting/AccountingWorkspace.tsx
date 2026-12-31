@@ -49,9 +49,10 @@ export default function AccountingWorkspace() {
       ) : !ledgers.data ? <p role="status" className="card p-4 text-sm text-slate-600">Loading ledgers…</p>
         : view === "chart" ? <ChartOfAccounts ledgers={ledgers.data} readOnly={readOnly} onChange={ledgers.mutate} onStatement={openStatement} />
         : <VoucherForm initialKind={"voucherKind" in navigation ? navigation.voucherKind : undefined}
+          billWiseEnabled={canWrite(subscription, "INVENTORY")}
           ledgers={ledgers.data.filter(ledger => !ledger.managedByStock)} onPost={() => {
             void ledgers.mutate();
-            void mutate(key => typeof key === "string" && (key.startsWith("/accounting/journals") || key.startsWith("/accounting/day-book") || key.startsWith("/accounting/ledger-statement") || key.startsWith("/accounting/financial-statements")));
+            void mutate(key => typeof key === "string" && (key.startsWith("/accounting/journals") || key.startsWith("/accounting/day-book") || key.startsWith("/accounting/ledger-statement") || key.startsWith("/accounting/financial-statements") || key.startsWith("/inventory/documents") || key.startsWith("/accounting/bills")));
           }} />}
     </main>
   );
