@@ -194,12 +194,12 @@ export function printReceipt(receipt: PrintableReceipt) {
     <colgroup><col style="width:49%"><col style="width:22%"><col style="width:29%"></colgroup>
     <thead><tr><th>Fee particulars</th><th>Month</th><th class="text-right">Amount (Rs)</th></tr></thead>
     <tbody>${receipt.items.map((item: PrintLine) => `<tr><td>${escapePrintText(item.category)}</td><td>${escapePrintText(item.paidMonth || "—")}${item.paidMonth && receipt.advanceMonths?.includes(item.paidMonth) ? "<br>Advance" : ""}</td><td class="text-right">${formatFeeAmount(item.amount)}</td></tr>`).join("")}</tbody>
-    <tfoot><tr><td colspan="3"><div class="billing-total"><span>TOTAL RECEIVED</span><span>Rs ${formatFeeAmount(receipt.totalAmount)}</span></div></td></tr></tfoot>
+    <tfoot><tr><td colspan="3"><div class="billing-total"><span>${receipt.paymentMethod==="STUDENT_CREDIT"?"TOTAL CREDIT APPLIED":"TOTAL RECEIVED"}</span><span>Rs ${formatFeeAmount(receipt.totalAmount)}</span></div></td></tr></tfoot>
   </table>
   ${corrections.length ? `<p><strong>${corrections.length === receipt.items.length ? "Voided receipt" : "Partially corrected receipt"}</strong></p>
   <ul>${corrections.map(entry => `<li>${escapePrintText(entry.category)}${entry.paidMonth ? ` (${escapePrintText(entry.paidMonth)})` : ""} · Rs ${formatFeeAmount(entry.amount)} reversed${entry.date ? ` on ${escapePrintText(entry.date)}` : ""}</li>`).join("")}</ul><p class="text-right bold">Net recorded: Rs ${formatFeeAmount((Math.round(receipt.totalAmount*100)-corrections.reduce((sum,entry)=>sum+Math.round(entry.amount*100),0))/100)}</p>` : ""}
   <div class="signatures">
-    <div class="sig"><div class="sig-line"></div>Received By</div>
+    <div class="sig"><div class="sig-line"></div>${receipt.paymentMethod==="STUDENT_CREDIT"?"Recorded By":"Received By"}</div>
     <div class="sig"><div class="sig-line"></div>Accountant</div>
   </div>
   <div class="footer">Computer generated receipt</div>

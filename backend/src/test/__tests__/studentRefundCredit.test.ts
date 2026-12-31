@@ -77,6 +77,8 @@ it("keeps paid returns, cash refunds, fee credit, exchange and reversals balance
  expect((await get("/accounting/fee-clearing",{date}).expect(200)).body.data.total).toBe("1600.00");
  const creditDetail=(await get("/fees/receipt/"+creditReceipt.receiptNumber).expect(200)).body.data;
  expect(creditDetail.paymentMethod).toBe("STUDENT_CREDIT");
+ const emailedCredit=(await get("/fees/document-email",{kind:"RECEIPT",receiptNumber:creditReceipt.receiptNumber}).expect(200)).body.data.document;
+ expect(emailedCredit).toMatchObject({title:"Student credit settlement",method:"Refund credit applied (noncash)",total:600,totalLabel:"Total credit applied",note:expect.stringContaining("no new money was received")});
  await request(app).delete("/fees/payments/"+creditDetail.correctionOptions[0].paymentId).set("Authorization",auth).send({reason:"Wrong credit allocation"}).expect(200);
  expect((await ledger()).studentCredit.balance).toBe("600.00");
  expect(await balances()).toMatchObject({"Cash":"1600.00","School Fee Receipts Clearing":"-1000.00","Student Refund Credits":"-600.00"});

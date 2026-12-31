@@ -28,3 +28,8 @@ test("receipt preserves original layout and uses the exact company footer",()=>{
  assert.ok(html().includes('class="info-grid"'));assert.match(html(),/class="billing-table"/);assert.match(html(),/<tfoot>/);assert.ok(!html().includes('class="notice-student"'));
  assert.ok(html().includes("www.zentaralabs.com"));assert.ok(html().includes("1,000.00"));assert.ok(!html().includes("school.zentaralabs.com"));
 });
+
+test("noncash student credit settlement does not claim cash received",()=>{
+ const {api,html}=setup();api.printReceipt({school,student,receiptNumber:"RCP-CREDIT",paymentDate:"2083/09/16",paymentMethod:"STUDENT_CREDIT",items:[{category:"Tuition",amount:600,paidMonth:"Poush"}],totalAmount:600});
+ assert.match(html(),/Student Credit Settlement/);assert.match(html(),/TOTAL CREDIT APPLIED/);assert.doesNotMatch(html(),/TOTAL RECEIVED/);
+});
